@@ -352,23 +352,18 @@ struct DownloadBar: View {
     }
 }
 
+/// 地理院タイルの出典。利用規約で表示は要るが、測量の邪魔をしない大きさに固定する（屋外表示の拡大を受けない）。
 struct AttributionLabel: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(GSITileCatalog.attribution)
-                .font(SurveyType(13, .heavy))
-            Text(GSITileCatalog.sourceCredit)
-                .font(SurveyType(11, .semibold))
-        }
-        .foregroundStyle(Color.black)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black, lineWidth: SurveyColor.stroke)
-        )
-        .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
+        Text("\(GSITileCatalog.attribution)｜\(GSITileCatalog.sourceCredit)")
+            .font(.system(size: 9, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Color.black.opacity(0.75))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
     }
 }
 
