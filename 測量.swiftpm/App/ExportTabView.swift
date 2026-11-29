@@ -209,7 +209,8 @@ struct ExportTabView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。")
+                ShipSendPanel(field: field)
+                Text("系は現場パック・図面の系、無ければ点の位置（緯度経度）から決めて書きます。JGD2024 の元期補正は、まだ掛けていません。")
                     .font(SurveyType(13, .semibold))
                     .foregroundStyle(SurveyColor.muted)
                     .fixedSize(horizontal: false, vertical: true)

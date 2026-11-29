@@ -422,6 +422,7 @@ struct BasicDesk: View {
                 }
                 .buttonStyle(.plain)
             }
+            ShipSendPanel(field: field)
             Text("上書き")
                 .font(SurveyType(18, .heavy))
                 .padding(.top, 28)

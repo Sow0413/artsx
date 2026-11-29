@@ -125,7 +125,7 @@ final class FieldModel: ObservableObject {
     @Published var uiTestDrawingStatus: String?
     private var uiTestDrawingStep = 0
     private var heldSidecarData: Data?
-    private var trustedZone: Int?
+    private(set) var trustedZone: Int?
     private var pendingSheet: PendingDrawingSheet?
     private var pendingBook: (data: Data, filename: String)?
 
@@ -2418,6 +2418,7 @@ final class FieldModel: ObservableObject {
     func exportDelivery(_ format: DeliveryFormat) {
         let query = bookQuery
         let zone = drawing.zone
+        let trusted = trustedZone
         let projectName = drawing.project?.name
         let root = drawing.projectsRoot
         let site = siteDirectory
@@ -2451,7 +2452,8 @@ final class FieldModel: ObservableObject {
                 }
                 return
             }
-            let bytes = CoordinateDelivery.data(entries, format: format, zone: zone)
+            let decision = ExportZone.decide(trusted: trusted, entries: entries, current: zone)
+            let bytes = CoordinateDelivery.data(entries, format: format, zone: decision.zone)
             do {
                 let folder = try Self.deliveryFolder(projectName: projectName, root: root, site: site)
                 let url = folder.appendingPathComponent(format.filename)
@@ -2467,7 +2469,7 @@ final class FieldModel: ObservableObject {
                 }
                 DispatchQueue.main.async {
                     self.exportURL = url
-                    self.exportMessage = "\(format.label)を \(entries.count) 点、\(format.filename) に書きました。"
+                    self.exportMessage = "\(format.label)を \(entries.count) 点、\(format.filename) に書きました。" + (decision.note.map { "\n\($0)" } ?? "")
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -3956,13 +3958,14 @@ final class FieldModel: ObservableObject {
             exportURL = nil
             return
         }
-        let bytes = CoordinateDelivery.data(entries, format: format, zone: drawing.zone)
+        let decision = ExportZone.decide(trusted: trustedZone, entries: entries, current: drawing.zone)
+        let bytes = CoordinateDelivery.data(entries, format: format, zone: decision.zone)
         do {
             let folder = try Self.deliveryFolder(projectName: project.name, root: drawing.projectsRoot, site: siteDirectory)
             let url = folder.appendingPathComponent(format.filename)
             try bytes.write(to: url, options: .atomic)
             exportURL = url
-            exportMessage = "\(format.label)を書きました。"
+            exportMessage = "\(format.label)を書きました（\(PlaneZoneLabel.button(decision.zone))）。" + (decision.note.map { "\n\($0)" } ?? "")
         } catch {
             exportURL = nil
             exportMessage = "書き出せませんでした。"
