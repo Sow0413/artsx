@@ -36,6 +36,11 @@ public enum ShipLink {
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, data)
     }
 
+    /// 艦の QR か（https の住所と k= の鍵が両方ある）。違う QR を読んだ時は鍵にしない。
+    public static func isShipQR(_ text: String) -> Bool {
+        base(fromQR: text) != nil && text.contains("k=") && !key(fromQR: text).isEmpty
+    }
+
     /// 案件番号は英数字とハイフンだけ。それ以外は道に入れない。
     public static func validCode(_ code: String) -> Bool {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)

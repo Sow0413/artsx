@@ -40,6 +40,10 @@ final class ShipLinkTests: XCTestCase {
         XCTAssertEqual(ShipLink.key(fromQR: "  abc  "), "abc")
         XCTAssertNil(ShipLink.base(fromQR: "http://ship.example/m#k=abc"))
         XCTAssertNil(ShipLink.base(fromQR: "abc"))
+        XCTAssertTrue(ShipLink.isShipQR(qr))
+        XCTAssertFalse(ShipLink.isShipQR("https://example.com/menu"))
+        XCTAssertFalse(ShipLink.isShipQR("https://ship.example/m#k="))
+        XCTAssertFalse(ShipLink.isShipQR("WIFI:S:office;T:WPA;P:secret;;"))
     }
 
     func testCaseCodeMustNotLeaveThePath() {

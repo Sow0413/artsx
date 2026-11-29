@@ -169,6 +169,7 @@ struct ShipSendPanel: View {
     @ObservedObject var field: FieldModel
     @StateObject private var sender = ShipSender()
     @State private var typedKey = ""
+    @State private var scanning = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -197,6 +198,14 @@ struct ShipSendPanel: View {
                     Task { await sender.send(field: field) }
                 }
             } else {
+                DeskTile(title: "QR を読む", systemImage: "qrcode.viewfinder", caption: "艦の画面に出た鍵の QR",
+                         identifier: "ship-qr", prominent: true) {
+                    scanning = true
+                }
+                Text("読めない時は、QR の中身（https:// から）を下に貼ってください。")
+                    .font(SurveyType(14, .semibold))
+                    .foregroundStyle(SurveyColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                 SecureField("艦の鍵（QR の中身を https:// からそのまま貼る）", text: $typedKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -239,6 +248,14 @@ struct ShipSendPanel: View {
             }
         }
         .task { await sender.loadCases() }
+        .fullScreenCover(isPresented: $scanning) {
+            ShipQRSheet(accept: { text in
+                guard ShipLink.isShipQR(text) else { return false }
+                sender.saveKey(text)
+                scanning = false
+                return true
+            }, close: { scanning = false })
+        }
     }
 }
 
