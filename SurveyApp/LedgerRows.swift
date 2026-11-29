@@ -90,17 +90,10 @@ struct BookRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 8) {
-                    Text(entry.name)
-                        .font(SurveyType(15, .heavy))
-                        .lineLimit(1)
-                    if let kind = entry.kind, !kind.isEmpty {
-                        Text(kind)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(SurveyColor.muted)
-                            .lineLimit(1)
-                    }
-                }
+                // 点名と種類は1つの文字にする（読み上げで一続きに読まれ、UI 試験も1つの部品で見る）。
+                (Text(entry.name).font(SurveyType(15, .heavy))
+                    + Text("  \(entry.kind ?? "")").font(.system(size: 12, weight: .semibold)).foregroundStyle(SurveyColor.muted))
+                    .lineLimit(1)
                 Text(String(format: "%.5f°N  %.5f°E", entry.latitudeDegrees, entry.longitudeDegrees))
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .accessibilityIdentifier("book-ll-\(entry.name)")
