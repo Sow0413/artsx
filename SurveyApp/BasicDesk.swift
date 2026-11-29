@@ -293,18 +293,15 @@ struct BasicDesk: View {
                     }
                 }
             }
+            if !staged.isEmpty {
+                Text("仮置き \(staged.count)件（左へスワイプで外す）")
+                    .font(SurveyType(15, .heavy))
+                    .foregroundStyle(SurveyColor.muted)
+            }
             ForEach(staged) { observation in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("仮置き \(observation.name) \(observation.captured.solutionLabel)")
-                        .font(SurveyType(16, .heavy))
-                    Text(CoordinateText.accuracyMeters(observation.captured.horizontalAccuracyMeters))
-                        .font(SurveyType(13, .semibold))
-                        .foregroundStyle(SurveyColor.muted)
-                    DeskTile(title: "台帳へ入れる", systemImage: "book.closed", identifier: "accept-\(observation.name)", prominent: true) {
-                        field.acceptStaged(observation)
-                    }
+                SwipeToRemoveRow(identifier: observation.name, onRemove: { field.dismissStaged(observation) }) {
+                    StagedRow(observation: observation) { field.acceptStaged(observation) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("座標簿")
                 .font(SurveyType(18, .heavy))
@@ -329,26 +326,10 @@ struct BasicDesk: View {
                     .foregroundStyle(SurveyColor.muted)
             }
             ForEach(points) { entry in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(entry.name)  \(entry.kind ?? "")")
-                        .font(SurveyType(16, .heavy))
-                    Text(String(format: "%.5f°N  %.5f°E", entry.latitudeDegrees, entry.longitudeDegrees))
-                        .font(SurveyType(15, .heavy))
-                        .accessibilityIdentifier("book-ll-\(entry.name)")
-                    Text(line(entry))
-                        .font(SurveyType(13, .semibold))
-                        .foregroundStyle(SurveyColor.muted)
-                    HStack(alignment: .top, spacing: 10) {
-                        DeskTile(title: "ここへ", systemImage: "location.fill", identifier: "aim-\(entry.name)") {
-                            field.aimBasic(entry)
-                        }
-                        DeskTile(title: "名前", systemImage: "textformat") {
-                            editing = entry.name
-                            pointName = entry.name
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                BookRow(entry: entry, detail: line(entry), onAim: { field.aimBasic(entry) }, onRename: {
+                    editing = entry.name
+                    pointName = entry.name
+                })
             }
             if !editing.isEmpty {
                 TextField("新しい点名", text: $pointName)

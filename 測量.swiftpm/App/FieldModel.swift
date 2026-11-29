@@ -2496,7 +2496,19 @@ final class FieldModel: ObservableObject {
     /// 仮置きの点。座標簿に同じ名前が無いものだけ。
     func stagedPoints() -> [FieldObservation] {
         let booked = Set(basicPoints().map(\.name))
-        return observations.observations.filter { !booked.contains($0.name) }
+        let dismissed = dismissedStaged
+        return observations.observations.filter { !booked.contains($0.name) && !dismissed.contains($0.id) }
+    }
+
+    /// 仮置きから外した観測。記録（観測ログ）は消さず、一覧に出さないだけ。
+    @Published private(set) var dismissedStaged: Set<UUID> = Set(
+        (UserDefaults.standard.stringArray(forKey: "staged.dismissed") ?? []).compactMap(UUID.init(uuidString:))
+    )
+
+    func dismissStaged(_ observation: FieldObservation) {
+        dismissedStaged.insert(observation.id)
+        UserDefaults.standard.set(dismissedStaged.map(\.uuidString), forKey: "staged.dismissed")
+        captureMessage = "\(observation.name)を仮置きから外しました（観測の記録は残っています）。"
     }
 
     /// 検品した仮置きを、人が押したときだけ台帳へ入れる。
