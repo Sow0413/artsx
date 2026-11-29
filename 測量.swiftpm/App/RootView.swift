@@ -152,9 +152,11 @@ struct RootView: View {
         .modifier(MeshPresenceWatcher(field: field))
         .sheet(isPresented: $showsDrawingImport) {
             NavigationStack {
-                SheetImportPage(field: field) {
+                SheetImportPage(field: field, onNext: {
                     showsDrawingImport = false
-                }
+                }, onShowMap: {
+                    showsDrawingImport = false
+                })
                 .navigationTitle("図面を読み込む")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

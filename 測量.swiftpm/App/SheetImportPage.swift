@@ -11,6 +11,8 @@ import PDFKit
 struct SheetImportPage: View {
     @ObservedObject var field: FieldModel
     var onNext: () -> Void
+    /// シートで開いた時は、地図を見せる前にシートを閉じる（閉じないと地図がシートの下に隠れる）。
+    var onShowMap: (() -> Void)? = nil
 
     private static let uiTestPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
 
@@ -75,9 +77,9 @@ struct SheetImportPage: View {
                     Button {
                         if field.canPlaceOnSite {
                             field.placeImportedSheet()
-                        } else {
-                            field.tab = .map
                         }
+                        field.tab = .map
+                        onShowMap?()
                     } label: {
                         Text("地図で見る")
                             .font(SurveyType(18, .heavy))
