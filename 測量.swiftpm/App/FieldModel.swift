@@ -439,9 +439,9 @@ final class FieldModel: ObservableObject {
         }
         rtkSession?.onLaserFailed = { [weak self] in
             self?.instrumentMessage = "測れず"
-            if self?.laserRecordPending != nil {
+            if let pending = self?.laserRecordPending {          // 測れなくても記録は止めない（高さだけ地面に下ろさない）
                 self?.laserRecordPending = nil
-                self?.captureMessage = "下レーザーで測れませんでした。記録していません。"
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
             }
         }
         rtkSession?.onLaserLamp = { [weak self] lamp in
@@ -449,9 +449,9 @@ final class FieldModel: ObservableObject {
         }
         rtkSession?.onLaserNeedAim = { [weak self] in
             self?.instrumentMessage = "先に点灯してください。"
-            if self?.laserRecordPending != nil {
+            if let pending = self?.laserRecordPending {
                 self?.laserRecordPending = nil
-                self?.captureMessage = "下レーザーが点灯しませんでした。記録していません。"
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
             }
         }
         if UserDefaults.standard.object(forKey: rawCaptureKey) == nil {
@@ -1370,7 +1370,7 @@ final class FieldModel: ObservableObject {
         return true
     }
 
-    private func stageCurrentPoint(asGCP: Bool, laserMeasured: Bool = false) -> Bool {
+    private func stageCurrentPoint(asGCP: Bool, laserMeasured: Bool = false, laserFailed: Bool = false) -> Bool {
         rtkSession?.setObserving(true)
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
@@ -1409,6 +1409,10 @@ final class FieldModel: ObservableObject {
             epochCount: epochWatch.count
         )
         annotate(&condition, position: position)
+        if laserFailed {                                          // この点は下レーザーで測れなかった＝前の距離を使わない
+            condition.groundHeightMeters = nil
+            condition.antennaMethod = "下レーザー（測れず）"
+        }
         let observation = FieldObservation(
             name: name,
             workID: asGCP ? "boundary" : workCatalog.selected.id,
@@ -1424,7 +1428,9 @@ final class FieldModel: ObservableObject {
         captureMessage = asGCP
             ? "\(name)を仮置きしました。GCP \(position.solutionLabel) \(accuracy)。"
             : "\(name)を仮置きしました。\(position.solutionLabel) \(accuracy)。"
-        if laserMeasured, let laser = instrument.laserMeters {
+        if laserFailed {
+            captureMessage = (captureMessage ?? "") + "下レーザーで測れなかったので、高さは地面に下ろしていません（アンテナの高さ）。測り直すなら、もう一度記録してください。"
+        } else if laserMeasured, let laser = instrument.laserMeters {
             captureMessage = (captureMessage ?? "") + String(format: "下レーザー %.3f m で地面に下ろしました。", laser)
         } else if condition.groundHeightMeters == nil {
             captureMessage = (captureMessage ?? "") + "高さは地面に下ろしていません（器械設定で下レーザーを選ぶと、記録のたびに測ります）。"
@@ -1446,9 +1452,9 @@ final class FieldModel: ObservableObject {
         }
         #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + LaserRecordPlan.timeoutSeconds) { [weak self] in
-            guard let self, self.laserRecordPending?.token == token else { return }
+            guard let self, let pending = self.laserRecordPending, pending.token == token else { return }
             self.laserRecordPending = nil
-            self.captureMessage = "下レーザーで測れませんでした（返事が無い）。記録していません。"
+            _ = self.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
         }
     }
 
