@@ -3134,7 +3134,7 @@ final class FieldModel: ObservableObject {
         let rms = fit.rmsMeters * 1000
         let verdict = rms <= 20 ? "当てはまりは良好（2cm 以内）" : "残差が 2cm を超えています。既知点の取り違えか、測り直しを確かめてください"
         localizeMessage = String(format: "当てはめを計算しました。残差 %.1f mm。縮尺は1のまま。", rms)
-            + "\(verdict)。この結果はまだ測設・書き出しの座標には使いません。
+            + "\(verdict)。この結果はまだ測設・書き出しの座標には使いません。"
     }
 
     func refreshCadPoints() -> [NamedStakePoint] {
