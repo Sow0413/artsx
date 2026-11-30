@@ -150,6 +150,29 @@ final class ShipLinkTests: XCTestCase {
         XCTAssertEqual(back.first?.tiltMaxDegrees ?? 0, 1.25, accuracy: 1e-9)
     }
 
+    // MARK: - 座標簿（book.sqlite）に新しい項目が残る
+
+    func testBookStoreKeepsHeightReferenceTiltAndOrthometric() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("book-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = CoordinateBookEntry(name: "T2", latitudeDegrees: 34.6851, longitudeDegrees: 135.8048, ellipsoidalHeightMeters: 506.811,
+                                        orthometricHeightMeters: 467.416, horizontalAccuracyMeters: 0.014, verticalAccuracyMeters: 0.02,
+                                        satelliteCount: 20, fixDurationSeconds: 10, recordedAt: Date(timeIntervalSince1970: 1_792_454_400),
+                                        kind: "観測", source: "観測", solution: .rtkFix,
+                                        antennaHeightMeters: 1.8, heightReference: "地面（下レーザー）", tiltMedianDegrees: 0.3, tiltMaxDegrees: 0.45)
+        try CoordinateBookStore.upsert([entry], projectDirectory: directory)
+        let back = try XCTUnwrap(CoordinateBookStore.entries(projectDirectory: directory).first)
+        XCTAssertEqual(back.ellipsoidalHeightMeters ?? 0, 506.811, accuracy: 1e-9)
+        XCTAssertEqual(back.orthometricHeightMeters ?? 0, 467.416, accuracy: 1e-9)
+        XCTAssertEqual(back.antennaHeightMeters ?? 0, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(back.heightReference, "地面（下レーザー）")
+        XCTAssertEqual(back.tiltMedianDegrees ?? 0, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(back.tiltMaxDegrees ?? 0, 0.45, accuracy: 1e-9)
+        // 同じ表をもう一度開いても（列を足す処理が2回目でも）壊れない
+        try CoordinateBookStore.upsert([entry], projectDirectory: directory)
+        XCTAssertEqual(CoordinateBookStore.count(projectDirectory: directory), 1)
+    }
+
     // MARK: - 下レーザーで地面に下ろす
 
     func testLaserDropIsHousingPlusDistanceAndTiltShortensIt() {

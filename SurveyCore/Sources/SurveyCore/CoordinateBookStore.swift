@@ -134,9 +134,9 @@ public enum CoordinateBookStore {
         case double(Double)
     }
 
-    private static let columns = "name, latitude, longitude, height, horizontal, vertical, satellites, duration, recorded_at, recorded_day, kind, source, stage, solution, pdop, correction_age, correction_source, epochs, receiver, satellite_note"
+    private static let columns = "name, latitude, longitude, height, horizontal, vertical, satellites, duration, recorded_at, recorded_day, kind, source, stage, solution, pdop, correction_age, correction_source, epochs, receiver, satellite_note, orthometric, antenna_height, height_reference, tilt_median, tilt_max"
     private static let insertSQL = """
-    INSERT INTO points (\(columns), name_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    INSERT INTO points (\(columns), name_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(name) DO UPDATE SET
         latitude=excluded.latitude, longitude=excluded.longitude, height=excluded.height,
         horizontal=excluded.horizontal, vertical=excluded.vertical, satellites=excluded.satellites,
@@ -144,6 +144,8 @@ public enum CoordinateBookStore {
         kind=excluded.kind, source=excluded.source, stage=excluded.stage, solution=excluded.solution,
         pdop=excluded.pdop, correction_age=excluded.correction_age, correction_source=excluded.correction_source,
         epochs=excluded.epochs, receiver=excluded.receiver, satellite_note=excluded.satellite_note,
+        orthometric=excluded.orthometric, antenna_height=excluded.antenna_height, height_reference=excluded.height_reference,
+        tilt_median=excluded.tilt_median, tilt_max=excluded.tilt_max,
         name_key=excluded.name_key
     """
 
@@ -177,9 +179,18 @@ public enum CoordinateBookStore {
             epochs INTEGER,
             receiver TEXT,
             satellite_note TEXT,
-            name_key TEXT NOT NULL DEFAULT ''
+            name_key TEXT NOT NULL DEFAULT '',
+            orthometric REAL,
+            antenna_height REAL,
+            height_reference TEXT,
+            tilt_median REAL,
+            tilt_max REAL
         )
         """)
+        // 後から足した列。前の版で作った表には無いので足す（ある時の失敗は無視してよい）。
+        for column in ["orthometric REAL", "antenna_height REAL", "height_reference TEXT", "tilt_median REAL", "tilt_max REAL"] {
+            _ = sqlite3_exec(db, "ALTER TABLE points ADD COLUMN \(column)", nil, nil, nil)
+        }
         try exec(db, "CREATE INDEX IF NOT EXISTS points_name_key ON points(name_key)")
         try exec(db, "CREATE INDEX IF NOT EXISTS points_kind ON points(kind)")
         try exec(db, "CREATE INDEX IF NOT EXISTS points_source ON points(source)")
@@ -276,7 +287,12 @@ public enum CoordinateBookStore {
         bind(statement, 18, entry.epochCount)
         bind(statement, 19, entry.receiverLabel)
         bind(statement, 20, entry.satelliteNote)
-        bind(statement, 21, entry.name.uppercased())
+        bind(statement, 21, entry.orthometricHeightMeters)
+        bind(statement, 22, entry.antennaHeightMeters)
+        bind(statement, 23, entry.heightReference)
+        bind(statement, 24, entry.tiltMedianDegrees)
+        bind(statement, 25, entry.tiltMaxDegrees)
+        bind(statement, 26, entry.name.uppercased())
     }
 
     private static func read(_ statement: OpaquePointer?) -> CoordinateBookEntry? {
@@ -288,6 +304,7 @@ public enum CoordinateBookStore {
             latitudeDegrees: sqlite3_column_double(statement, 1),
             longitudeDegrees: sqlite3_column_double(statement, 2),
             ellipsoidalHeightMeters: optionalDouble(statement, 3),
+            orthometricHeightMeters: optionalDouble(statement, 20),
             horizontalAccuracyMeters: sqlite3_column_double(statement, 4),
             verticalAccuracyMeters: optionalDouble(statement, 5),
             satelliteCount: optionalInt(statement, 6),
@@ -302,7 +319,11 @@ public enum CoordinateBookStore {
             correctionSource: text(statement, 16),
             epochCount: optionalInt(statement, 17),
             receiverLabel: text(statement, 18),
-            satelliteNote: text(statement, 19)
+            satelliteNote: text(statement, 19),
+            antennaHeightMeters: optionalDouble(statement, 21),
+            heightReference: text(statement, 22),
+            tiltMedianDegrees: optionalDouble(statement, 23),
+            tiltMaxDegrees: optionalDouble(statement, 24)
         )
     }
 
