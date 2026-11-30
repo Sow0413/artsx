@@ -427,10 +427,14 @@ final class FieldModel: ObservableObject {
         rtkSession?.onDeviceTilt = { [weak self] degrees in
             self?.noteTilt(degrees, fromDevice: true)
         }
-        rtkSession?.onLaserDistance = { [weak self] meters in
+        rtkSession?.onLaserDistance = { [weak self] meters, down in
+            self?.laserReadingMeters = meters
+            guard down else {                                    // 前レーザーは壁までの距離＝地面までの距離に使わない
+                self?.instrumentMessage = String(format: "前レーザー %.3f m", meters)
+                return
+            }
             self?.instrument.laserMeters = meters
             self?.instrument.antennaMethod = "laser"
-            self?.laserReadingMeters = meters
             self?.instrumentMessage = String(format: "下レーザー %.3f m", meters)
             if let pending = self?.laserRecordPending {          // 記録のために測った距離＝この距離で今の点を記録する
                 self?.laserRecordPending = nil
@@ -2146,7 +2150,10 @@ final class FieldModel: ObservableObject {
             finishBenchmark(recorder)
             return true
         }
-        recorder.tick(reading: reading, now: now)
+        // 既知点の高さは地面（印）。標本は信頼できる FIX だけを、地面に下ろしてから取る（FLOAT や単独を平均に入れない）。
+        if let position = reading.position, position.isTrustedRTKFix {
+            recorder.tick(reading: PositionReading(position: groundLowered(position), availability: reading.availability), now: now)
+        }
         benchmark = recorder
         return false
     }
@@ -2771,7 +2778,7 @@ final class FieldModel: ObservableObject {
     var cadHint: String {
         guard let position = navigationReading.position, position.isPlottable,
               let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return "" }
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else { return "" }
         if let heading = position.headingDegrees ?? position.courseDegrees {
             let rad = (heading - guide.azimuthDegrees) * .pi / 180
             let forward = cos(rad)
@@ -2787,7 +2794,7 @@ final class FieldModel: ObservableObject {
 
     var cadDistanceMeters: Double? {
         guard let position = navigationReading.position, position.isPlottable, let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return nil }
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else { return nil }
         return guide.distanceMeters
     }
 
@@ -2887,15 +2894,15 @@ final class FieldModel: ObservableObject {
                 height: "高さは未確認"
             )
         }
-        let zone = PlaneZoneLabel.button(drawing.zone)
+        let zone = PlaneZoneLabel.button(stakeZone)
         guard let position = navigationReading.position, position.isPlottable,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else {
             return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
         }
         let height = CoordinateText.cutFill(
-            current: position.ellipsoidalHeightMeters,
+            current: groundLowered(position).ellipsoidalHeightMeters,
             design: target.ellipsoidalHeightMeters
-        ) ?? "高さは未確認"
+        ) ?? (target.ellipsoidalHeightMeters == nil ? "高さは未確認" : "高さは未確認（地面に下ろせない）")
         return StakeoutLines(
             zone: zone,
             name: target.name,
@@ -2909,8 +2916,26 @@ final class FieldModel: ObservableObject {
     /// 設計の楕円体高があるときだけ。ジオイドは作らない。
     var stakeoutCutFill: String? {
         guard let target = basicTarget, let position = navigationReading.position else { return nil }
-        return CoordinateText.cutFill(current: position.ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
+        return CoordinateText.cutFill(current: groundLowered(position).ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
     }
+
+    /// 受信機の位置（アンテナ）を、ポール高か下レーザーで地面（測った印）に下ろす。下ろせなければ高さは nil。
+    /// 測設の切り盛りと較差は、設計（地面）と地面どうしで比べる。
+    private func groundLowered(_ position: GeodeticPosition) -> GeodeticPosition {
+        var lowered = position
+        lowered.ellipsoidalHeightMeters = position.ellipsoidalHeightMeters.flatMap {
+            instrument.groundMarkMeters(ellipsoidal: $0, tiltDegrees: tiltDegrees)
+        }
+        return lowered
+    }
+
+    /// 今の位置を地面に下ろした楕円体高（KBM などの高さ合わせ用）。下ろせなければ nil。
+    var groundEllipsoidalNow: Double? {
+        reading.position.flatMap { groundLowered($0).ellipsoidalHeightMeters }
+    }
+
+    /// 測設の系。図面・現場パック・座標簿で決まった系を先に使う（drawing.zone の既定 9 に落ちない）。
+    private var stakeZone: Int { trustedZone ?? drawing.zone }
 
     private static func horizontalText(_ meters: Double) -> String {
         let magnitude = abs(meters)
@@ -2956,7 +2981,7 @@ final class FieldModel: ObservableObject {
                 return false
             }
         }
-        guard let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+        guard let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else {
             captureMessage = "目標までの距離を出せません。"
             return false
         }
@@ -2980,10 +3005,11 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        let height = guide.heightMeters.map { String(format: "%+.3f", $0) } ?? "—"
+        // 較差は「観測 − 設計」。案内の北・東は「設計 − 今」（残りの移動量）なので符号を返す。X は北、Y は東。
+        let height = guide.heightMeters.map { String(format: "%+.3f", $0) } ?? "—（地面に下ろせない）"
         let result = String(
-            format: "%@を仮置きしました。ΔX %+.3f ΔY %+.3f ΔH %@",
-            name, guide.eastMeters, guide.northMeters, height
+            format: "%@を仮置きしました。較差（観測−設計）ΔX(北) %+.3f ΔY(東) %+.3f ΔH %@",
+            name, -guide.northMeters, -guide.eastMeters, height
         )
         stakeResult = result
         captureMessage = result

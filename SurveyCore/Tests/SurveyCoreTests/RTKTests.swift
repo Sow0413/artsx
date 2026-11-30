@@ -4,7 +4,7 @@ import XCTest
 final class RTKTests: XCTestCase {
     func testGGAFixConvertsDegreesAndEstimatesAccuracy() {
         var parser = NMEAParser()
-        let epoch = parser.consume("$GNGGA,092750.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*5A")
+        let epoch = parser.consume("$GNGGA,092750.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*56")
         XCTAssertEqual(epoch?.latitudeDegrees ?? -1, 35 + 41.0 / 60.0, accuracy: 1e-7)
         XCTAssertEqual(epoch?.longitudeDegrees ?? -1, 139.75, accuracy: 1e-7)
         XCTAssertEqual(epoch?.ellipsoidalHeightMeters ?? -1, 77.2, accuracy: 1e-6)
@@ -21,10 +21,10 @@ final class RTKTests: XCTestCase {
 
     func testGSTAndGSAApplyOnTheNextGGA() {
         var parser = NMEAParser()
-        XCTAssertNil(parser.consume("$GNGST,092750.000,0.02,0.01,0.01,0,0.006,0.008,0.015*00"))
-        XCTAssertNil(parser.consume("$GNGSA,A,3,01,02,03,04,05,06,07,08,09,10,11,12,1.4,0.9,1.1*00"))
+        XCTAssertNil(parser.consume("$GNGST,092750.000,0.02,0.01,0.01,0,0.006,0.008,0.015*56"))
+        XCTAssertNil(parser.consume("$GNGSA,A,3,01,02,03,04,05,06,07,08,09,10,11,12,1.4,0.9,1.1*23"))
         XCTAssertEqual(parser.pdop ?? -1, 1.4, accuracy: 1e-9)
-        let epoch = parser.consume("$GNGGA,092751.000,3541.0000,S,13945.0000,W,5,9,1.0,10,M,36,M,1.5,9*00")
+        let epoch = parser.consume("$GNGGA,092751.000,3541.0000,S,13945.0000,W,5,9,1.0,10,M,36,M,1.5,9*57")
         XCTAssertEqual(epoch?.latitudeDegrees ?? 0, -(35 + 41.0 / 60.0), accuracy: 1e-7)
         XCTAssertEqual(epoch?.longitudeDegrees ?? 0, -139.75, accuracy: 1e-7)
         XCTAssertEqual(epoch?.fixQuality, .float)
@@ -36,10 +36,10 @@ final class RTKTests: XCTestCase {
 
     func testQualityWordsAndEmptyAge() {
         var parser = NMEAParser()
-        let dgps = parser.consume("$GNGGA,092750.000,3540.0000,N,13940.0000,E,2,8,1.0,1,M,36,M,0.5,42*00")
+        let dgps = parser.consume("$GNGGA,092750.000,3540.0000,N,13940.0000,E,2,8,1.0,1,M,36,M,0.5,42*55")
         XCTAssertEqual(dgps?.fixQuality, .dgps)
         XCTAssertEqual(dgps?.stage, .iphone)
-        let alone = parser.consume("$GNGGA,092750.000,3540.0000,N,13940.0000,E,1,8,1.2,10.0,M,36.0,M,,*00")
+        let alone = parser.consume("$GNGGA,092750.000,3540.0000,N,13940.0000,E,1,8,1.2,10.0,M,36.0,M,,*49")
         XCTAssertEqual(alone?.fixQuality, .standalone)
         XCTAssertNil(alone?.correctionAgeSeconds)
         XCTAssertEqual(alone?.stationID, "")

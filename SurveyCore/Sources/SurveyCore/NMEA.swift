@@ -48,7 +48,7 @@ public struct NMEAEpoch: Equatable, Sendable {
     }
 }
 
-/// `$GNGGA` / `$GNGST` / `$GNGSA` だけを読む。チェックサムは検証せず、`*` 以降を捨てる。
+/// `$GNGGA` / `$GNGST` / `$GNGSA` だけを読む。`*hh` があればチェックサムを確かめ、合わない行は捨てる（BLE で化けた行を FIX として入れない）。
 public struct NMEAParser: Sendable {
     public private(set) var pdop: Double?
     private var horizontalStdDev: Double?
@@ -59,7 +59,7 @@ public struct NMEAParser: Sendable {
     /// GGA で位置が取れたときだけエポックを返す。GST と GSA は内部の誤差と PDOP を更新する。
     public mutating func consume(_ line: String) -> NMEAEpoch? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("$") else { return nil }
+        guard trimmed.hasPrefix("$"), Self.checksumMatches(trimmed) else { return nil }
         let payload = trimmed.split(separator: "*", maxSplits: 1).first.map(String.init) ?? trimmed
         let fields = payload.components(separatedBy: ",")
         guard let head = fields.first, head.count >= 6 else { return nil }
@@ -91,7 +91,17 @@ public struct NMEAParser: Sendable {
         if let altitude = Double(fields[8]) { verticalStdDev = altitude }
     }
 
-    private func parseGGA(_ fields: [String], sentence: String) -> NMEAEpoch? {
+    /// `*hh` の XOR チェックサム。`*` が無い行は確かめようがないので通す。
+    static func checksumMatches(_ sentence: String) -> Bool {
+        guard let star = sentence.lastIndex(of: "*") else { return true }
+        let hex = sentence[sentence.index(after: star)...].prefix(2)
+        guard hex.count == 2, let want = UInt8(hex, radix: 16) else { return false }
+        var sum: UInt8 = 0
+        for byte in sentence[sentence.index(after: sentence.startIndex)..<star].utf8 { sum ^= byte }
+        return sum == want
+    }
+
+    private mutating func parseGGA(_ fields: [String], sentence: String) -> NMEAEpoch? {
         // $xxGGA,time,lat,N/S,lon,E/W,quality,numSat,hdop,alt,M,geoid,M,age,station
         guard fields.count >= 14 else { return nil }
         guard let latitude = Self.degrees(from: fields[2], hemisphere: fields[3]),
@@ -109,12 +119,15 @@ public struct NMEAParser: Sendable {
         let hdop = Double(fields[8])
         let orthometric = Double(fields[9])
         let geoid = Double(fields[11])
-        let ellipsoidal: Double? = (orthometric != nil && geoid != nil) ? orthometric! + geoid! : orthometric
+        // 楕円体高＝海面からの高さ＋ジオイド高。ジオイドの欄が空なら楕円体高は出せない（海面からの高さを楕円体高にしない）。
+        let ellipsoidal: Double? = (orthometric != nil && geoid != nil) ? orthometric! + geoid! : nil
         let ageField = fields.count > 13 ? fields[13] : ""
         let age = ageField.isEmpty ? nil : Double(ageField)
         let station = fields.count > 14 ? fields[14].trimmingCharacters(in: .whitespaces) : ""
         let horizontal = horizontalStdDev ?? ((hdop ?? 1.0) * (fix == .rtkFix ? 0.01 : fix == .float ? 0.3 : 1.5))
         let vertical = verticalStdDev ?? (horizontal * 1.8)
+        horizontalStdDev = nil                              // 誤差は次の1エポックにだけ使う（届かなくなった古い誤差を使い回さない）
+        verticalStdDev = nil
         let stage: PositionStage = (fix == .rtkFix || fix == .float) ? .rtk : .iphone
         return NMEAEpoch(
             sentence: sentence,

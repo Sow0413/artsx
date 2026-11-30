@@ -327,8 +327,8 @@ struct InstrumentSetupForm: View {
             return
         }
         field.instrument.kbmH = h
-        guard let ellipsoidal = field.reading.position?.ellipsoidalHeightMeters else {
-            field.instrumentMessage = "いまの高さが無いので、KBMを測れません。"
+        guard let ellipsoidal = field.groundEllipsoidalNow else {
+            field.instrumentMessage = "地面の高さが出せないので、KBMを測れません（ポール高か下レーザーを設定）。"
             return
         }
         field.recordKBMSample(ellipsoidal: ellipsoidal)

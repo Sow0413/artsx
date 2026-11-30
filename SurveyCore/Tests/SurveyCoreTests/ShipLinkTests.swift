@@ -173,6 +173,22 @@ final class ShipLinkTests: XCTestCase {
         XCTAssertEqual(CoordinateBookStore.count(projectDirectory: directory), 1)
     }
 
+    // MARK: - 受信機の文（NMEA）
+
+    func testCorruptedSentenceIsDroppedAndMissingGeoidGivesNoEllipsoidalHeight() {
+        var parser = NMEAParser()
+        XCTAssertNil(parser.consume("$GNGGA,092750.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*00"), "チェックサムが合わない行を FIX として入れない")
+        XCTAssertEqual(parser.consume("$GNGGA,092750.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*56")?.ellipsoidalHeightMeters ?? 0, 77.2, accuracy: 1e-6)
+        XCTAssertNil(parser.consume("$GNGGA,092750.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,,M,2.0,1234*4A")?.ellipsoidalHeightMeters, "ジオイドの欄が空なら楕円体高は出さない")
+    }
+
+    func testErrorEstimateIsUsedForOneEpochOnly() {
+        var parser = NMEAParser()
+        _ = parser.consume("$GNGST,092750.000,0.02,0.01,0.01,0,0.006,0.008,0.015*56")
+        XCTAssertEqual(parser.consume("$GNGGA,092751.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*57")?.horizontalAccuracyMeters ?? 0, 0.01, accuracy: 1e-6)
+        XCTAssertEqual(parser.consume("$GNGGA,092752.000,3541.0000,N,13945.0000,E,4,12,0.9,40.5,M,36.7,M,2.0,1234*54")?.horizontalAccuracyMeters ?? 0, 0.009, accuracy: 1e-6, "古い誤差を使い回さない")
+    }
+
     // MARK: - 下レーザーで地面に下ろす
 
     func testLaserDropIsHousingPlusDistanceAndTiltShortensIt() {

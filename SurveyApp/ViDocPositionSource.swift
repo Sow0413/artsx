@@ -24,7 +24,10 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     public private(set) var stage: PositionStage = .iphone   // Fix/Float 到達で .rtk に上げる
     public var onFirmware: ((String) -> Void)?
     public var onTilt: ((Double) -> Void)?
-    public var onLaserMeters: ((Double) -> Void)?
+    /// 距離と、下向きで測ったか（true＝下レーザー＝地面まで／false＝前レーザー）。
+    public var onLaserMeters: ((Double, Bool) -> Void)?
+    /// 最後に頼んだ測距の向き。読みに向きを付けて渡す（前の距離を地面までの距離に使わない）。
+    private var rangingDown = true
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
     public var onLaserNeedAim: (() -> Void)?
@@ -372,7 +375,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     private func publishLaser() {
         switch plan.takeLaserReading() {
         case .meters(let meters):
-            onLaserMeters?(meters)
+            onLaserMeters?(meters, rangingDown)
         case .failed:
             onLaserFailed?()
         case nil:
@@ -528,6 +531,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled else { return }
             let now = Date().timeIntervalSinceReferenceDate
+            self.rangingDown = false
             let frames = self.plan.measureFront(seconds: seconds, at: now)
             if frames.isEmpty, !self.plan.lightIsOn || self.plan.beamIsDown {
                 self.onLaserNeedAim?()
@@ -556,6 +560,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled else { return }
             let now = Date().timeIntervalSinceReferenceDate
+            self.rangingDown = true
             let frames = self.plan.measureDown(seconds: seconds, at: now)
             if frames.isEmpty, !self.plan.lightIsOn {
                 self.onLaserNeedAim?()
@@ -623,6 +628,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         boot = ViDocBoot()
         plan = ViDocCommandPlan()
         stream = ViDocStreamParser()
+        nmea = NMEAParser()                                  // つなぎ直したら誤差・PDOP の持ち越しも捨てる
         sawDeviceAngle = false
         publishedLamp = .off
         onLaserLamp?(.off)
