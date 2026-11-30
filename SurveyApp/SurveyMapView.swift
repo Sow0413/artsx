@@ -44,7 +44,7 @@ struct SurveyMapView: UIViewRepresentable {
             points: field.visibleControlPoints,
             selectedID: field.selectedControlPointID
         )
-        context.coordinator.syncObserved(on: map, observations: field.stagedPoints())
+        context.coordinator.syncObserved(on: map, observations: field.stagedPoints(), booked: field.mapBookPoints())
         context.coordinator.syncTiles(on: map, shown: field.showMapTiles)
         context.coordinator.attachedIndex = field.drawing.mapIndex
         context.coordinator.syncDrawing(
@@ -78,6 +78,8 @@ struct SurveyMapView: UIViewRepresentable {
         private var onSelectControlPoint: (String) -> Void = { _ in }
         private var controlAnnotations: [String: ControlPointAnnotation] = [:]
         private var observedAnnotations: [String: ObservedPointAnnotation] = [:]
+        /// 点の印（形＋点名）の絵。点名と種類ごとに1枚作って使い回す。
+        private var markCache: [String: UIImage] = [:]
         private var selectedControlID: String?
         private var store: TileStore?
         private var tileOverlay: MKTileOverlay?
@@ -691,12 +693,16 @@ struct SurveyMapView: UIViewRepresentable {
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: "observed-point")
                     ?? MKAnnotationView(annotation: observed, reuseIdentifier: "observed-point")
                 view.annotation = observed
-                view.image = Self.observedDot
-                view.centerOffset = CGPoint(x: 0, y: -8)
+                let image = pointMark(name: observed.name, booked: observed.booked)
+                view.image = image
+                // 形の中心をその点の位置に合わせる（絵の右側は点名なので、そのぶん右へずらす）
+                view.centerOffset = CGPoint(x: image.size.width / 2 - Self.markShape / 2, y: 0)
                 view.canShowCallout = false
+                view.displayPriority = .required                       // 重なっても間引かない
+                view.zPriority = .max                                  // 現在地の丸より上に描く（記録した点は立っている所＝丸の真下に隠れていた）
                 view.isAccessibilityElement = true
-                view.accessibilityIdentifier = "observed-\(observed.name)"
-                view.accessibilityLabel = "観測点 \(observed.name)"
+                view.accessibilityIdentifier = observed.booked ? "booked-\(observed.name)" : "observed-\(observed.name)"
+                view.accessibilityLabel = observed.booked ? "台帳の点 \(observed.name)" : "観測点 \(observed.name)"
                 return view
             }
             if let point = annotation as? ControlPointAnnotation {
@@ -892,8 +898,10 @@ struct SurveyMapView: UIViewRepresentable {
             map.addOverlay(overlay, level: .aboveRoads)
         }
 
-        func syncObserved(on map: MKMapView, observations: [FieldObservation]) {
-            let ids = Set(observations.map { $0.id.uuidString })
+        /// 仮置き（赤）と、台帳に入れた点（緑）。台帳に入れても地図から消えないように。
+        func syncObserved(on map: MKMapView, observations: [FieldObservation], booked: [CoordinateBookEntry] = []) {
+            let bookKeys = booked.map { "book-" + $0.name }
+            let ids = Set(observations.map { $0.id.uuidString } + bookKeys)
             for (id, annotation) in observedAnnotations where !ids.contains(id) {
                 map.removeAnnotation(annotation)
                 observedAnnotations.removeValue(forKey: id)
@@ -909,6 +917,16 @@ struct SurveyMapView: UIViewRepresentable {
                     continue
                 }
                 let mark = ObservedPointAnnotation(name: observation.name, coordinate: coordinate)
+                observedAnnotations[key] = mark
+                map.addAnnotation(mark)
+            }
+            for (entry, key) in zip(booked, bookKeys) {
+                let coordinate = CLLocationCoordinate2D(latitude: entry.latitudeDegrees, longitude: entry.longitudeDegrees)
+                if let existing = observedAnnotations[key] {
+                    existing.coordinate = coordinate
+                    continue
+                }
+                let mark = ObservedPointAnnotation(name: entry.name, coordinate: coordinate, booked: true)
                 observedAnnotations[key] = mark
                 map.addAnnotation(mark)
             }
@@ -1018,16 +1036,44 @@ struct SurveyMapView: UIViewRepresentable {
             }
         }()
 
-        private static let observedDot: UIImage = {
-            let size = CGSize(width: 22, height: 22)
-            let renderer = UIGraphicsImageRenderer(size: size)
-            return renderer.image { context in
-                UIColor.white.setFill()
-                context.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size))
-                UIColor(red: 0.86, green: 0.12, blue: 0.12, alpha: 1).setFill()
-                context.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 16, height: 16))
+        private static let markShape: CGFloat = 22
+
+        /// 点の印。形で見分ける（色だけだと日差しの中で見分けにくい）。点名を横に常に出す。
+        /// 仮置き＝赤い三角（まだ台帳に入れていない）／台帳＝緑の丸。
+        private func pointMark(name: String, booked: Bool) -> UIImage {
+            let key = (booked ? "b|" : "s|") + name
+            if let cached = markCache[key] { return cached }
+            let shape = Self.markShape
+            let font = UIFont.systemFont(ofSize: 14, weight: .heavy)
+            let text = name as NSString
+            let textSize = text.size(withAttributes: [.font: font])
+            let gap: CGFloat = 4, pad: CGFloat = 4
+            let size = CGSize(width: shape + gap + textSize.width + pad * 2, height: max(shape, textSize.height + 4))
+            let image = UIGraphicsImageRenderer(size: size).image { _ in
+                let box = CGRect(x: 0, y: (size.height - shape) / 2, width: shape, height: shape)
+                let path: UIBezierPath
+                if booked {
+                    path = UIBezierPath(ovalIn: box.insetBy(dx: 2, dy: 2))
+                } else {
+                    path = UIBezierPath()
+                    path.move(to: CGPoint(x: box.midX, y: box.minY + 1))
+                    path.addLine(to: CGPoint(x: box.maxX - 1, y: box.maxY - 2))
+                    path.addLine(to: CGPoint(x: box.minX + 1, y: box.maxY - 2))
+                    path.close()
+                }
+                UIColor.white.setStroke()
+                path.lineWidth = 3
+                path.stroke()
+                (booked ? UIColor(red: 0.10, green: 0.55, blue: 0.25, alpha: 1) : UIColor(red: 0.86, green: 0.12, blue: 0.12, alpha: 1)).setFill()
+                path.fill()
+                let label = CGRect(x: shape + gap, y: (size.height - textSize.height - 4) / 2, width: textSize.width + pad * 2, height: textSize.height + 4)
+                UIColor.white.withAlphaComponent(0.85).setFill()
+                UIBezierPath(roundedRect: label, cornerRadius: 4).fill()
+                text.draw(at: CGPoint(x: label.minX + pad, y: label.minY + 2), withAttributes: [.font: font, .foregroundColor: UIColor.black])
             }
-        }()
+            markCache[key] = image
+            return image
+        }
 
         private static let userDotImage: UIImage = {
             let size = CGSize(width: 28, height: 28)
@@ -1050,13 +1096,16 @@ final class CadArrowAnnotation: MKPointAnnotation {
 
 final class ObservedPointAnnotation: NSObject, MKAnnotation {
     let name: String
+    /// 台帳に入れた点（緑）。false は仮置き（赤）。
+    let booked: Bool
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String? { name }
-    var subtitle: String? { "観測点" }
+    var subtitle: String? { booked ? "台帳" : "観測点" }
 
-    init(name: String, coordinate: CLLocationCoordinate2D) {
+    init(name: String, coordinate: CLLocationCoordinate2D, booked: Bool = false) {
         self.name = name
         self.coordinate = coordinate
+        self.booked = booked
     }
 }
 

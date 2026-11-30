@@ -2653,7 +2653,7 @@ final class FieldModel: ObservableObject {
             do { try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot) } catch { failed = true }
         }
         saveFailure = failed ? "座標簿に \(entry.name) を保存できませんでした。空き容量を確かめてください。" : saveFailure
-        if SurveyBuild.basicMode { basicRevision += 1 }
+        basicRevision += 1                                   // 台帳が変わった印（地図と一覧の覚えを捨てる）
     }
 
     private func basicProjectReady() -> Bool {
@@ -2665,9 +2665,22 @@ final class FieldModel: ObservableObject {
         return true
     }
 
+    /// 今の現場の台帳。地図は位置が動くたびに描き直すので、台帳が変わるまで（basicRevision）覚えておく。
     func basicPoints() -> [CoordinateBookEntry] {
         guard let project = drawing.project else { return [] }
-        return ProjectStore.coordinateBookEntries(projectName: project.name, at: drawing.projectsRoot)
+        let key = "\(project.name)|\(basicRevision)"
+        if let memo = bookMemo, memo.key == key { return memo.value }
+        let value = ProjectStore.coordinateBookEntries(projectName: project.name, at: drawing.projectsRoot)
+        bookMemo = (key, value)
+        return value
+    }
+
+    private var bookMemo: (key: String, value: [CoordinateBookEntry])?
+
+    /// 地図に緑の点で出す台帳の点。読み込んだ点（測点の印で出ている物）は重ねない。
+    func mapBookPoints() -> [CoordinateBookEntry] {
+        let marked = Set(controlPoints.map(\.name))
+        return basicPoints().filter { !marked.contains($0.name) }
     }
 
     func renameBasicPoint(from oldName: String, to rawName: String) {
