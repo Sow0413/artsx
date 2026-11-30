@@ -510,7 +510,8 @@ struct BasicDesk: View {
     }
 
     private func runRestore() {
-        if Self.uiTest, let url = field.exportURL, let data = try? Data(contentsOf: url) {
+        if Self.uiTest, let url = field.exportURL,
+           let data = (try? Data(contentsOf: url.appendingPathComponent(FullBackup.jsonName))) ?? (try? Data(contentsOf: url)) {
             field.restoreBasicBackup(data: data)
         } else {
             file = .restore

@@ -4237,19 +4237,33 @@ final class FieldModel: ObservableObject {
         commitPlaneBook(data, filename: filename, zone: zone, adoptZone: true)
     }
 
+    /// 丸ごとの控え（座標簿・観測・器械設定・生データ＋sha256 の目録）。毎回新しいフォルダに作り、前の控えは消さない。
     func makeBasicBackup() {
-        let backup = BasicBackup.capture(at: drawing.projectsRoot)
-        guard let data = backup.data() else {
-            exportMessage = "バックアップを作れませんでした。"
-            return
-        }
-        let url = siteDirectory.appendingPathComponent("バックアップ.json")
-        do {
-            try data.write(to: url, options: .atomic)
-            exportURL = url
-            exportMessage = "バックアップを作りました。ファイルに保存すると、入れ直したあとも戻せます。"
-        } catch {
-            exportMessage = "バックアップを書けませんでした。"
+        let root = drawing.projectsRoot
+        let parent = siteDirectory.appendingPathComponent("バックアップ", isDirectory: true)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let journal = journal
+        exportMessage = "バックアップを作っています。"
+        exportURL = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: Result<FullBackup.Summary, Error> = Result {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                return try FullBackup.write(projectsRoot: root, observations: journal.allObservations(), documents: documents, into: parent)
+            }
+            let broken = (try? result.get()).map { FullBackup.verify(folder: $0.folder) } ?? []
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let summary) where broken.isEmpty:
+                    self.exportURL = summary.folder
+                    self.exportMessage = "バックアップを作りました（座標 \(summary.points) 点・観測 \(summary.observations) 件・生データ \(summary.rawFiles) 本、目録で照合済み）。フォルダごと保存してください。戻す時は中の \(FullBackup.jsonName) を選びます。"
+                case .success:
+                    self.exportURL = nil
+                    self.exportMessage = "バックアップの照合が合いません（\(broken.prefix(3).joined(separator: "、"))）。空き容量を確かめて、もう一度作ってください。"
+                case .failure:
+                    self.exportURL = nil
+                    self.exportMessage = "バックアップを書けませんでした。空き容量を確かめてください。"
+                }
+            }
         }
     }
 
@@ -4260,13 +4274,24 @@ final class FieldModel: ObservableObject {
         }
         do {
             let count = try backup.restore(at: drawing.projectsRoot)
+            let existing = Set(journal.allObservations().map(\.id))
+            let missing = FullBackup.missingObservations(in: backup, existing: existing)
+            var restoredObservations = 0
+            for observation in missing {
+                if (try? journal.commit(observation)) != nil { restoredObservations += 1 }
+            }
+            if restoredObservations > 0 {
+                observations = FieldObservationLog(observations: journal.recent())
+                observationCount = journal.count()
+                stagedMemo = nil
+            }
             drawing.reload()
             if let current = backup.projects.last?.project,
                let match = drawing.projects.first(where: { $0.name == current.name }) {
                 drawing.select(match)
             }
             basicRevision += 1
-            exportMessage = "\(count)点を戻しました。"
+            exportMessage = restoredObservations > 0 ? "\(count)点と観測 \(restoredObservations) 件を戻しました。" : "\(count)点を戻しました。"
         } catch {
             exportMessage = "戻せませんでした。"
         }
