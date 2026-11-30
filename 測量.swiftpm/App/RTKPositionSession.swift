@@ -101,13 +101,30 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     // MARK: PositionSource
     public func setObserving(_ on: Bool) { vidoc.setObserving(on) }
     public func setPPKBase(_ url: URL?) { vidoc.setPPKBase(url) }
+    // 生データの知らせは受信機のキューから来る。画面の状態（@Published）を書くので、ほかの知らせと同じくメインへ移す。
+    private var rawStatusHandler: ((String) -> Void)?
+    private var rawFinishedHandler: ((Bool) -> Void)?
     public var onRawStatus: ((String) -> Void)? {
-        get { vidoc.onRawStatus }
-        set { vidoc.onRawStatus = newValue }
+        get { rawStatusHandler }
+        set {
+            rawStatusHandler = newValue
+            if let handler = newValue {
+                vidoc.onRawStatus = { [weak self] text in self?.setMain { handler(text) } }
+            } else {
+                vidoc.onRawStatus = nil
+            }
+        }
     }
     public var onRawFinished: ((Bool) -> Void)? {
-        get { vidoc.onRawFinished }
-        set { vidoc.onRawFinished = newValue }
+        get { rawFinishedHandler }
+        set {
+            rawFinishedHandler = newValue
+            if let handler = newValue {
+                vidoc.onRawFinished = { [weak self] ok in self?.setMain { handler(ok) } }
+            } else {
+                vidoc.onRawFinished = nil
+            }
+        }
     }
     public func beginRawCapture(at base: URL) { vidoc.beginRawCapture(at: base) }
     public func endRawCapture() { vidoc.endRawCapture() }

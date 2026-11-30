@@ -436,6 +436,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             rawSession = session
             outbound.enqueueCommand(command)
             drainRTCM()
+            armRawTimeout()                                  // 戻しの返事が来なくても、送り直しと「戻し未確認」まで進める
             return
         }
         rawSession = nil
@@ -487,7 +488,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
 
     private func rawTimedOut() {
         guard var session = rawSession else { return }
-        guard session.phase == .reading || session.phase == .arming else { return }
+        guard session.phase != .recording else { return }         // 記録中は待つ（終わらせるのは人か画面の状態）
         if let command = session.timedOut(), RawCommandAudit.violation(in: command) == nil {
             rawSession = session
             outbound.enqueueCommand(command)
@@ -495,13 +496,17 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if let pending = session.valuesToPersist() {
                 try? RawPendingRestore.save(pending, in: pendingFolder())
             }
+            armRawTimeout()
             return
         }
         rawSession = session
         if session.phase == .finished {
-            RawPendingRestore.clear(in: pendingFolder())
-            rawBase = nil
-            onRawStatus?("停止")
+            let unverified = session.restoreUnverified
+            if !session.needsRestore { RawPendingRestore.clear(in: pendingFolder()) }
+            rawSession = nil
+            if !session.needsRestore { rawBase = nil }
+            onRawFinished?(unverified)
+            onRawStatus?(unverified ? RawObsFile.restoreUnverified : "停止")
         }
     }
 

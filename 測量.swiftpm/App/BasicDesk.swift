@@ -271,6 +271,9 @@ struct BasicDesk: View {
 
     private var ledgerPage: some View {
         subpage(title: "データ管理", identifier: "screen-ledger") {
+            if let failure = field.saveFailure {
+                SaveFailureBanner(text: failure)
+            }
             Text("データ管理")
                 .font(SurveyType(22, .heavy))
                 .accessibilityIdentifier("section-data")

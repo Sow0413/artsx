@@ -91,6 +91,8 @@ final class FieldModel: ObservableObject {
     @Published private(set) var observations: FieldObservationLog
     @Published var showsWorkSettings = false
     @Published private(set) var captureMessage: String?
+    /// 保存に失敗した時の知らせ。次に保存が通るまで赤い帯で出し続ける（「残しました」と出ても実は残っていない、を防ぐ）。
+    @Published private(set) var saveFailure: String?
     /// 測設を仮置きしたときの設計差。画面に残す。
     @Published private(set) var stakeResult: String?
     @Published var plannedRounds = 3
@@ -161,7 +163,13 @@ final class FieldModel: ObservableObject {
     @Published var rawCaptureStatus = "停止"
     private var rawObservationID: UUID?
     /// 下レーザーの距離を待っている記録（返ってきたらその距離で記録する）。
-    private var laserRecordPending: (asGCP: Bool, token: UUID)?
+    private var laserRecordPending: (asGCP: Bool, token: UUID)? {
+        didSet { recordPending = laserRecordPending != nil }
+    }
+    /// 記録を待っている間（下レーザーの距離待ち）。記録ボタンを止めて「測っています」を出す。
+    @Published private(set) var recordPending = false
+    /// 最後に記録ボタンを受け付けた時刻。続けて押された2回目は残さない。
+    private var lastRecordPressAt: Date?
     private let rawCaptureKey = "arts.raw-capture"
     @Published var ppkStatus = "停止"
     @Published var ppkShare: URL?
@@ -1356,14 +1364,40 @@ final class FieldModel: ObservableObject {
     /// 地図の記録。解の種類と精度を付けて仮置きし、座標簿には入れない。
     @discardableResult
     func stageMapObservation() -> Bool {
-        stageCurrentPoint(asGCP: false)
+        guard acceptRecordPress() else { return false }
+        let ok = stageCurrentPoint(asGCP: false)
+        if !ok { RecordCue.refused() }
+        return ok
+    }
+
+    /// 記録ボタンの受け付け。測っている最中や、1.5 秒以内の押し直しは受け付けない。
+    private func acceptRecordPress() -> Bool {
+        if recordPending {
+            captureMessage = "下レーザーで測っています。終わるまで待ってください。"
+            return false
+        }
+        let now = Date()
+        if let last = lastRecordPressAt, now.timeIntervalSince(last) < 1.5 {
+            captureMessage = "続けて押されたので、2回目は残していません。"
+            RecordCue.refused()
+            return false
+        }
+        lastRecordPressAt = now
+        return true
     }
 
     /// FIX のときだけ仮置きの GCP。座標簿には入れない。
     @discardableResult
     func stageMapGCP() -> Bool {
-        guard canStageGCP else { return false }
-        return stageCurrentPoint(asGCP: true)
+        guard canStageGCP else {
+            captureMessage = "GCP は RTK の FIX の時だけ残せます。"
+            RecordCue.refused()
+            return false
+        }
+        guard acceptRecordPress() else { return false }
+        let ok = stageCurrentPoint(asGCP: true)
+        if !ok { RecordCue.refused() }
+        return ok
     }
 
     var canStageGCP: Bool {
@@ -1424,6 +1458,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
+        RecordCue.recorded()
         if let base = ppkBase { PPKLog.noteObservation(observation.name, base: base) }
         if rawCaptureEnabled {
             startRawCapture(observation)
@@ -2580,10 +2615,12 @@ final class FieldModel: ObservableObject {
     }
 
     private func remember(_ entry: CoordinateBookEntry) {
-        try? journal.upsertBook(entry)
+        var failed = false
+        do { try journal.upsertBook(entry) } catch { failed = true }
         if let project = drawing.project {
-            try? ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+            do { try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot) } catch { failed = true }
         }
+        saveFailure = failed ? "座標簿に \(entry.name) を保存できませんでした。空き容量を確かめてください。" : saveFailure
         if SurveyBuild.basicMode { basicRevision += 1 }
     }
 
@@ -2640,6 +2677,7 @@ final class FieldModel: ObservableObject {
             kind: "設計"
         )
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
+        tab = .map                                            // 測設は地図で案内する（他のタブの上にカードを出さない）
         followCad()
     }
 
@@ -2648,6 +2686,7 @@ final class FieldModel: ObservableObject {
         horizontal.ellipsoidalHeightMeters = nil
         basicTarget = horizontal
         captureMessage = "\(entry.name) へ測設します。高さは未確認。"
+        tab = .map
         followCad()
     }
 
@@ -2959,8 +2998,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func recordStake() -> Bool {
-        if rawCaptureStatus == "記録中" { rawCaptureStatus = "停止" }
-        endRawCapture()
+        endRawCapture()                                       // 状態は受信機の知らせで変わる（ここで「停止」と書かない）
         guard basicProjectReady() else { return false }
         guard let target = basicTarget else {
             captureMessage = "先に測設する座標を選んでください。"
@@ -4172,9 +4210,30 @@ final class FieldModel: ObservableObject {
         if observations.observations.count > FieldJournal.recentLimit {
             observations = FieldObservationLog(observations: Array(observations.observations.suffix(FieldJournal.recentLimit)))
         }
-        try? journal.commit(observation)
+        do {
+            _ = try journal.commit(observation)
+            saveFailure = nil
+        } catch {
+            saveFailure = "観測 \(observation.name) を端末に保存できませんでした。空き容量を確かめてください。救出用のファイルに控えました。"
+            rescue(observation)
+        }
         observationCount = journal.count()
         rememberSession()
+    }
+
+    /// 保存できなかった観測を、救出用のファイル（1行1件の JSON）に追記する。後で拾い直せるように。
+    private func rescue(_ observation: FieldObservation) {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+              var line = try? JSONEncoder().encode(observation) else { return }
+        line.append(0x0A)
+        let url = documents.appendingPathComponent("rescue-observations.jsonl")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else {
+            try? line.write(to: url, options: .atomic)
+        }
     }
 
     private func rememberSession() {

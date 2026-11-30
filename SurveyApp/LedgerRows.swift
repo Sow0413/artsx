@@ -125,3 +125,18 @@ struct BookRow: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 }
+
+/// 保存に失敗した時の赤い帯。次に保存が通るまで消えない。
+struct SaveFailureBanner: View {
+    var text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(SurveyType(15, .heavy))
+            .foregroundStyle(Color.white)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SurveyColor.red, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityIdentifier("save-failure")
+    }
+}

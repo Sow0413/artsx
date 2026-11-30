@@ -202,6 +202,9 @@ public struct RawCaptureSession: Equatable, Sendable {
             return nil
         case .arming, .recording:
             return beginRestore()
+        case .restoring(let attempt), .verifying(let attempt):
+            // 戻しの ACK や確かめの VALGET が来ない。送り直し、3回で「戻し未確認」で終える（止まったままにしない）。
+            return failRestore(after: attempt)
         default:
             return nil
         }

@@ -101,6 +101,7 @@ final class ShipSender: ObservableObject {
 
     /// 座標一覧（緯度経度入りの CSV）と生データ（.ubx）を送る。系は現場の系か点の位置で決める（ExportZone）。
     func send(field: FieldModel) async {
+        guard !sending else { return }                      // 送っている最中の二度押しで同じ物を二重に送らない
         guard let project = field.drawing.project else {
             message = "先にプロジェクトを作ってください。"
             return

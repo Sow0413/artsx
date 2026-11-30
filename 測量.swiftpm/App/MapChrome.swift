@@ -149,6 +149,8 @@ struct LocationPanel: View {
     var onGCP: (() -> Void)? = nil
     var gcpEnabled = false
     var rawStatus: String? = nil
+    /// 記録の途中（下レーザーの距離待ち）。ボタンを止めて「測っています」を出す。
+    var recording = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -237,14 +239,15 @@ struct LocationPanel: View {
         if onRecord != nil || onGCP != nil {
             HStack(spacing: 8) {
                 Button(action: { onRecord?() }) {
-                    Text("記録")
+                    Text(recording ? "測っています…" : "記録")
                         .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .frame(maxWidth: .infinity, minHeight: 60)
                         .background(SurveyColor.blue)
                         .foregroundStyle(SurveyColor.onAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(recording)
                 .accessibilityIdentifier("map-record")
                 Button(action: { onGCP?() }) {
                     Text("GCP")
