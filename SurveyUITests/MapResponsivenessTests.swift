@@ -188,8 +188,20 @@ final class MapResponsivenessTests: XCTestCase {
         let record = app.buttons["map-record"]
         XCTAssertTrue(record.waitForExistence(timeout: 8), "記録が無い")
         record.tap()
+        // 落ちた時に原因が分かるように、画面に出ている文と、地図の上の点を記録に残す
+        let staged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'を仮置きしました'")).firstMatch
+        let stagedSeen = staged.waitForExistence(timeout: 8)
+        let texts = app.staticTexts.allElementsBoundByIndex.prefix(60).map(\.label).filter { !$0.isEmpty }
+        XCTAssertTrue(stagedSeen, "記録できていない。画面の文: \(texts)")
         let dot = app.descendants(matching: .any)["observed-T1"]
-        XCTAssertTrue(dot.waitForExistence(timeout: 8), "観測点が出ない")
+        let found = dot.waitForExistence(timeout: 8)
+        if !found {
+            let marks = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'observed-' OR identifier BEGINSWITH 'booked-' OR label CONTAINS '観測点' OR label CONTAINS 'T1'"))
+                .allElementsBoundByIndex.prefix(20).map { "\($0.elementType.rawValue)|\($0.identifier)|\($0.label)" }
+            let mapChildren = app.maps.firstMatch.descendants(matching: .any).allElementsBoundByIndex.prefix(30).map { "\($0.elementType.rawValue)|\($0.identifier)|\($0.label)" }
+            XCTFail("観測点が出ない。点らしき部品: \(marks) 地図の中: \(mapChildren)")
+        }
         XCTAssertTrue(dot.label.contains("観測点"))
         shot("61-recorded-point")
         let export = app.buttons["tab-export"]
