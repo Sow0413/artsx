@@ -2596,10 +2596,12 @@ final class FieldModel: ObservableObject {
 
     /// 仮置きの点。今の現場の観測のうち、座標簿に同じ名前が無いものだけ。端末の観測を全部見る（直近80件で切らない）。
     func stagedPoints() -> [FieldObservation] {
-        let booked = Set(basicPoints().map(\.name))
+        let book = basicPoints()
+        let booked = Set(book.map(\.name))
         let key = "\(drawing.project?.name ?? "")|\(observationCount)|\(booked.count)|\(dismissedStaged.count)|\(basicRevision)"
         if let memo = stagedMemo, memo.key == key { return memo.value }
-        let value = SiteScope.staged(journal.allObservations(), project: drawing.project?.name, booked: booked, dismissed: dismissedStaged)
+        let anchors = book.map { (latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees) }
+        let value = SiteScope.staged(journal.allObservations(), project: drawing.project?.name, booked: booked, dismissed: dismissedStaged, anchors: anchors)
         stagedMemo = (key, value)
         return value
     }

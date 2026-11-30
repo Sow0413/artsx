@@ -41,6 +41,16 @@ final class SiteScopeTests: XCTestCase {
         XCTAssertEqual(south.map(\.name), ["B1", "X1"])
     }
 
+    func testUnmarkedOldRecordsShowOnlyNearTheSite() {
+        var far = point("N1", nil, 0)
+        far.captured.latitudeDegrees = 34.6                     // 約110km 離れた別の現場
+        let close = point("N2", nil, 1)
+        let anchors = [(latitude: 35.601, longitude: 139.701)]
+        let staged = SiteScope.staged([far, close], project: "北工区", booked: [], dismissed: [], anchors: anchors)
+        XCTAssertEqual(staged.map(\.name), ["N2"])
+        XCTAssertEqual(SiteScope.staged([far, close], project: "北工区", booked: [], dismissed: []).count, 2, "台帳が空なら分からないので出す")
+    }
+
     func testStagedLeavesOutBookedDismissedAndOlderRetakes() {
         let first = point("A1", "北工区", 0)
         let retake = point("A1", "北工区", 10)

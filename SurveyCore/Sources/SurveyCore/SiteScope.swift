@@ -18,18 +18,36 @@ public enum SiteScope {
         return observation.projectName == nil || observation.projectName == project
     }
 
+    /// 印の無い古い観測を、この現場の物とみなす距離。現場の台帳の点からこれより遠い物は別の現場。
+    public static let legacyRadiusMeters = 5_000.0
+
+    /// 印の無い古い観測が、この現場の近く（台帳の点のどれかから legacyRadiusMeters 以内）か。台帳が空なら分からないので出す。
+    public static func near(_ observation: FieldObservation, anchors: [(latitude: Double, longitude: Double)]) -> Bool {
+        guard !anchors.isEmpty else { return true }
+        let lat = observation.captured.latitudeDegrees, lon = observation.captured.longitudeDegrees
+        let cosine = max(0.2, abs(cos(lat * .pi / 180)))
+        return anchors.contains { anchor in
+            let north = (anchor.latitude - lat) * 111_320
+            let east = (anchor.longitude - lon) * 111_320 * cosine
+            return north * north + east * east <= legacyRadiusMeters * legacyRadiusMeters
+        }
+    }
+
     /// 仮置き＝今の現場の観測のうち、座標簿に同じ名前が無く、外していない物。新しい順でなく取った順。
+    /// anchors は今の現場の台帳の点（印の無い古い観測を、近い現場にだけ出すため）。
     public static func staged(
         _ observations: [FieldObservation],
         project: String?,
         booked: Set<String>,
-        dismissed: Set<UUID>
+        dismissed: Set<UUID>,
+        anchors: [(latitude: Double, longitude: Double)] = []
     ) -> [FieldObservation] {
         var seen = Set<String>()
         var result: [FieldObservation] = []
         // 同じ名前を取り直した時は、最後の1回だけを仮置きに出す（古い方は観測ログに残る）。
         for observation in observations.reversed()
-        where belongs(observation, to: project) && !booked.contains(observation.name) && !dismissed.contains(observation.id) {
+        where belongs(observation, to: project) && !booked.contains(observation.name) && !dismissed.contains(observation.id)
+            && (observation.projectName != nil || near(observation, anchors: anchors)) {
             if seen.insert(observation.name).inserted { result.append(observation) }
         }
         return result.reversed()
