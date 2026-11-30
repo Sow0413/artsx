@@ -126,7 +126,9 @@ public enum CoordinateBookIndex {
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
             satelliteNote: condition?.satelliteNote,
             antennaHeightMeters: ground.antennaToGroundMeters,
-            heightReference: ground.reference
+            heightReference: ground.reference,
+            tiltMedianDegrees: condition?.tiltMedianDegrees,
+            tiltMaxDegrees: condition?.tiltMaxDegrees
         )
     }
 }
@@ -186,7 +188,7 @@ public enum CoordinateDelivery {
     }
 
     public static func csv(_ entries: [CoordinateBookEntry], zone: Int) -> String {
-        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,アンテナ高m,高さの基準"]
+        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,アンテナ高m,高さの基準,傾き中央°,傾き最大°"]
         for entry in entries {
             lines.append(csvRow(entry, zone: zone))
         }
@@ -373,7 +375,9 @@ public enum CoordinateDelivery {
             Self.heightFields(entry).orthometricLabel,
             Self.heightFields(entry).kind,
             entry.antennaHeightMeters.map { String(format: "%.3f", $0) } ?? "",
-            entry.heightReference ?? ""
+            entry.heightReference ?? "",
+            entry.tiltMedianDegrees.map { String(format: "%.2f", $0) } ?? "",
+            entry.tiltMaxDegrees.map { String(format: "%.2f", $0) } ?? ""
         ]
         return columns.joined(separator: ",")
     }

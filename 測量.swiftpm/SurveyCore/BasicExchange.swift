@@ -52,7 +52,9 @@ public enum CoordinateExchange {
                 receiverLabel: field("機器").nilIfEmpty,
                 satelliteNote: field("衛星").nilIfEmpty,
                 antennaHeightMeters: Double(field("アンテナ高m")),
-                heightReference: field("高さの基準").nilIfEmpty
+                heightReference: field("高さの基準").nilIfEmpty,
+                tiltMedianDegrees: Double(field("傾き中央°")),
+                tiltMaxDegrees: Double(field("傾き最大°"))
             )
         }
     }

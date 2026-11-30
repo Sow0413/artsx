@@ -138,14 +138,16 @@ final class ShipLinkTests: XCTestCase {
         let entry = CoordinateBookEntry(name: "T2", latitudeDegrees: 34.6851, longitudeDegrees: 135.8048, ellipsoidalHeightMeters: 506.811,
                                         horizontalAccuracyMeters: 0.014, verticalAccuracyMeters: 0.02, satelliteCount: 20, fixDurationSeconds: 10,
                                         recordedAt: Date(timeIntervalSince1970: 1_792_454_400), kind: "観測", source: "観測", solution: .rtkFix,
-                                        antennaHeightMeters: 1.8, heightReference: "地面（ポール高）")
+                                        antennaHeightMeters: 1.8, heightReference: "地面（ポール高）",
+                                        tiltMedianDegrees: 0.4, tiltMaxDegrees: 1.25)
         let csv = CoordinateDelivery.csv([entry], zone: 6)
         let lines = csv.split(separator: "\n")
-        XCTAssertTrue(lines[0].hasSuffix(",高さ種別,アンテナ高m,高さの基準"))
-        XCTAssertTrue(lines[1].hasSuffix(",1.800,地面（ポール高）"))
+        XCTAssertTrue(lines[0].hasSuffix(",高さ種別,アンテナ高m,高さの基準,傾き中央°,傾き最大°"))
+        XCTAssertTrue(lines[1].hasSuffix(",1.800,地面（ポール高）,0.40,1.25"))
         let back = CoordinateExchange.parse(data: Data(csv.utf8), filename: "座標一覧.csv", zone: 6)
         XCTAssertEqual(back.first?.antennaHeightMeters ?? 0, 1.8, accuracy: 1e-9)
         XCTAssertEqual(back.first?.heightReference, "地面（ポール高）")
+        XCTAssertEqual(back.first?.tiltMaxDegrees ?? 0, 1.25, accuracy: 1e-9)
     }
 
     // MARK: - 書き出しの系

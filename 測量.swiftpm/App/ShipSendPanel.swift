@@ -146,6 +146,13 @@ final class ShipSender: ObservableObject {
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
         let ubx = files.filter { $0.pathExtension.lowercased() == "ubx" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard !ubx.isEmpty else { return nil }
+        // 生データの付属（同じ名前の .json＝点名・開始時刻・傾き〔IMU〕）も送る。艦が PPK の答え合わせに使う
+        let names = Set(ubx.map { $0.deletingPathExtension().lastPathComponent })
+        let sidecars = files.filter { $0.pathExtension.lowercased() == "json" && names.contains($0.deletingPathExtension().lastPathComponent) }
+        for file in sidecars {
+            let data = await Task.detached { try? Data(contentsOf: file) }.value
+            if let data, !data.isEmpty { _ = try? await client.sendRaw(code: code, filename: file.lastPathComponent, data: data) }
+        }
         var sent = 0, same = 0, failed = 0
         for file in ubx {
             let data = await Task.detached { try? Data(contentsOf: file) }.value
