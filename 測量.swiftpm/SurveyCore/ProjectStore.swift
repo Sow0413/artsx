@@ -436,6 +436,12 @@ public enum ProjectStore {
         try write(instrument, to: directory.appendingPathComponent("器械.json"))
     }
 
+    /// その現場で器械設定を一度でも残したか。残していなければ、ポール高は既定値のまま。
+    public static func instrumentSaved(projectName: String, at root: URL) -> Bool {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return false }
+        return FileManager.default.fileExists(atPath: directory.appendingPathComponent("器械.json").path)
+    }
+
     public static func loadInstrument(projectName: String, at root: URL) -> SiteInstrument {
         guard let directory = try? projectDirectory(projectName, at: root) else { return SiteInstrument() }
         let url = directory.appendingPathComponent("器械.json")

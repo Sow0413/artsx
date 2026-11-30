@@ -513,7 +513,8 @@ struct MapTabView: View {
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
                         rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil,
-                        recording: field.recordPending
+                        recording: field.recordPending,
+                        setup: field.recordSetup
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)

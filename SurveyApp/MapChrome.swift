@@ -151,6 +151,8 @@ struct LocationPanel: View {
     var rawStatus: String? = nil
     /// 記録の途中（下レーザーの距離待ち）。ボタンを止めて「測っています」を出す。
     var recording = false
+    /// 記録の前に見せる「現場・系・受信機・高さ」。
+    var setup: RecordSetup.Line? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -236,6 +238,14 @@ struct LocationPanel: View {
 
     @ViewBuilder
     private var recordButtons: some View {
+        if let setup, onRecord != nil {
+            Text(setup.text)
+                .font(SurveyType(13, .heavy))
+                .foregroundStyle(setup.caution ? SurveyColor.amber : SurveyColor.muted)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .accessibilityIdentifier("record-setup")
+        }
         if onRecord != nil || onGCP != nil {
             HStack(spacing: 8) {
                 Button(action: { onRecord?() }) {

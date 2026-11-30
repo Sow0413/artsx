@@ -126,10 +126,11 @@ final class ShipSender: ObservableObject {
         do {
             let answer = try await client.sendObservations(code: target, csv: csv)
             reply = answer
-            var notes = ["\(entries.count) 点を送りました。"]
+            var notes = ["\(project.name) の \(entries.count) 点を \(target) へ送りました（\(PlaneZoneLabel.button(decision.zone))）。"]
             if let note = decision.note { notes.append(note) }
             if let note = answer.note { notes.append("艦: \(note)") }
-            let raw = await sendRawFiles(client: client, code: target)
+            if let left = SiteScope.stagedWarning(field.stagedPoints().count) { notes.append(left) }
+            let raw = await sendRawFiles(client: client, code: target, folder: field.siteRawFolder)
             if let raw { notes.append(raw) }
             message = notes.joined(separator: "\n")
         } catch let error as ShipLinkError {
@@ -140,16 +141,11 @@ final class ShipSender: ObservableObject {
         }
     }
 
-    /// Documents/raw の .ubx を全部送る。艦は同じ物を重ねない（sha256 で見る）。
-    private func sendRawFiles(client: ShipClient, code: String) async -> String? {
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("raw", isDirectory: true)
-        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
-        let ubx = files.filter { $0.pathExtension.lowercased() == "ubx" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    /// 今の現場の生データ（Documents/raw/<現場>/ の .ubx）を送る。他の現場の物は送らない。艦は同じ物を重ねない（sha256 で見る）。
+    private func sendRawFiles(client: ShipClient, code: String, folder: URL) async -> String? {
+        let (ubx, sidecars) = SiteScope.rawFiles(in: folder)
         guard !ubx.isEmpty else { return nil }
         // 生データの付属（同じ名前の .json＝点名・開始時刻・傾き〔IMU〕）も送る。艦が PPK の答え合わせに使う
-        let names = Set(ubx.map { $0.deletingPathExtension().lastPathComponent })
-        let sidecars = files.filter { $0.pathExtension.lowercased() == "json" && names.contains($0.deletingPathExtension().lastPathComponent) }
         for file in sidecars {
             let data = await Task.detached { try? Data(contentsOf: file) }.value
             if let data, !data.isEmpty { _ = try? await client.sendRaw(code: code, filename: file.lastPathComponent, data: data) }
@@ -189,6 +185,16 @@ struct ShipSendPanel: View {
                 .font(SurveyType(15, .semibold))
                 .foregroundStyle(SurveyColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("送る現場: \(field.drawing.project?.name ?? "未選択")")
+                .font(SurveyType(17, .heavy))
+                .lineLimit(1)
+                .accessibilityIdentifier("ship-site")
+            if let left = SiteScope.stagedWarning(field.stagedPoints().count) {
+                Text(left)
+                    .font(SurveyType(15, .heavy))
+                    .foregroundStyle(SurveyColor.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if sender.hasKey {
                 if !sender.cases.isEmpty {
                     Picker("送り先の案件", selection: $sender.code) {

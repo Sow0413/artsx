@@ -281,6 +281,13 @@ struct BasicDesk: View {
                 .font(SurveyType(18, .heavy))
                 .lineLimit(1)
                 .accessibilityIdentifier("purpose-ledger")
+            if let name = field.drawing.project?.name {
+                Text("現場: \(name)")
+                    .font(SurveyType(16, .heavy))
+                    .foregroundStyle(SurveyColor.muted)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("ledger-site")
+            }
             let staged = field.stagedPoints()
             if staged.isEmpty {
                 Text(field.drawing.project == nil ? "先に現場を選びます。" : "仮置きはありません。")
@@ -300,6 +307,11 @@ struct BasicDesk: View {
                 Text("仮置き \(staged.count)件（左へスワイプで外す）")
                     .font(SurveyType(15, .heavy))
                     .foregroundStyle(SurveyColor.muted)
+                if staged.count > 1 {
+                    guideButton(title: "全部入れる（\(staged.count)件）", systemImage: "tray.and.arrow.down.fill", identifier: "accept-all", prominent: false) {
+                        field.acceptAllStaged()
+                    }
+                }
             }
             ForEach(staged) { observation in
                 SwipeToRemoveRow(identifier: observation.name, onRemove: { field.dismissStaged(observation) }) {
