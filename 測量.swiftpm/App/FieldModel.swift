@@ -160,6 +160,8 @@ final class FieldModel: ObservableObject {
     @Published var rawCaptureEnabled = true
     @Published var rawCaptureStatus = "停止"
     private var rawObservationID: UUID?
+    /// 下レーザーの距離を待っている記録（返ってきたらその距離で記録する）。
+    private var laserRecordPending: (asGCP: Bool, token: UUID)?
     private let rawCaptureKey = "arts.raw-capture"
     @Published var ppkStatus = "停止"
     @Published var ppkShare: URL?
@@ -430,15 +432,27 @@ final class FieldModel: ObservableObject {
             self?.instrument.antennaMethod = "laser"
             self?.laserReadingMeters = meters
             self?.instrumentMessage = String(format: "下レーザー %.3f m", meters)
+            if let pending = self?.laserRecordPending {          // 記録のために測った距離＝この距離で今の点を記録する
+                self?.laserRecordPending = nil
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true)
+            }
         }
         rtkSession?.onLaserFailed = { [weak self] in
             self?.instrumentMessage = "測れず"
+            if self?.laserRecordPending != nil {
+                self?.laserRecordPending = nil
+                self?.captureMessage = "下レーザーで測れませんでした。記録していません。"
+            }
         }
         rtkSession?.onLaserLamp = { [weak self] lamp in
             self?.laserLamp = lamp
         }
         rtkSession?.onLaserNeedAim = { [weak self] in
             self?.instrumentMessage = "先に点灯してください。"
+            if self?.laserRecordPending != nil {
+                self?.laserRecordPending = nil
+                self?.captureMessage = "下レーザーが点灯しませんでした。記録していません。"
+            }
         }
         if UserDefaults.standard.object(forKey: rawCaptureKey) == nil {
             rawCaptureEnabled = true
@@ -1356,7 +1370,7 @@ final class FieldModel: ObservableObject {
         return true
     }
 
-    private func stageCurrentPoint(asGCP: Bool) -> Bool {
+    private func stageCurrentPoint(asGCP: Bool, laserMeasured: Bool = false) -> Bool {
         rtkSession?.setObserving(true)
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
@@ -1380,6 +1394,14 @@ final class FieldModel: ObservableObject {
             captureMessage = "点名の頭は半角アルファベットだけにしてください。"
             return false
         }
+        if !laserMeasured, LaserRecordPlan.measuresEachRecord(antennaMethod: instrument.antennaMethod) {
+            guard rtkSession != nil else {
+                captureMessage = "受信機が無いので下レーザーで測れません。記録していません。"
+                return false
+            }
+            beginLaserRecord(asGCP: asGCP)
+            return true
+        }
         var condition = ObservationCondition.snapshot(
             position: position,
             stage: stageTransition.stage,
@@ -1402,7 +1424,32 @@ final class FieldModel: ObservableObject {
         captureMessage = asGCP
             ? "\(name)を仮置きしました。GCP \(position.solutionLabel) \(accuracy)。"
             : "\(name)を仮置きしました。\(position.solutionLabel) \(accuracy)。"
+        if laserMeasured, let laser = instrument.laserMeters {
+            captureMessage = (captureMessage ?? "") + String(format: "下レーザー %.3f m で地面に下ろしました。", laser)
+        } else if condition.groundHeightMeters == nil {
+            captureMessage = (captureMessage ?? "") + "高さは地面に下ろしていません（器械設定で下レーザーを選ぶと、記録のたびに測ります）。"
+        }
         return true
+    }
+
+    /// 下レーザーを点灯して測り、距離が返ってきたら記録する。返らなければ記録しない。
+    private func beginLaserRecord(asGCP: Bool) {
+        let token = UUID()
+        laserRecordPending = (asGCP, token)
+        captureMessage = "下レーザーで地面までを測っています…"
+        #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        let lit = laserLamp == .lower
+        if !lit { rtkSession?.lightLowerLaser() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (lit ? 0 : LaserRecordPlan.lightLeadSeconds)) { [weak self] in
+            guard let self, self.laserRecordPending?.token == token else { return }
+            self.rtkSession?.measureLowerLaser(seconds: LaserRecordPlan.measureSeconds)
+        }
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + LaserRecordPlan.timeoutSeconds) { [weak self] in
+            guard let self, self.laserRecordPending?.token == token else { return }
+            self.laserRecordPending = nil
+            self.captureMessage = "下レーザーで測れませんでした（返事が無い）。記録していません。"
+        }
     }
 
     /// ベーシックは、今の位置を GCP として残す。RTK が無いときは、その解のまま書く。
@@ -3905,7 +3952,7 @@ final class FieldModel: ObservableObject {
         #endif
         condition.antennaMethod = instrument.antennaMethodLabel
         if let height = position.ellipsoidalHeightMeters {
-            condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
+            condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height, tiltDegrees: tiltDegrees)
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop

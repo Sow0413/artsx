@@ -150,6 +150,27 @@ final class ShipLinkTests: XCTestCase {
         XCTAssertEqual(back.first?.tiltMaxDegrees ?? 0, 1.25, accuracy: 1e-9)
     }
 
+    // MARK: - 下レーザーで地面に下ろす
+
+    func testLaserDropIsHousingPlusDistanceAndTiltShortensIt() {
+        let instrument = SiteInstrument(antennaMethod: "laser", laserMeters: 1.5)
+        let drop = AntennaHeight.lowerLaserHousingMeters + 1.5
+        XCTAssertEqual(instrument.antennaToGroundMeters ?? 0, drop, accuracy: 1e-9)
+        XCTAssertEqual(instrument.groundMarkMeters(ellipsoidal: 100, tiltDegrees: 0) ?? 0, 100 - drop, accuracy: 1e-9)
+        XCTAssertEqual(instrument.groundMarkMeters(ellipsoidal: 100, tiltDegrees: 10) ?? 0, 100 - drop * cos(10 * .pi / 180), accuracy: 1e-9)
+        XCTAssertEqual(instrument.groundMarkMeters(ellipsoidal: 100) ?? 0, 100 - drop, accuracy: 1e-9)
+    }
+
+    func testLaserWithoutAReadingCannotLowerTheHeight() {
+        XCTAssertNil(SiteInstrument(antennaMethod: "laser", laserMeters: nil).groundMarkMeters(ellipsoidal: 100, tiltDegrees: 0))
+    }
+
+    func testOnlyTheLaserMethodMeasuresEachRecord() {
+        XCTAssertTrue(LaserRecordPlan.measuresEachRecord(antennaMethod: "laser"))
+        XCTAssertFalse(LaserRecordPlan.measuresEachRecord(antennaMethod: "pole"))
+        XCTAssertGreaterThan(LaserRecordPlan.timeoutSeconds, Double(LaserRecordPlan.measureSeconds) + LaserRecordPlan.lightLeadSeconds)
+    }
+
     // MARK: - 書き出しの系
 
     /// 第VI系の例（奈良市の中心あたりの公開の位置）。

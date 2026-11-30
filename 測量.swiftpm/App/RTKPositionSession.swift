@@ -118,8 +118,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         vidoc.lightLowerLaser()
     }
 
-    public func measureLowerLaser() {
-        vidoc.measureLowerLaser()
+    public func measureLowerLaser(seconds: UInt8 = 5) {
+        vidoc.measureLowerLaser(seconds: seconds)
     }
 
     public func start() {
