@@ -50,7 +50,9 @@ public enum CoordinateExchange {
                 source: field("出典").nilIfEmpty,
                 solution: solution(field("解")),
                 receiverLabel: field("機器").nilIfEmpty,
-                satelliteNote: field("衛星").nilIfEmpty
+                satelliteNote: field("衛星").nilIfEmpty,
+                antennaHeightMeters: Double(field("アンテナ高m")),
+                heightReference: field("高さの基準").nilIfEmpty
             )
         }
     }

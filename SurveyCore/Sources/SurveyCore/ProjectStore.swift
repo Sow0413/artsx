@@ -248,6 +248,10 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
     public var epochCount: Int?
     public var receiverLabel: String?
     public var satelliteNote: String?
+    /// アンテナから地面まで下ろした量（m）。下ろしていなければ nil。
+    public var antennaHeightMeters: Double?
+    /// 楕円体高の基準（「地面（ポール高）」「地面（下レーザー）」「地面（身長から推定）」「アンテナ（地面に下ろしていない）」）。
+    public var heightReference: String?
 
     public var id: String { name }
 
@@ -271,7 +275,9 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         correctionSource: String? = nil,
         epochCount: Int? = nil,
         receiverLabel: String? = nil,
-        satelliteNote: String? = nil
+        satelliteNote: String? = nil,
+        antennaHeightMeters: Double? = nil,
+        heightReference: String? = nil
     ) {
         self.name = name
         self.latitudeDegrees = latitudeDegrees
@@ -293,6 +299,8 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         self.epochCount = epochCount
         self.receiverLabel = receiverLabel
         self.satelliteNote = satelliteNote
+        self.antennaHeightMeters = antennaHeightMeters
+        self.heightReference = heightReference
     }
 }
 

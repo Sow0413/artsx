@@ -110,6 +110,44 @@ final class ShipLinkTests: XCTestCase {
         XCTAssertEqual(cases, [ShipCase(code: "T-001", created: "2025-01-01 09:00:00")])
     }
 
+    // MARK: - 書き出しの高さ（地面に下ろす）
+
+    func testPoleOrLaserLowersTheAntennaToTheGround() {
+        let pole = GroundHeight.resolve(antenna: 508.611, instrumentGround: 506.811, instrumentMethod: "ポール高", statureGround: 507.2)
+        XCTAssertEqual(pole.ellipsoidalMeters ?? 0, 506.811, accuracy: 1e-9)
+        XCTAssertEqual(pole.antennaToGroundMeters ?? 0, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(pole.reference, "地面（ポール高）")
+        let laser = GroundHeight.resolve(antenna: 100.0, instrumentGround: 98.6, instrumentMethod: "下レーザー", statureGround: nil)
+        XCTAssertEqual(laser.reference, "地面（下レーザー）")
+    }
+
+    func testStatureIsUsedOnlyWithoutPoleOrLaser() {
+        let r = GroundHeight.resolve(antenna: 50.0, instrumentGround: nil, instrumentMethod: "ポール高", statureGround: 48.6)
+        XCTAssertEqual(r.ellipsoidalMeters ?? 0, 48.6, accuracy: 1e-9)
+        XCTAssertEqual(r.reference, "地面（身長から推定）")
+    }
+
+    func testAntennaHeightIsSaidOutLoudWhenNothingLowersIt() {
+        let r = GroundHeight.resolve(antenna: 508.611, instrumentGround: nil, instrumentMethod: nil, statureGround: nil)
+        XCTAssertEqual(r.ellipsoidalMeters ?? 0, 508.611, accuracy: 1e-9)
+        XCTAssertNil(r.antennaToGroundMeters)
+        XCTAssertEqual(r.reference, GroundHeight.antennaReference)
+    }
+
+    func testCSVCarriesAntennaHeightAndReferenceAndReadsThemBack() {
+        let entry = CoordinateBookEntry(name: "T2", latitudeDegrees: 34.6851, longitudeDegrees: 135.8048, ellipsoidalHeightMeters: 506.811,
+                                        horizontalAccuracyMeters: 0.014, verticalAccuracyMeters: 0.02, satelliteCount: 20, fixDurationSeconds: 10,
+                                        recordedAt: Date(timeIntervalSince1970: 1_792_454_400), kind: "観測", source: "観測", solution: .rtkFix,
+                                        antennaHeightMeters: 1.8, heightReference: "地面（ポール高）")
+        let csv = CoordinateDelivery.csv([entry], zone: 6)
+        let lines = csv.split(separator: "\n")
+        XCTAssertTrue(lines[0].hasSuffix(",高さ種別,アンテナ高m,高さの基準"))
+        XCTAssertTrue(lines[1].hasSuffix(",1.800,地面（ポール高）"))
+        let back = CoordinateExchange.parse(data: Data(csv.utf8), filename: "座標一覧.csv", zone: 6)
+        XCTAssertEqual(back.first?.antennaHeightMeters ?? 0, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(back.first?.heightReference, "地面（ポール高）")
+    }
+
     // MARK: - 書き出しの系
 
     /// 第VI系の例（奈良市の中心あたりの公開の位置）。

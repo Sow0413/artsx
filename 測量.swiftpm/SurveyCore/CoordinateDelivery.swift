@@ -99,11 +99,17 @@ public enum CoordinateBookIndex {
 
     public static func entry(from observation: FieldObservation, kind: String? = nil, source: String = "観測") -> CoordinateBookEntry {
         let condition = observation.condition
+        let ground = GroundHeight.resolve(
+            antenna: observation.captured.ellipsoidalHeightMeters,
+            instrumentGround: condition?.groundHeightMeters,
+            instrumentMethod: condition?.antennaMethod,
+            statureGround: condition?.stature?.groundHeightMeters
+        )
         return CoordinateBookEntry(
             name: observation.name,
             latitudeDegrees: observation.captured.latitudeDegrees,
             longitudeDegrees: observation.captured.longitudeDegrees,
-            ellipsoidalHeightMeters: observation.condition?.stature?.groundHeightMeters ?? observation.captured.ellipsoidalHeightMeters,
+            ellipsoidalHeightMeters: ground.ellipsoidalMeters,
             horizontalAccuracyMeters: observation.horizontalAccuracyAtCapture,
             verticalAccuracyMeters: observation.verticalAccuracyAtCapture,
             satelliteCount: condition?.satelliteCount ?? observation.captured.satelliteCount,
@@ -118,7 +124,9 @@ public enum CoordinateBookIndex {
             correctionSource: condition?.correctionSource ?? observation.captured.correctionSource,
             epochCount: condition?.epochCount,
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
-            satelliteNote: condition?.satelliteNote
+            satelliteNote: condition?.satelliteNote,
+            antennaHeightMeters: ground.antennaToGroundMeters,
+            heightReference: ground.reference
         )
     }
 }
@@ -178,7 +186,7 @@ public enum CoordinateDelivery {
     }
 
     public static func csv(_ entries: [CoordinateBookEntry], zone: Int) -> String {
-        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別"]
+        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,アンテナ高m,高さの基準"]
         for entry in entries {
             lines.append(csvRow(entry, zone: zone))
         }
@@ -363,7 +371,9 @@ public enum CoordinateDelivery {
             epochs,
             entry.receiverLabel ?? "",
             Self.heightFields(entry).orthometricLabel,
-            Self.heightFields(entry).kind
+            Self.heightFields(entry).kind,
+            entry.antennaHeightMeters.map { String(format: "%.3f", $0) } ?? "",
+            entry.heightReference ?? ""
         ]
         return columns.joined(separator: ",")
     }

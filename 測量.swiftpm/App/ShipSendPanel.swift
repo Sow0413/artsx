@@ -284,6 +284,13 @@ private struct ShipRowCard: View {
                     .font(SurveyType(16, .heavy))
                     .foregroundStyle(SurveyColor.amber)
             }
+            if let method = row.heightMethod, method.contains("アンテナ") {
+                Text("アンテナの高さです（地面に下ろしていません）。ポール高か下レーザーを設定して測り直してください。")
+                    .font(SurveyType(14, .heavy))
+                    .foregroundStyle(SurveyColor.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ship-antenna-\(row.name)")
+            }
             if let ellipsoidal = row.ellipsoidalHeight, let geoid = row.geoidHeight {
                 Text("楕円体高 \(String(format: "%.3f", ellipsoidal)) − ジオイド高 \(String(format: "%.3f", geoid))")
                     .font(SurveyType(14, .semibold))
