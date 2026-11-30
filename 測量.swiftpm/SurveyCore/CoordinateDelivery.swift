@@ -379,7 +379,7 @@ public enum CoordinateDelivery {
             entry.tiltMedianDegrees.map { String(format: "%.2f", $0) } ?? "",
             entry.tiltMaxDegrees.map { String(format: "%.2f", $0) } ?? ""
         ]
-        return columns.joined(separator: ",")
+        return CSVText.row(columns)
     }
 
     /// 楕円体高と標高を、種類の名前つきで並べる。無い標高は未計算。

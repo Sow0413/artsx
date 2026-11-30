@@ -11,12 +11,10 @@ public enum CoordinateExchange {
     }
 
     public static func parseCSV(_ text: String, zone: Int) -> [CoordinateBookEntry] {
-        let rows = text.split(whereSeparator: \.isNewline).map { String($0) }.filter { !$0.isEmpty }
+        let rows = CSVText.rows(text)
         guard let header = rows.first else { return [] }
-        let columns = split(header)
-        let index = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, $0) })
-        return rows.dropFirst().compactMap { row in
-            let fields = split(row)
+        let index = CSVText.headerIndex(header)
+        return rows.dropFirst().compactMap { fields in
             func field(_ name: String) -> String {
                 guard let offset = index[name], offset < fields.count else { return "" }
                 return fields[offset]
@@ -72,13 +70,11 @@ public enum CoordinateExchange {
             }
             return nil
         }
-        let rows = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+        let rows = CSVText.rows(text)
         guard let header = rows.first else { return nil }
-        let columns = split(header)
-        let index = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, $0) })
+        let index = CSVText.headerIndex(header)
         guard let northIndex = index["北"], let eastIndex = index["東"] else { return nil }
-        for row in rows.dropFirst() {
-            let fields = split(row)
+        for fields in rows.dropFirst() {
             guard northIndex < fields.count, eastIndex < fields.count,
                   let north = Double(fields[northIndex]), let east = Double(fields[eastIndex]) else { continue }
             return (north, east)
