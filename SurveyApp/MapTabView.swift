@@ -221,6 +221,14 @@ struct MapTabView: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             .background {
                 SurveyMapView(field: field)
+                    .overlay(alignment: .bottomLeading) {
+                        // 地図に置いた点の一覧（見えない1行。読み上げと UI 試験が地図の上の点を確かめるため）
+                        Text("地図の点 \(field.placedMarks)")
+                            .font(.system(size: 2))
+                            .opacity(0.02)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("map-placed")
+                    }
             }
             .background(SurveyColor.mapBackdrop)
         }

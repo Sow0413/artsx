@@ -2677,6 +2677,13 @@ final class FieldModel: ObservableObject {
 
     private var bookMemo: (key: String, value: [CoordinateBookEntry])?
 
+    /// 地図に実際に置いた点（「仮置き T1 T2 / 台帳 A1」）。地図の上の部品から返ってくる。
+    @Published private(set) var placedMarks = ""
+
+    func notePlacedMarks(_ text: String) {
+        if placedMarks != text { placedMarks = text }
+    }
+
     /// 地図に緑の点で出す台帳の点。読み込んだ点（測点の印で出ている物）は重ねない。
     func mapBookPoints() -> [CoordinateBookEntry] {
         let marked = Set(controlPoints.map(\.name))

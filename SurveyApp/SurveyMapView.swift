@@ -76,6 +76,9 @@ struct SurveyMapView: UIViewRepresentable {
         private var onUserPan: () -> Void = {}
         private var onVisible: (GeoBounds, Int) -> Void = { _, _ in }
         private var onSelectControlPoint: (String) -> Void = { _ in }
+        /// 地図に実際に置いた点の一覧を FieldModel へ返す（MapKit は印を UI 試験・読み上げに出さないため）。
+        private var onPlaced: (String) -> Void = { _ in }
+        private var lastPlaced = ""
         private var controlAnnotations: [String: ControlPointAnnotation] = [:]
         private var observedAnnotations: [String: ObservedPointAnnotation] = [:]
         /// 点の印（形＋点名）の絵。点名と種類ごとに1枚作って使い回す。
@@ -134,6 +137,9 @@ struct SurveyMapView: UIViewRepresentable {
             }
             onSelectControlPoint = { [weak field] id in
                 field?.selectControlPoint(id)
+            }
+            onPlaced = { [weak field] text in
+                field?.notePlacedMarks(text)
             }
             if tileOverlay == nil {
                 installTiles(on: map)
@@ -936,7 +942,11 @@ struct SurveyMapView: UIViewRepresentable {
             let staged = placed.filter { !$0.booked }.map(\.name).sorted()
             let inBook = placed.filter(\.booked).map(\.name).sorted()
             let value = "仮置き " + staged.joined(separator: " ") + " / 台帳 " + inBook.joined(separator: " ")
-            if map.accessibilityValue != value { map.accessibilityValue = value }
+            if value != lastPlaced {
+                lastPlaced = value
+                let report = onPlaced
+                DispatchQueue.main.async { report(value) }      // 画面の更新中に @Published を書かない
+            }
         }
 
         func syncControls(on map: MKMapView, points: [ControlPoint], selectedID: String?) {
