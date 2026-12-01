@@ -448,9 +448,6 @@ struct MapTabView: View {
                         .accessibilityIdentifier("stake-result")
                 }
             }
-            Button("戻る") { field.dismissMapTarget() }
-                .font(SurveyType(16, .heavy))
-                .accessibilityIdentifier("selection-back")
             HStack(spacing: 16) {
                 Button("戻る") { field.dismissMapTarget() }
                     .font(SurveyType(16, .heavy))
