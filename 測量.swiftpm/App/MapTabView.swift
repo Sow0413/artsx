@@ -249,9 +249,9 @@ struct MapTabView: View {
             set: { if !$0 { field.dismissMapTarget() } }
         )) {
             mapTargetCard
-                .presentationDetents([.height(280)])
+                .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
                 .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(280)))
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 660 : 280)))
         }
     }
 
@@ -334,7 +334,47 @@ struct MapTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
             }
-            if let cutFill = field.stakeoutCutFill {
+            if let readout = field.precisionReadout {
+                PrecisionDial(readout: readout.close)
+                    .frame(height: 190)
+                    .accessibilityIdentifier("precision-dial")
+                Text(readout.close.forwardText)
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .accessibilityIdentifier("precision-forward")
+                Text(readout.close.rightText)
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .accessibilityIdentifier("precision-right")
+                if readout.close.northUp {
+                    Text("北基準")
+                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                        .foregroundStyle(SurveyColor.amber)
+                        .accessibilityIdentifier("precision-basis")
+                }
+                Text(readout.close.deltaXText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("precision-dx")
+                Text(readout.close.deltaYText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("precision-dy")
+                Text(readout.close.deltaZText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .foregroundStyle(SurveyColor.amber)
+                    .accessibilityIdentifier("precision-dz")
+                Text("\(readout.xText)　\(readout.yText)")
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityIdentifier("precision-xy")
+                Text(readout.zText)
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityIdentifier("precision-z")
+            } else if let cutFill = field.stakeoutCutFill {
                 Text(cutFill)
                     .font(.system(size: 40, weight: .bold, design: .monospaced))
                     .lineLimit(1)
@@ -342,7 +382,7 @@ struct MapTabView: View {
                     .foregroundStyle(SurveyColor.amber)
                     .accessibilityIdentifier("stakeout-cutfill")
             }
-            if let headline = bigDistance {
+            if field.precisionReadout == nil, let headline = bigDistance {
                 Text(headline)
                     .font(.system(size: 44, weight: .bold, design: .monospaced))
                     .lineLimit(1)
@@ -356,7 +396,7 @@ struct MapTabView: View {
                         .accessibilityIdentifier("cad-hint")
                 }
             }
-            if let lines = field.basicStakeoutLines, field.basicTarget != nil {
+            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
                 StakeoutGuideBlock(lines: lines, compact: true)
             }
             if field.cadPick != nil, !field.cadStaking {
@@ -384,9 +424,16 @@ struct MapTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stake-selected")
             }
-            Button("戻る") { field.dismissMapTarget() }
-                .font(SurveyType(16, .heavy))
-                .accessibilityIdentifier("selection-back")
+            HStack(spacing: 16) {
+                Button("戻る") { field.dismissMapTarget() }
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("selection-back")
+                if field.precisionReadout != nil {
+                    Button("記録") { field.stageMapObservation() }
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("map-record")
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -642,5 +689,63 @@ struct MapLoadMenu: View {
         }
         .accessibilityLabel("読込")
         .accessibilityIdentifier("map-load")
+    }
+}
+
+/// 目標を中心に固定し、今の位置を動かす。画面の上は進行方向。向きが無いときは北。
+private struct PrecisionDial: View {
+    var readout: CloseStakeout.Readout
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let radius = side / 2
+            let offset = hypot(Double(readout.deltaXCentimeters), Double(readout.deltaYCentimeters)) / 100
+            let scale = CloseStakeout.dialMeters(offsetMeters: offset)
+            let pixels = (radius * 0.78) / scale
+            ZStack {
+                Circle()
+                    .stroke(SurveyColor.line, lineWidth: 1)
+                ForEach(CloseStakeout.ringsMeters, id: \.self) { ring in
+                    if ring <= scale + 0.0001 {
+                        ZStack {
+                            Circle()
+                                .stroke(SurveyColor.muted, lineWidth: ring <= 0.02 ? 2 : 1)
+                                .frame(width: ring * 2 * pixels, height: ring * 2 * pixels)
+                            Text(CloseStakeout.ringLabel(ring))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SurveyColor.muted)
+                                .rotationEffect(.degrees(readout.facingDegrees))
+                                .offset(y: -(ring * pixels) - 8)
+                        }
+                    }
+                }
+                Rectangle()
+                    .fill(SurveyColor.line)
+                    .frame(width: 1, height: side)
+                Rectangle()
+                    .fill(SurveyColor.line)
+                    .frame(width: side, height: 1)
+                Text("N")
+                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(SurveyColor.amber)
+                    .rotationEffect(.degrees(readout.facingDegrees))
+                    .offset(y: -radius + 12)
+                Circle()
+                    .fill(SurveyColor.red)
+                    .frame(width: 16, height: 16)
+                    .offset(
+                        x: -Double(readout.deltaYCentimeters) / 100 * pixels,
+                        y: Double(readout.deltaXCentimeters) / 100 * pixels
+                    )
+                Circle()
+                    .fill(SurveyColor.amber)
+                    .frame(width: 8, height: 8)
+            }
+            .frame(width: side, height: side)
+            .clipShape(Circle())
+            .rotationEffect(.degrees(-readout.facingDegrees))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

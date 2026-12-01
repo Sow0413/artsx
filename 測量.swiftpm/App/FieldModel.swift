@@ -26,6 +26,13 @@ struct StakeoutLines: Equatable {
     var height: String
 }
 
+struct PrecisionReadout: Equatable {
+    var close: CloseStakeout.Readout
+    var xText: String
+    var yText: String
+    var zText: String
+}
+
 struct SealedIncidentRow: Identifiable, Equatable {
     var id: UUID
     var title: String
@@ -120,6 +127,8 @@ final class FieldModel: ObservableObject {
     @Published var showMapTiles = true
     @Published var cadPick: CadPick?
     @Published var cadStaking = false
+    /// 目標まで 1.0 m 未満で精密画面。1.5 m を超えるまで戻さない。
+    @Published private(set) var precisionStakeout = false
     private var zoneIsExplicit = false
     /// 図面フィクスチャを地図へ重ねた結果。`-surveyUITestDrawings` のときだけ書く。
     @Published var uiTestDrawingStatus: String?
@@ -2567,6 +2576,7 @@ final class FieldModel: ObservableObject {
         )
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
         followCad()
+        refreshPrecisionGate()
     }
 
     func aimBasic(_ entry: CoordinateBookEntry) {
@@ -2575,6 +2585,7 @@ final class FieldModel: ObservableObject {
         basicTarget = horizontal
         captureMessage = "\(entry.name) へ測設します。高さは未確認。"
         followCad()
+        refreshPrecisionGate()
     }
 
     func importCoordinateFile(data: Data, filename: String) {
@@ -2640,6 +2651,7 @@ final class FieldModel: ObservableObject {
         basicTarget = nil
         selectedControlPointID = nil
         stakeoutCamera = false
+        precisionStakeout = false
     }
 
     func snapDrawingVertex() {
@@ -2705,6 +2717,10 @@ final class FieldModel: ObservableObject {
         guard let position = navigationReading.position, position.isPlottable,
               let target = basicTarget,
               let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return "" }
+        if let close = closeReadout(for: position, guide: guide) {
+            if close.northUp { return "\(close.forwardText)　\(close.rightText)　北基準" }
+            return "\(close.forwardText)　\(close.rightText)"
+        }
         if let heading = position.headingDegrees ?? position.courseDegrees {
             let rad = (heading - guide.azimuthDegrees) * .pi / 180
             let forward = cos(rad)
@@ -2829,13 +2845,63 @@ final class FieldModel: ObservableObject {
             current: position.ellipsoidalHeightMeters,
             design: target.ellipsoidalHeightMeters
         ) ?? "高さは未確認"
+        let close = closeReadout(for: position, guide: guide)
+        let north = close?.forwardText ?? Self.offsetText(guide.northMeters, positive: "北", negative: "南")
+        var east = close?.rightText ?? Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
+        if close?.northUp == true { east += "　北基準" }
         return StakeoutLines(
             zone: zone,
             name: target.name,
             distance: Self.horizontalText(guide.distanceMeters),
-            north: Self.offsetText(guide.northMeters, positive: "北", negative: "南"),
-            east: Self.offsetText(guide.eastMeters, positive: "東", negative: "西"),
+            north: north,
+            east: east,
             height: height
+        )
+    }
+
+    func refreshPrecisionGate() {
+        guard basicTarget != nil, let meters = cadDistanceMeters else {
+            if precisionStakeout { precisionStakeout = false }
+            return
+        }
+        let next = CloseStakeout.engage(precisionStakeout, distanceMeters: meters)
+        if next != precisionStakeout { precisionStakeout = next }
+    }
+
+    /// 精密画面。1 m 以内は前後左右。北基準は向きが無いときだけ。
+    var precisionReadout: PrecisionReadout? {
+        guard precisionStakeout, let target = basicTarget, let position = navigationReading.position, position.isPlottable,
+              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone),
+              let close = CloseStakeout.readout(
+                northMeters: guide.northMeters,
+                eastMeters: guide.eastMeters,
+                heightMeters: guide.heightMeters,
+                azimuthDegrees: guide.azimuthDegrees,
+                distanceMeters: guide.distanceMeters,
+                courseDegrees: position.courseDegrees,
+                headingDegrees: position.headingDegrees
+              ) else { return nil }
+        let here = PlaneRectangular.forward(
+            latitudeDegrees: position.latitudeDegrees,
+            longitudeDegrees: position.longitudeDegrees,
+            zone: drawing.zone
+        )
+        let northing = here.map { "X \(FixedNumber.string($0.northingMeters, fractionDigits: 2))" } ?? "X —"
+        let easting = here.map { "Y \(FixedNumber.string($0.eastingMeters, fractionDigits: 2))" } ?? "Y —"
+        let height = "\(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))　\(CoordinateText.orthometricHeight(nil))"
+        return PrecisionReadout(close: close, xText: northing, yText: easting, zText: height)
+    }
+
+    private func closeReadout(for position: GeodeticPosition, guide: BasicStakeoutGuide) -> CloseStakeout.Readout? {
+        guard CloseStakeout.engage(precisionStakeout, distanceMeters: guide.distanceMeters) else { return nil }
+        return CloseStakeout.readout(
+            northMeters: guide.northMeters,
+            eastMeters: guide.eastMeters,
+            heightMeters: guide.heightMeters,
+            azimuthDegrees: guide.azimuthDegrees,
+            distanceMeters: guide.distanceMeters,
+            courseDegrees: position.courseDegrees,
+            headingDegrees: position.headingDegrees
         )
     }
 
@@ -3658,7 +3724,9 @@ final class FieldModel: ObservableObject {
                 ellipsoidalHeightMeters: 45.2,
                 horizontalAccuracyMeters: 1,
                 verticalAccuracyMeters: nil,
-                timestamp: Date()
+                timestamp: Date(),
+                courseDegrees: value("-uitestCourse"),
+                headingDegrees: value("-uitestHeading")
             ),
             availability: .available
         )
@@ -4147,6 +4215,7 @@ final class FieldModel: ObservableObject {
     private func commit(_ reading: PositionReading) {
         self.reading = reading
         if stakeoutCamera || cadStaking { followCad() }
+        refreshPrecisionGate()
         if let position = reading.position {
             let wasRecording = controlFix.canRecord
             let transition = StageLadder.step(held: stageTransition.stage, reported: position)

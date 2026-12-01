@@ -209,6 +209,54 @@ final class MapResponsivenessTests: XCTestCase {
         shot("62-stake-height")
     }
 
+    func testPrecisionStakeoutFacesTheRod() {
+        app.terminate()
+        app.launchArguments = [
+            "-surveyUITest",
+            "-uitestLatitude", "34.6",
+            "-uitestLongitude", "135.8",
+            "-uitestCourse", "0"
+        ]
+        app.launch()
+        allowSystemPrompts()
+        dismissStaturePrompt()
+        let export = app.buttons["tab-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8))
+        export.tap()
+        let coordinate = app.buttons["open-coordinate"]
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 8))
+        coordinate.tap()
+        let sheet = app.scrollViews["screen-coordinate"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "座標測設が開かない")
+        replace(app.textFields["stakeout-latitude"], with: "34.6000027")
+        replace(app.textFields["stakeout-longitude"], with: "135.8")
+        replace(app.textFields["stakeout-height"], with: "45.5")
+        tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
+        app.buttons["tab-map"].tap()
+        let forward = app.staticTexts["precision-forward"]
+        XCTAssertTrue(forward.waitForExistence(timeout: 8), "精密の前が出ない")
+        let right = app.staticTexts["precision-right"]
+        XCTAssertTrue(right.waitForExistence(timeout: 5), "精密の左右が出ない")
+        shot("63-precision")
+        XCTAssertTrue(forward.label.contains("前へ"))
+        XCTAssertTrue(forward.label.contains("cm"))
+        XCTAssertFalse(forward.label.contains("北"))
+        XCTAssertFalse(forward.label.contains("南"))
+        XCTAssertFalse(forward.label.contains("東"))
+        XCTAssertFalse(forward.label.contains("西"))
+        XCTAssertTrue(right.label.contains("右へ") || right.label.contains("左へ"))
+        XCTAssertTrue(right.label.contains("cm"))
+        XCTAssertFalse(app.staticTexts["precision-basis"].exists, "進行方向があるのに北基準が出ている")
+        XCTAssertTrue(app.staticTexts["precision-dx"].label.contains("ΔX"))
+        XCTAssertTrue(app.staticTexts["precision-dy"].label.contains("ΔY"))
+        let height = app.staticTexts["precision-dz"].label
+        XCTAssertTrue(height.contains("盛り") || height.contains("切り"))
+        XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
+        XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
+        XCTAssertTrue(app.buttons["map-record"].label.contains("記録"))
+        assertLoadMenuStays()
+    }
+
     func testVIDrawingAndSurveyPoints() {
         app.terminate()
         app.launchArguments = ["-surveyUITest", "-uitestField", "vi", "-uitestLatitude", "34.60045", "-uitestLongitude", "135.8"]
