@@ -18,6 +18,8 @@ struct InstrumentSetupForm: View {
     @State private var customY = ""
     @State private var customZ = ""
     @State private var showingCalib = false
+    /// 人が触ったか。開いただけでは残さない（開いただけで「器械設定済み」にしない）。
+    @State private var edited = false
 
     private var customOnly: Bool { CameraOffset.customOnly(machine: DeviceIdentity.machine) }
 
@@ -46,9 +48,9 @@ struct InstrumentSetupForm: View {
             .font(SurveyType(16, .heavy))
             .lineLimit(2)
         if field.instrument.cameraKind == "custom" || field.instrument.cameraKind == "spc" {
-            TextField("X m", text: $customX).textFieldStyle(.roundedBorder).accessibilityIdentifier("camera-x")
-            TextField("Y m", text: $customY).textFieldStyle(.roundedBorder).accessibilityIdentifier("camera-y")
-            TextField("Z m", text: $customZ).textFieldStyle(.roundedBorder).accessibilityIdentifier("camera-z")
+            TextField("X m", text: $customX).textFieldStyle(.roundedBorder).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("camera-x")
+            TextField("Y m", text: $customY).textFieldStyle(.roundedBorder).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("camera-y")
+            TextField("Z m", text: $customZ).textFieldStyle(.roundedBorder).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("camera-z")
         }
         Picker("アンテナ高", selection: antennaKind) {
             Text("ポール高").tag("pole")
@@ -62,6 +64,7 @@ struct InstrumentSetupForm: View {
                 .lineLimit(1)
             TextField("レーザー距離 m", text: $laserText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
                 .accessibilityIdentifier("laser-distance")
             Text(laserLampLabel)
                 .font(SurveyType(18, .heavy))
@@ -110,6 +113,7 @@ struct InstrumentSetupForm: View {
         } else {
             TextField("ポール高 m", text: $poleText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
                 .accessibilityIdentifier("pole-height")
         }
         Text(KBMCorrection.title)
@@ -118,7 +122,7 @@ struct InstrumentSetupForm: View {
         TextField("H の出典", text: $source).textFieldStyle(.roundedBorder).accessibilityIdentifier("kbm-source")
         TextField("版", text: $version).textFieldStyle(.roundedBorder).accessibilityIdentifier("kbm-version")
         TextField("日付", text: $dateText).textFieldStyle(.roundedBorder).accessibilityIdentifier("kbm-date")
-        TextField("成果の高さ H m", text: $hText).textFieldStyle(.roundedBorder).accessibilityIdentifier("kbm-h")
+        TextField("成果の高さ H m", text: $hText).textFieldStyle(.roundedBorder).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("kbm-h")
         Text("N = h − H。時間を空けた2回で、差は 2cm 以内。")
             .font(SurveyType(16, .semibold))
             .foregroundStyle(SurveyColor.muted)
@@ -225,7 +229,14 @@ struct InstrumentSetupForm: View {
         .onChange(of: field.laserReadingMeters) { _, meters in
             if let meters { laserText = String(format: "%.3f", meters) }
         }
+        .onChange(of: poleText) { _, text in
+            if text != String(format: "%.3f", field.instrument.poleMeters) { edited = true; autosaveHeight() }
+        }
+        .onChange(of: laserText) { _, text in
+            if text != field.instrument.laserMeters.map({ String(format: "%.3f", $0) }) { edited = true; autosaveHeight() }
+        }
         .onDisappear {
+            autosaveHeight()
             #if !SURVEY_PLAYGROUND && canImport(CoreMotion)
             SystemMotion.shared.setPitch(false)
             #endif
@@ -256,6 +267,7 @@ struct InstrumentSetupForm: View {
         Binding(
             get: { customOnly ? "custom" : field.instrument.cameraKind },
             set: { kind in
+                defer { edited = true; autosaveHeight() }
                 field.instrument.cameraKind = customOnly ? "custom" : kind
                 if field.instrument.cameraKind == "spcPlus" {
                     field.instrument.cameraX = CameraOffset.spcPlus15ProMax.x
@@ -269,7 +281,11 @@ struct InstrumentSetupForm: View {
     private var antennaKind: Binding<String> {
         Binding(
             get: { field.instrument.antennaMethod },
-            set: { field.instrument.antennaMethod = $0 }
+            set: {
+                field.instrument.antennaMethod = $0
+                edited = true
+                autosaveHeight()
+            }
         )
     }
 
@@ -278,6 +294,22 @@ struct InstrumentSetupForm: View {
             get: { field.instrument.complianceEnabled },
             set: { field.instrument.complianceEnabled = $0 }
         )
+    }
+
+    /// 高さの下ろし方（ポール高・下レーザー）とカメラは、変えたらすぐ残す。押し忘れで 2m に戻らないように。
+    private func autosaveHeight() {
+        guard edited else { return }
+        if field.instrument.antennaMethod == "laser" {
+            if let laser = Double(laserText), laser.isFinite, laser >= 0 { field.instrument.laserMeters = laser }
+        } else if let pole = Double(poleText), pole.isFinite, pole >= 0, pole < 10 {
+            field.instrument.poleMeters = pole
+        }
+        if field.instrument.cameraKind == "custom" || field.instrument.cameraKind == "spc" {
+            if let x = Double(customX) { field.instrument.cameraX = x }
+            if let y = Double(customY) { field.instrument.cameraY = y }
+            if let z = Double(customZ) { field.instrument.cameraZ = z }
+        }
+        field.autosaveInstrument()
     }
 
     private func applyFields() {
@@ -327,8 +359,8 @@ struct InstrumentSetupForm: View {
             return
         }
         field.instrument.kbmH = h
-        guard let ellipsoidal = field.reading.position?.ellipsoidalHeightMeters else {
-            field.instrumentMessage = "いまの高さが無いので、KBMを測れません。"
+        guard let ellipsoidal = field.groundEllipsoidalNow else {
+            field.instrumentMessage = "地面の高さが出せないので、KBMを測れません（ポール高か下レーザーを設定）。"
             return
         }
         field.recordKBMSample(ellipsoidal: ellipsoidal)

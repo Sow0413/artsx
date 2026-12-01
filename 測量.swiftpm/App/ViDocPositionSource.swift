@@ -24,7 +24,10 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     public private(set) var stage: PositionStage = .iphone   // Fix/Float 到達で .rtk に上げる
     public var onFirmware: ((String) -> Void)?
     public var onTilt: ((Double) -> Void)?
-    public var onLaserMeters: ((Double) -> Void)?
+    /// 距離と、下向きで測ったか（true＝下レーザー＝地面まで／false＝前レーザー）。
+    public var onLaserMeters: ((Double, Bool) -> Void)?
+    /// 最後に頼んだ測距の向き。読みに向きを付けて渡す（前の距離を地面までの距離に使わない）。
+    private var rangingDown = true
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
     public var onLaserNeedAim: (() -> Void)?
@@ -372,7 +375,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     private func publishLaser() {
         switch plan.takeLaserReading() {
         case .meters(let meters):
-            onLaserMeters?(meters)
+            onLaserMeters?(meters, rangingDown)
         case .failed:
             onLaserFailed?()
         case nil:
@@ -433,6 +436,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             rawSession = session
             outbound.enqueueCommand(command)
             drainRTCM()
+            armRawTimeout()                                  // 戻しの返事が来なくても、送り直しと「戻し未確認」まで進める
             return
         }
         rawSession = nil
@@ -484,7 +488,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
 
     private func rawTimedOut() {
         guard var session = rawSession else { return }
-        guard session.phase == .reading || session.phase == .arming else { return }
+        guard session.phase != .recording else { return }         // 記録中は待つ（終わらせるのは人か画面の状態）
         if let command = session.timedOut(), RawCommandAudit.violation(in: command) == nil {
             rawSession = session
             outbound.enqueueCommand(command)
@@ -492,13 +496,17 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if let pending = session.valuesToPersist() {
                 try? RawPendingRestore.save(pending, in: pendingFolder())
             }
+            armRawTimeout()
             return
         }
         rawSession = session
         if session.phase == .finished {
-            RawPendingRestore.clear(in: pendingFolder())
-            rawBase = nil
-            onRawStatus?("停止")
+            let unverified = session.restoreUnverified
+            if !session.needsRestore { RawPendingRestore.clear(in: pendingFolder()) }
+            rawSession = nil
+            if !session.needsRestore { rawBase = nil }
+            onRawFinished?(unverified)
+            onRawStatus?(unverified ? RawObsFile.restoreUnverified : "停止")
         }
     }
 
@@ -528,6 +536,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled else { return }
             let now = Date().timeIntervalSinceReferenceDate
+            self.rangingDown = false
             let frames = self.plan.measureFront(seconds: seconds, at: now)
             if frames.isEmpty, !self.plan.lightIsOn || self.plan.beamIsDown {
                 self.onLaserNeedAim?()
@@ -556,6 +565,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled else { return }
             let now = Date().timeIntervalSinceReferenceDate
+            self.rangingDown = true
             let frames = self.plan.measureDown(seconds: seconds, at: now)
             if frames.isEmpty, !self.plan.lightIsOn {
                 self.onLaserNeedAim?()
@@ -623,6 +633,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         boot = ViDocBoot()
         plan = ViDocCommandPlan()
         stream = ViDocStreamParser()
+        nmea = NMEAParser()                                  // つなぎ直したら誤差・PDOP の持ち越しも捨てる
         sawDeviceAngle = false
         publishedLamp = .off
         onLaserLamp?(.off)

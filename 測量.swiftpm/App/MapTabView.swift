@@ -185,11 +185,15 @@ struct MapTabView: View {
                     StakeoutGuideBlock(lines: lines)
                 }
                 if SurveyBuild.basicMode, field.tab == .map, let message = mapCaptureMessage {
+                    // 晴天の地図の上でも読めるよう、色の付いた帯にする（残せた＝青、それ以外＝黄）。
+                    let saved = message.contains("仮置きしました") || message.contains("残しました")
                     Text(message)
-                        .font(SurveyType(15, .heavy))
-                        .foregroundStyle(SurveyColor.amber)
+                        .font(SurveyType(16, .heavy))
+                        .foregroundStyle(saved ? SurveyColor.onAccent : Color.black)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(saved ? SurveyColor.blue : SurveyColor.amber, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
                         .accessibilityIdentifier("gcp-saved")
@@ -245,8 +249,9 @@ struct MapTabView: View {
             DisasterSheet(field: field)
         }
         .sheet(isPresented: Binding(
-            get: { field.mapTargetVisible },
-            set: { if !$0 { field.dismissMapTarget() } }
+            // 測設カードは地図のタブの時だけ。他のタブへ移っても目標は消さない（地図に戻れば続きから）。
+            get: { field.mapTargetVisible && field.tab == .map },
+            set: { if !$0 && field.tab == .map { field.dismissMapTarget() } }
         )) {
             mapTargetCard
                 .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
@@ -424,6 +429,28 @@ struct MapTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stake-selected")
             }
+            if field.basicTarget != nil, !field.cadStaking {
+                Button {
+                    if field.recordStake() { RecordCue.recorded() } else { RecordCue.refused() }
+                } label: {
+                    Text("測設を残す")
+                        .font(SurveyType(20, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: 60)
+                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(SurveyColor.onAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("stake-record")
+                if let result = field.stakeResult {
+                    Text(result)
+                        .font(SurveyType(14, .heavy))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("stake-result")
+                }
+            }
+            Button("戻る") { field.dismissMapTarget() }
+                .font(SurveyType(16, .heavy))
+                .accessibilityIdentifier("selection-back")
             HStack(spacing: 16) {
                 Button("戻る") { field.dismissMapTarget() }
                     .font(SurveyType(16, .heavy))
@@ -465,6 +492,9 @@ struct MapTabView: View {
 
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let failure = field.saveFailure {
+                SaveFailureBanner(text: failure)
+            }
             HStack(alignment: .top) {
                 AttributionLabel()
                 Spacer(minLength: 8)
@@ -532,7 +562,9 @@ struct MapTabView: View {
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
-                        rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil
+                        rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil,
+                        recording: field.recordPending,
+                        setup: field.recordSetup
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)

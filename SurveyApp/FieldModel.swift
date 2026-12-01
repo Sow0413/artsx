@@ -98,6 +98,8 @@ final class FieldModel: ObservableObject {
     @Published private(set) var observations: FieldObservationLog
     @Published var showsWorkSettings = false
     @Published private(set) var captureMessage: String?
+    /// 保存に失敗した時の知らせ。次に保存が通るまで赤い帯で出し続ける（「残しました」と出ても実は残っていない、を防ぐ）。
+    @Published private(set) var saveFailure: String?
     /// 測設を仮置きしたときの設計差。画面に残す。
     @Published private(set) var stakeResult: String?
     @Published var plannedRounds = 3
@@ -134,7 +136,7 @@ final class FieldModel: ObservableObject {
     @Published var uiTestDrawingStatus: String?
     private var uiTestDrawingStep = 0
     private var heldSidecarData: Data?
-    private var trustedZone: Int?
+    private(set) var trustedZone: Int?
     private var pendingSheet: PendingDrawingSheet?
     private var pendingBook: (data: Data, filename: String)?
 
@@ -169,6 +171,14 @@ final class FieldModel: ObservableObject {
     @Published var rawCaptureEnabled = true
     @Published var rawCaptureStatus = "停止"
     private var rawObservationID: UUID?
+    /// 下レーザーの距離を待っている記録（返ってきたらその距離で記録する）。
+    private var laserRecordPending: (asGCP: Bool, token: UUID)? {
+        didSet { recordPending = laserRecordPending != nil }
+    }
+    /// 記録を待っている間（下レーザーの距離待ち）。記録ボタンを止めて「測っています」を出す。
+    @Published private(set) var recordPending = false
+    /// 最後に記録ボタンを受け付けた時刻。続けて押された2回目は残さない。
+    private var lastRecordPressAt: Date?
     private let rawCaptureKey = "arts.raw-capture"
     @Published var ppkStatus = "停止"
     @Published var ppkShare: URL?
@@ -434,20 +444,36 @@ final class FieldModel: ObservableObject {
         rtkSession?.onDeviceTilt = { [weak self] degrees in
             self?.noteTilt(degrees, fromDevice: true)
         }
-        rtkSession?.onLaserDistance = { [weak self] meters in
+        rtkSession?.onLaserDistance = { [weak self] meters, down in
+            self?.laserReadingMeters = meters
+            guard down else {                                    // 前レーザーは壁までの距離＝地面までの距離に使わない
+                self?.instrumentMessage = String(format: "前レーザー %.3f m", meters)
+                return
+            }
             self?.instrument.laserMeters = meters
             self?.instrument.antennaMethod = "laser"
-            self?.laserReadingMeters = meters
             self?.instrumentMessage = String(format: "下レーザー %.3f m", meters)
+            if let pending = self?.laserRecordPending {          // 記録のために測った距離＝この距離で今の点を記録する
+                self?.laserRecordPending = nil
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true)
+            }
         }
         rtkSession?.onLaserFailed = { [weak self] in
             self?.instrumentMessage = "測れず"
+            if let pending = self?.laserRecordPending {          // 測れなくても記録は止めない（高さだけ地面に下ろさない）
+                self?.laserRecordPending = nil
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
+            }
         }
         rtkSession?.onLaserLamp = { [weak self] lamp in
             self?.laserLamp = lamp
         }
         rtkSession?.onLaserNeedAim = { [weak self] in
             self?.instrumentMessage = "先に点灯してください。"
+            if let pending = self?.laserRecordPending {
+                self?.laserRecordPending = nil
+                _ = self?.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
+            }
         }
         if UserDefaults.standard.object(forKey: rawCaptureKey) == nil {
             rawCaptureEnabled = true
@@ -456,6 +482,7 @@ final class FieldModel: ObservableObject {
         }
         rtkSession?.onRawStatus = { [weak self] text in
             self?.rawCaptureStatus = text
+            if text != "記録中" { self?.rawRecordingFile = nil }   // 止まったら、以後の点に .ubx の名前を付けない
         }
         rtkSession?.onRawFinished = { [weak self] unverified in
             self?.noteRawRestore(unverified: unverified)
@@ -1347,14 +1374,40 @@ final class FieldModel: ObservableObject {
     /// 地図の記録。解の種類と精度を付けて仮置きし、座標簿には入れない。
     @discardableResult
     func stageMapObservation() -> Bool {
-        stageCurrentPoint(asGCP: false)
+        guard acceptRecordPress() else { return false }
+        let ok = stageCurrentPoint(asGCP: false)
+        if !ok { RecordCue.refused() }
+        return ok
+    }
+
+    /// 記録ボタンの受け付け。測っている最中や、1.5 秒以内の押し直しは受け付けない。
+    private func acceptRecordPress() -> Bool {
+        if recordPending {
+            captureMessage = "下レーザーで測っています。終わるまで待ってください。"
+            return false
+        }
+        let now = Date()
+        if let last = lastRecordPressAt, now.timeIntervalSince(last) < 1.5 {
+            captureMessage = "続けて押されたので、2回目は残していません。"
+            RecordCue.refused()
+            return false
+        }
+        lastRecordPressAt = now
+        return true
     }
 
     /// FIX のときだけ仮置きの GCP。座標簿には入れない。
     @discardableResult
     func stageMapGCP() -> Bool {
-        guard canStageGCP else { return false }
-        return stageCurrentPoint(asGCP: true)
+        guard canStageGCP else {
+            captureMessage = "GCP は RTK の FIX の時だけ残せます。"
+            RecordCue.refused()
+            return false
+        }
+        guard acceptRecordPress() else { return false }
+        let ok = stageCurrentPoint(asGCP: true)
+        if !ok { RecordCue.refused() }
+        return ok
     }
 
     var canStageGCP: Bool {
@@ -1365,7 +1418,7 @@ final class FieldModel: ObservableObject {
         return true
     }
 
-    private func stageCurrentPoint(asGCP: Bool) -> Bool {
+    private func stageCurrentPoint(asGCP: Bool, laserMeasured: Bool = false, laserFailed: Bool = false) -> Bool {
         rtkSession?.setObserving(true)
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
@@ -1389,6 +1442,14 @@ final class FieldModel: ObservableObject {
             captureMessage = "点名の頭は半角アルファベットだけにしてください。"
             return false
         }
+        if !laserMeasured, LaserRecordPlan.measuresEachRecord(antennaMethod: instrument.antennaMethod) {
+            guard rtkSession != nil else {
+                captureMessage = "受信機が無いので下レーザーで測れません。記録していません。"
+                return false
+            }
+            beginLaserRecord(asGCP: asGCP)
+            return true
+        }
         var condition = ObservationCondition.snapshot(
             position: position,
             stage: stageTransition.stage,
@@ -1396,6 +1457,10 @@ final class FieldModel: ObservableObject {
             epochCount: epochWatch.count
         )
         annotate(&condition, position: position)
+        if laserFailed {                                          // この点は下レーザーで測れなかった＝前の距離を使わない
+            condition.groundHeightMeters = nil
+            condition.antennaMethod = "下レーザー（測れず）"
+        }
         let observation = FieldObservation(
             name: name,
             workID: asGCP ? "boundary" : workCatalog.selected.id,
@@ -1405,6 +1470,7 @@ final class FieldModel: ObservableObject {
         store(observation)
         followUser = true
         viewport = camera.update(for: position)
+        RecordCue.recorded()
         if let base = ppkBase { PPKLog.noteObservation(observation.name, base: base) }
         if rawCaptureEnabled {
             startRawCapture(observation)
@@ -1413,6 +1479,13 @@ final class FieldModel: ObservableObject {
         captureMessage = asGCP
             ? "\(name)を仮置きしました。GCP \(position.solutionLabel) \(accuracy)。"
             : "\(name)を仮置きしました。\(position.solutionLabel) \(accuracy)。"
+        if laserFailed {
+            captureMessage = (captureMessage ?? "") + "下レーザーで測れなかったので、高さは地面に下ろしていません（アンテナの高さ）。測り直すなら、もう一度記録してください。"
+        } else if laserMeasured, let laser = instrument.laserMeters {
+            captureMessage = (captureMessage ?? "") + String(format: "下レーザー %.3f m で地面に下ろしました。", laser)
+        } else if condition.groundHeightMeters == nil {
+            captureMessage = (captureMessage ?? "") + "高さは地面に下ろしていません（器械設定で下レーザーを選ぶと、記録のたびに測ります）。"
+        }
         return true
     }
 
@@ -1420,6 +1493,26 @@ final class FieldModel: ObservableObject {
     private func mapRecordPosition() -> GeodeticPosition? {
         if let pin = uiTestPin?.position { return pin }
         return reading.position
+    }
+
+    /// 下レーザーを点灯して測り、距離が返ってきたら記録する。返らなければ記録しない。
+    private func beginLaserRecord(asGCP: Bool) {
+        let token = UUID()
+        laserRecordPending = (asGCP, token)
+        captureMessage = "下レーザーで地面までを測っています…"
+        #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        let lit = laserLamp == .lower
+        if !lit { rtkSession?.lightLowerLaser() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (lit ? 0 : LaserRecordPlan.lightLeadSeconds)) { [weak self] in
+            guard let self, self.laserRecordPending?.token == token else { return }
+            self.rtkSession?.measureLowerLaser(seconds: LaserRecordPlan.measureSeconds)
+        }
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + LaserRecordPlan.timeoutSeconds) { [weak self] in
+            guard let self, let pending = self.laserRecordPending, pending.token == token else { return }
+            self.laserRecordPending = nil
+            _ = self.stageCurrentPoint(asGCP: pending.asGCP, laserMeasured: true, laserFailed: true)
+        }
     }
 
     /// ベーシックは、今の位置を GCP として残す。RTK が無いときは、その解のまま書く。
@@ -1808,11 +1901,15 @@ final class FieldModel: ObservableObject {
         let profile = stature
         let catalog = workCatalog
         let journal = journal
+        let site = drawing.project?.name
+        let booked = Set(basicPoints().map(\.name))
         DispatchQueue.global(qos: .userInitiated).async {
             let updated = journal.allObservations().map { $0.applying(profile) }
             DispatchQueue.main.async {
                 for item in updated where StatureMath.applies(stage: item.captured.stage, receiver: item.captured.receiver) || item.condition?.stature != nil {
                     try? self.journal.commit(item)
+                    // 台帳を直すのは、今の現場で台帳に入っている点だけ（仮置きを勝手に入れない・他の現場の点を混ぜない）
+                    guard SiteScope.belongs(item, to: site), booked.contains(item.name) else { continue }
                     let kind = item.workID == "boundary" ? "基準点" : (catalog.works.first { $0.id == item.workID }?.shortTitle ?? item.workID)
                     self.remember(CoordinateBookIndex.entry(from: item, kind: kind))
                 }
@@ -2113,7 +2210,10 @@ final class FieldModel: ObservableObject {
             finishBenchmark(recorder)
             return true
         }
-        recorder.tick(reading: reading, now: now)
+        // 既知点の高さは地面（印）。標本は信頼できる FIX だけを、地面に下ろしてから取る（FLOAT や単独を平均に入れない）。
+        if let position = reading.position, position.isTrustedRTKFix {
+            recorder.tick(reading: PositionReading(position: groundLowered(position), availability: reading.availability), now: now)
+        }
         benchmark = recorder
         return false
     }
@@ -2438,11 +2538,14 @@ final class FieldModel: ObservableObject {
     func exportDelivery(_ format: DeliveryFormat) {
         let query = bookQuery
         let zone = drawing.zone
+        let trusted = trustedZone
         let projectName = drawing.project?.name
         let root = drawing.projectsRoot
         let site = siteDirectory
         let known = controlPoints
         let journal = journal
+        let rawFolder = siteRawFolder
+        let leftOut = SiteScope.stagedWarning(projectName == nil ? 0 : stagedPoints().count)
         exportMessage = "書き出しています。"
         exportURL = nil
         DispatchQueue.global(qos: .userInitiated).async {
@@ -2471,23 +2574,23 @@ final class FieldModel: ObservableObject {
                 }
                 return
             }
-            let bytes = CoordinateDelivery.data(entries, format: format, zone: zone)
+            let decision = ExportZone.decide(trusted: trusted, entries: entries, current: zone)
+            let bytes = CoordinateDelivery.data(entries, format: format, zone: decision.zone)
             do {
                 let folder = try Self.deliveryFolder(projectName: projectName, root: root, site: site)
-                let url = folder.appendingPathComponent(format.filename)
+                let filename = SiteScope.exportFileName(project: projectName, date: Date(), zone: decision.zone, base: format.filename)
+                let url = folder.appendingPathComponent(filename)
                 try bytes.write(to: url, options: .atomic)
-                let rawFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("raw", isDirectory: true)
-                if let files = try? FileManager.default.contentsOfDirectory(at: rawFolder, includingPropertiesForKeys: nil) {
-                    for file in files where ["ubx", "json"].contains(file.pathExtension.lowercased()) {
-                        let dest = folder.appendingPathComponent(file.lastPathComponent)
-                        try? FileManager.default.removeItem(at: dest)
-                        try? FileManager.default.copyItem(at: file, to: dest)
-                    }
+                let raw = SiteScope.rawFiles(in: rawFolder)               // 今の現場の生データだけ（他の現場の .ubx を混ぜない）
+                for file in raw.ubx + raw.sidecars {
+                    let dest = folder.appendingPathComponent(file.lastPathComponent)
+                    try? FileManager.default.removeItem(at: dest)
+                    try? FileManager.default.copyItem(at: file, to: dest)
                 }
                 DispatchQueue.main.async {
                     self.exportURL = url
-                    self.exportMessage = "\(format.label)を \(entries.count) 点、\(format.filename) に書きました。"
+                    self.exportMessage = ["\(format.label)を \(entries.count) 点、\(filename) に書きました。", decision.note, leftOut]
+                        .compactMap { $0 }.joined(separator: "\n")
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -2511,10 +2614,48 @@ final class FieldModel: ObservableObject {
         work.id == "boundary" ? "基準点" : work.shortTitle
     }
 
-    /// 仮置きの点。座標簿に同じ名前が無いものだけ。
+    /// 仮置きの点。今の現場の観測のうち、座標簿に同じ名前が無いものだけ。端末の観測を全部見る（直近80件で切らない）。
     func stagedPoints() -> [FieldObservation] {
-        let booked = Set(basicPoints().map(\.name))
-        return observations.observations.filter { !booked.contains($0.name) }
+        let book = basicPoints()
+        let booked = Set(book.map(\.name))
+        let key = "\(drawing.project?.name ?? "")|\(observationCount)|\(booked.count)|\(dismissedStaged.count)|\(basicRevision)"
+        if let memo = stagedMemo, memo.key == key { return memo.value }
+        let anchors = book.map { (latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees) }
+        let value = SiteScope.staged(journal.allObservations(), project: drawing.project?.name, booked: booked, dismissed: dismissedStaged, anchors: anchors)
+        stagedMemo = (key, value)
+        return value
+    }
+
+    private var stagedMemo: (key: String, value: [FieldObservation])?
+
+    /// 仮置きを全部、台帳へ入れる（1点ずつ押さなくてよい）。
+    func acceptAllStaged() {
+        let staged = stagedPoints()
+        guard !staged.isEmpty else { return }
+        for observation in staged {
+            let work = workCatalog.works.first { $0.id == observation.workID }
+            let kind = observation.workID == "boundary" ? "GCP" : (work?.shortTitle ?? observation.workID)
+            remember(CoordinateBookIndex.entry(from: observation, kind: kind))
+        }
+        stagedMemo = nil
+        captureMessage = "仮置き \(staged.count) 件を台帳に入れました。"
+        RecordCue.recorded()
+    }
+
+    /// 今の現場の生データの置き場所。
+    var siteRawFolder: URL {
+        SiteScope.rawFolder(documents: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0], project: drawing.project?.name)
+    }
+
+    /// 仮置きから外した観測。記録（観測ログ）は消さず、一覧に出さないだけ。
+    @Published private(set) var dismissedStaged: Set<UUID> = Set(
+        (UserDefaults.standard.stringArray(forKey: "staged.dismissed") ?? []).compactMap(UUID.init(uuidString:))
+    )
+
+    func dismissStaged(_ observation: FieldObservation) {
+        dismissedStaged.insert(observation.id)
+        UserDefaults.standard.set(dismissedStaged.map(\.uuidString), forKey: "staged.dismissed")
+        captureMessage = "\(observation.name)を仮置きから外しました（観測の記録は残っています）。"
     }
 
     /// 検品した仮置きを、人が押したときだけ台帳へ入れる。
@@ -2526,11 +2667,13 @@ final class FieldModel: ObservableObject {
     }
 
     private func remember(_ entry: CoordinateBookEntry) {
-        try? journal.upsertBook(entry)
+        var failed = false
+        do { try journal.upsertBook(entry) } catch { failed = true }
         if let project = drawing.project {
-            try? ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+            do { try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot) } catch { failed = true }
         }
-        if SurveyBuild.basicMode { basicRevision += 1 }
+        saveFailure = failed ? "座標簿に \(entry.name) を保存できませんでした。空き容量を確かめてください。" : saveFailure
+        basicRevision += 1                                   // 台帳が変わった印（地図と一覧の覚えを捨てる）
     }
 
     private func basicProjectReady() -> Bool {
@@ -2542,10 +2685,18 @@ final class FieldModel: ObservableObject {
         return true
     }
 
+    /// 今の現場の台帳。地図は位置が動くたびに描き直すので、台帳が変わるまで（basicRevision）覚えておく。
     func basicPoints() -> [CoordinateBookEntry] {
         guard let project = drawing.project else { return [] }
-        return ProjectStore.coordinateBookEntries(projectName: project.name, at: drawing.projectsRoot)
+        let key = "\(project.name)|\(basicRevision)"
+        if let memo = bookMemo, memo.key == key { return memo.value }
+        let value = ProjectStore.coordinateBookEntries(projectName: project.name, at: drawing.projectsRoot)
+        bookMemo = (key, value)
+        return value
     }
+
+    private var bookMemo: (key: String, value: [CoordinateBookEntry])?
+
 
     func renameBasicPoint(from oldName: String, to rawName: String) {
         guard let project = drawing.project else {
@@ -2586,6 +2737,7 @@ final class FieldModel: ObservableObject {
             kind: "設計"
         )
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
+        tab = .map                                            // 測設は地図で案内する（他のタブの上にカードを出さない）
         followCad()
         refreshPrecisionGate()
     }
@@ -2595,6 +2747,7 @@ final class FieldModel: ObservableObject {
         horizontal.ellipsoidalHeightMeters = nil
         basicTarget = horizontal
         captureMessage = "\(entry.name) へ測設します。高さは未確認。"
+        tab = .map
         followCad()
         refreshPrecisionGate()
     }
@@ -2727,7 +2880,7 @@ final class FieldModel: ObservableObject {
     var cadHint: String {
         guard let position = navigationReading.position, position.isPlottable,
               let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return "" }
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else { return "" }
         if let close = closeReadout(for: position, guide: guide) {
             if close.northUp { return "\(close.forwardText)　\(close.rightText)　北基準" }
             return "\(close.forwardText)　\(close.rightText)"
@@ -2747,7 +2900,7 @@ final class FieldModel: ObservableObject {
 
     var cadDistanceMeters: Double? {
         guard let position = navigationReading.position, position.isPlottable, let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return nil }
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else { return nil }
         return guide.distanceMeters
     }
 
@@ -2847,15 +3000,15 @@ final class FieldModel: ObservableObject {
                 height: "高さは未確認"
             )
         }
-        let zone = PlaneZoneLabel.button(drawing.zone)
+        let zone = PlaneZoneLabel.button(stakeZone)
         guard let position = navigationReading.position, position.isPlottable,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+              let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else {
             return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
         }
         let height = CoordinateText.cutFill(
-            current: position.ellipsoidalHeightMeters,
+            current: groundLowered(position).ellipsoidalHeightMeters,
             design: target.ellipsoidalHeightMeters
-        ) ?? "高さは未確認"
+        ) ?? (target.ellipsoidalHeightMeters == nil ? "高さは未確認" : "高さは未確認（地面に下ろせない）")
         let close = closeReadout(for: position, guide: guide)
         let north = close?.forwardText ?? Self.offsetText(guide.northMeters, positive: "北", negative: "南")
         var east = close?.rightText ?? Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
@@ -2919,8 +3072,26 @@ final class FieldModel: ObservableObject {
     /// 設計の楕円体高があるときだけ。ジオイドは作らない。
     var stakeoutCutFill: String? {
         guard let target = basicTarget, let position = navigationReading.position else { return nil }
-        return CoordinateText.cutFill(current: position.ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
+        return CoordinateText.cutFill(current: groundLowered(position).ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
     }
+
+    /// 受信機の位置（アンテナ）を、ポール高か下レーザーで地面（測った印）に下ろす。下ろせなければ高さは nil。
+    /// 測設の切り盛りと較差は、設計（地面）と地面どうしで比べる。
+    private func groundLowered(_ position: GeodeticPosition) -> GeodeticPosition {
+        var lowered = position
+        lowered.ellipsoidalHeightMeters = position.ellipsoidalHeightMeters.flatMap {
+            instrument.groundMarkMeters(ellipsoidal: $0, tiltDegrees: tiltDegrees)
+        }
+        return lowered
+    }
+
+    /// 今の位置を地面に下ろした楕円体高（KBM などの高さ合わせ用）。下ろせなければ nil。
+    var groundEllipsoidalNow: Double? {
+        reading.position.flatMap { groundLowered($0).ellipsoidalHeightMeters }
+    }
+
+    /// 測設の系。図面・現場パック・座標簿で決まった系を先に使う（drawing.zone の既定 9 に落ちない）。
+    private var stakeZone: Int { trustedZone ?? drawing.zone }
 
     private static func horizontalText(_ meters: Double) -> String {
         let magnitude = abs(meters)
@@ -2944,8 +3115,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func recordStake() -> Bool {
-        if rawCaptureStatus == "記録中" { rawCaptureStatus = "停止" }
-        endRawCapture()
+        endRawCapture()                                       // 状態は受信機の知らせで変わる（ここで「停止」と書かない）
         guard basicProjectReady() else { return false }
         guard let target = basicTarget else {
             captureMessage = "先に測設する座標を選んでください。"
@@ -2966,7 +3136,7 @@ final class FieldModel: ObservableObject {
                 return false
             }
         }
-        guard let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+        guard let guide = BasicStakeout.guide(from: groundLowered(position), to: target, zone: stakeZone) else {
             captureMessage = "目標までの距離を出せません。"
             return false
         }
@@ -2990,10 +3160,11 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        let height = guide.heightMeters.map { String(format: "%+.3f", $0) } ?? "—"
+        // 較差は「観測 − 設計」。案内の北・東は「設計 − 今」（残りの移動量）なので符号を返す。X は北、Y は東。
+        let height = guide.heightMeters.map { String(format: "%+.3f", $0) } ?? "—（地面に下ろせない）"
         let result = String(
-            format: "%@を仮置きしました。ΔX %+.3f ΔY %+.3f ΔH %@",
-            name, guide.eastMeters, guide.northMeters, height
+            format: "%@を仮置きしました。較差（観測−設計）ΔX(北) %+.3f ΔY(東) %+.3f ΔH %@",
+            name, -guide.northMeters, -guide.eastMeters, height
         )
         stakeResult = result
         captureMessage = result
@@ -3044,7 +3215,11 @@ final class FieldModel: ObservableObject {
             localizeMessage = "点が重なっているので、合わせられません。"
             return
         }
-        localizeMessage = String(format: "合わせました。残差 %.1f mm。縮尺は1のまま。", fit.rmsMeters * 1000)
+        // 当てはめの計算だけ。測設・書き出しの座標はまだ動かさない（使っていない物を「合わせた」と言わない）。
+        let rms = fit.rmsMeters * 1000
+        let verdict = rms <= 20 ? "当てはまりは良好（2cm 以内）" : "残差が 2cm を超えています。既知点の取り違えか、測り直しを確かめてください"
+        localizeMessage = String(format: "当てはめを計算しました。残差 %.1f mm。縮尺は1のまま。", rms)
+            + "\(verdict)。この結果はまだ測設・書き出しの座標には使いません。"
     }
 
     func refreshCadPoints() -> [NamedStakePoint] {
@@ -3791,6 +3966,16 @@ final class FieldModel: ObservableObject {
         instrument = ProjectStore.loadInstrument(projectName: name, at: drawing.projectsRoot)
     }
 
+    /// 記録ボタンの上の1行（現場・系・受信機・高さの下ろし方）。器械設定がまだなら注意の色。
+    var recordSetup: RecordSetup.Line {
+        let position = navigationReading.position
+        let zone = position.map {
+            ExportZone.decide(trusted: trustedZone, latitudes: [$0.latitudeDegrees], longitudes: [$0.longitudeDegrees], current: drawing.zone).zone
+        } ?? trustedZone
+        let saved = drawing.project.map { ProjectStore.instrumentSaved(projectName: $0.name, at: drawing.projectsRoot) } ?? false
+        return RecordSetup.line(site: drawing.project?.name, zone: zone, receiver: position?.receiver, instrumentSaved: saved, instrument: instrument)
+    }
+
     func saveInstrument() {
         guard let name = drawing.project?.name else {
             instrumentMessage = "先に現場を作ってください。"
@@ -3819,6 +4004,25 @@ final class FieldModel: ObservableObject {
             instrumentMessage = "残しました。カメラ \(CameraOffset.displayName(instrument.cameraKind)) \(instrument.antennaMethodLabel) \(height)。ファームウェア \(firmware)。"
         } catch {
             instrumentMessage = "設定を置けませんでした。"
+        }
+    }
+
+    /// 高さの下ろし方とカメラ位置だけを、変えたその場で残す（「残す」を押し忘れても消えない）。KBM は「残す」で確かめてから。
+    func autosaveInstrument() {
+        guard let name = drawing.project?.name else { return }
+        var stored = ProjectStore.loadInstrument(projectName: name, at: drawing.projectsRoot)
+        stored.antennaMethod = instrument.antennaMethod
+        stored.poleMeters = instrument.poleMeters
+        stored.laserMeters = instrument.laserMeters
+        stored.cameraKind = instrument.cameraKind
+        stored.cameraX = instrument.cameraX
+        stored.cameraY = instrument.cameraY
+        stored.cameraZ = instrument.cameraZ
+        stored.complianceEnabled = instrument.complianceEnabled
+        do {
+            try ProjectStore.saveInstrument(stored, projectName: name, at: drawing.projectsRoot)
+        } catch {
+            saveFailure = "器械設定を保存できませんでした。空き容量を確かめてください。"
         }
     }
 
@@ -3855,8 +4059,7 @@ final class FieldModel: ObservableObject {
         guard rawCaptureStatus != "記録中" else { return }
         let started = observation.captured.timestamp
         let name = RawObsFile.baseName(point: observation.name, started: started)
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("raw", isDirectory: true)
+        let folder = siteRawFolder
         let base = folder.appendingPathComponent(name)
         let formatter = ISO8601DateFormatter()
         let sidecar = RawObsSidecar(
@@ -3884,6 +4087,8 @@ final class FieldModel: ObservableObject {
         observations = observations.replacing(stored)
         try? journal.commit(stored)
         rawCaptureStatus = "記録中"
+        rawRecordingFile = name + ".ubx"
+        rawRecordingFolder = folder
         rtkSession?.beginRawCapture(at: base)
         #endif
     }
@@ -3897,8 +4102,7 @@ final class FieldModel: ObservableObject {
         observations = observations.replacing(stored)
         try? journal.commit(stored)
         if let file = stored.condition?.rawFileName {
-            let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("raw", isDirectory: true)
+            let base = (rawRecordingFolder ?? siteRawFolder)
                 .appendingPathComponent(file.replacingOccurrences(of: ".ubx", with: ""))
             if var sidecar = try? JSONDecoder().decode(RawObsSidecar.self, from: Data(contentsOf: base.appendingPathExtension("json"))) {
                 sidecar.restoreNote = unverified ? RawObsFile.restoreUnverified : nil
@@ -3908,7 +4112,13 @@ final class FieldModel: ObservableObject {
             }
         }
         rawObservationID = nil
+        rawRecordingFile = nil
+        rawRecordingFolder = nil
     }
+
+    /// 記録中の生データの名前と置き場所。記録中に取った点にも同じ名前を付ける（PPK の答え合わせで点と結び付く）。
+    private var rawRecordingFile: String?
+    private var rawRecordingFolder: URL?
 
     func togglePPK() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -3970,7 +4180,7 @@ final class FieldModel: ObservableObject {
         #endif
         condition.antennaMethod = instrument.antennaMethodLabel
         if let height = position.ellipsoidalHeightMeters {
-            condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
+            condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height, tiltDegrees: tiltDegrees)
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop
@@ -4035,13 +4245,16 @@ final class FieldModel: ObservableObject {
             exportURL = nil
             return
         }
-        let bytes = CoordinateDelivery.data(entries, format: format, zone: drawing.zone)
+        let decision = ExportZone.decide(trusted: trustedZone, entries: entries, current: drawing.zone)
+        let bytes = CoordinateDelivery.data(entries, format: format, zone: decision.zone)
         do {
             let folder = try Self.deliveryFolder(projectName: project.name, root: drawing.projectsRoot, site: siteDirectory)
-            let url = folder.appendingPathComponent(format.filename)
+            let filename = SiteScope.exportFileName(project: project.name, date: Date(), zone: decision.zone, base: format.filename)
+            let url = folder.appendingPathComponent(filename)
             try bytes.write(to: url, options: .atomic)
             exportURL = url
-            exportMessage = "\(format.label)を書きました。"
+            exportMessage = ["\(format.label)を書きました（\(project.name)・\(PlaneZoneLabel.button(decision.zone))・\(entries.count)点）。", decision.note, SiteScope.stagedWarning(stagedPoints().count)]
+                .compactMap { $0 }.joined(separator: "\n")
         } catch {
             exportURL = nil
             exportMessage = "書き出せませんでした。"
@@ -4117,19 +4330,33 @@ final class FieldModel: ObservableObject {
         commitPlaneBook(data, filename: filename, zone: zone, adoptZone: true)
     }
 
+    /// 丸ごとの控え（座標簿・観測・器械設定・生データ＋sha256 の目録）。毎回新しいフォルダに作り、前の控えは消さない。
     func makeBasicBackup() {
-        let backup = BasicBackup.capture(at: drawing.projectsRoot)
-        guard let data = backup.data() else {
-            exportMessage = "バックアップを作れませんでした。"
-            return
-        }
-        let url = siteDirectory.appendingPathComponent("バックアップ.json")
-        do {
-            try data.write(to: url, options: .atomic)
-            exportURL = url
-            exportMessage = "バックアップを作りました。ファイルに保存すると、入れ直したあとも戻せます。"
-        } catch {
-            exportMessage = "バックアップを書けませんでした。"
+        let root = drawing.projectsRoot
+        let parent = siteDirectory.appendingPathComponent("バックアップ", isDirectory: true)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let journal = journal
+        exportMessage = "バックアップを作っています。"
+        exportURL = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: Result<FullBackup.Summary, Error> = Result {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                return try FullBackup.write(projectsRoot: root, observations: journal.allObservations(), documents: documents, into: parent)
+            }
+            let broken = (try? result.get()).map { FullBackup.verify(folder: $0.folder) } ?? []
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let summary) where broken.isEmpty:
+                    self.exportURL = summary.folder
+                    self.exportMessage = "バックアップを作りました（座標 \(summary.points) 点・観測 \(summary.observations) 件・生データ \(summary.rawFiles) 本、目録で照合済み）。フォルダごと保存してください。戻す時は中の \(FullBackup.jsonName) を選びます。"
+                case .success:
+                    self.exportURL = nil
+                    self.exportMessage = "バックアップの照合が合いません（\(broken.prefix(3).joined(separator: "、"))）。空き容量を確かめて、もう一度作ってください。"
+                case .failure:
+                    self.exportURL = nil
+                    self.exportMessage = "バックアップを書けませんでした。空き容量を確かめてください。"
+                }
+            }
         }
     }
 
@@ -4140,26 +4367,64 @@ final class FieldModel: ObservableObject {
         }
         do {
             let count = try backup.restore(at: drawing.projectsRoot)
+            let existing = Set(journal.allObservations().map(\.id))
+            let missing = FullBackup.missingObservations(in: backup, existing: existing)
+            var restoredObservations = 0
+            for observation in missing {
+                if (try? journal.commit(observation)) != nil { restoredObservations += 1 }
+            }
+            if restoredObservations > 0 {
+                observations = FieldObservationLog(observations: journal.recent())
+                observationCount = journal.count()
+                stagedMemo = nil
+            }
             drawing.reload()
             if let current = backup.projects.last?.project,
                let match = drawing.projects.first(where: { $0.name == current.name }) {
                 drawing.select(match)
             }
             basicRevision += 1
-            exportMessage = "\(count)点を戻しました。"
+            exportMessage = restoredObservations > 0 ? "\(count)点と観測 \(restoredObservations) 件を戻しました。" : "\(count)点を戻しました。"
         } catch {
             exportMessage = "戻せませんでした。"
         }
     }
 
     private func store(_ observation: FieldObservation) {
+        var observation = observation
+        if observation.projectName == nil { observation.projectName = drawing.project?.name }   // どの現場で取ったかを観測に持たせる
+        if let file = rawRecordingFile, observation.condition?.rawFileName == nil {
+            observation.condition?.rawFileName = file                // 生データを記録中なら、この点もその .ubx に入っている
+        }
+        stagedMemo = nil
         observations = observations.appending(observation)
         if observations.observations.count > FieldJournal.recentLimit {
             observations = FieldObservationLog(observations: Array(observations.observations.suffix(FieldJournal.recentLimit)))
         }
-        try? journal.commit(observation)
+        do {
+            _ = try journal.commit(observation)
+            saveFailure = nil
+        } catch {
+            saveFailure = "観測 \(observation.name) を端末に保存できませんでした。空き容量を確かめてください。救出用のファイルに控えました。"
+            rescue(observation)
+        }
         observationCount = journal.count()
         rememberSession()
+    }
+
+    /// 保存できなかった観測を、救出用のファイル（1行1件の JSON）に追記する。後で拾い直せるように。
+    private func rescue(_ observation: FieldObservation) {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+              var line = try? JSONEncoder().encode(observation) else { return }
+        line.append(0x0A)
+        let url = documents.appendingPathComponent("rescue-observations.jsonl")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else {
+            try? line.write(to: url, options: .atomic)
+        }
     }
 
     private func rememberSession() {

@@ -149,6 +149,10 @@ struct LocationPanel: View {
     var onGCP: (() -> Void)? = nil
     var gcpEnabled = false
     var rawStatus: String? = nil
+    /// 記録の途中（下レーザーの距離待ち）。ボタンを止めて「測っています」を出す。
+    var recording = false
+    /// 記録の前に見せる「現場・系・受信機・高さ」。
+    var setup: RecordSetup.Line? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -234,17 +238,26 @@ struct LocationPanel: View {
 
     @ViewBuilder
     private var recordButtons: some View {
+        if let setup, onRecord != nil {
+            Text(setup.text)
+                .font(SurveyType(13, .heavy))
+                .foregroundStyle(setup.caution ? SurveyColor.amber : SurveyColor.muted)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .accessibilityIdentifier("record-setup")
+        }
         if onRecord != nil || onGCP != nil {
             HStack(spacing: 8) {
                 Button(action: { onRecord?() }) {
-                    Text("記録")
+                    Text(recording ? "測っています…" : "記録")
                         .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .frame(maxWidth: .infinity, minHeight: 60)
                         .background(SurveyColor.blue)
                         .foregroundStyle(SurveyColor.onAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(recording)
                 .accessibilityIdentifier("map-record")
                 Button(action: { onGCP?() }) {
                     Text("GCP")
@@ -352,23 +365,18 @@ struct DownloadBar: View {
     }
 }
 
+/// 地理院タイルの出典。利用規約で表示は要るが、測量の邪魔をしない大きさに固定する（屋外表示の拡大を受けない）。
 struct AttributionLabel: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(GSITileCatalog.attribution)
-                .font(SurveyType(13, .heavy))
-            Text(GSITileCatalog.sourceCredit)
-                .font(SurveyType(11, .semibold))
-        }
-        .foregroundStyle(Color.black)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black, lineWidth: SurveyColor.stroke)
-        )
-        .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
+        Text("\(GSITileCatalog.attribution)｜\(GSITileCatalog.sourceCredit)")
+            .font(.system(size: 9, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Color.black.opacity(0.75))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
     }
 }
 

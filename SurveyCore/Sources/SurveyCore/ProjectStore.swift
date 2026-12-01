@@ -248,6 +248,13 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
     public var epochCount: Int?
     public var receiverLabel: String?
     public var satelliteNote: String?
+    /// アンテナから地面まで下ろした量（m）。下ろしていなければ nil。
+    public var antennaHeightMeters: Double?
+    /// 楕円体高の基準（「地面（ポール高）」「地面（下レーザー）」「地面（身長から推定）」「アンテナ（地面に下ろしていない）」）。
+    public var heightReference: String?
+    /// 記録した時の端末の傾き（IMU・中央値と最大・度）。ポールが立っていたかの手がかり。
+    public var tiltMedianDegrees: Double?
+    public var tiltMaxDegrees: Double?
 
     public var id: String { name }
 
@@ -271,7 +278,11 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         correctionSource: String? = nil,
         epochCount: Int? = nil,
         receiverLabel: String? = nil,
-        satelliteNote: String? = nil
+        satelliteNote: String? = nil,
+        antennaHeightMeters: Double? = nil,
+        heightReference: String? = nil,
+        tiltMedianDegrees: Double? = nil,
+        tiltMaxDegrees: Double? = nil
     ) {
         self.name = name
         self.latitudeDegrees = latitudeDegrees
@@ -293,6 +304,10 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         self.epochCount = epochCount
         self.receiverLabel = receiverLabel
         self.satelliteNote = satelliteNote
+        self.antennaHeightMeters = antennaHeightMeters
+        self.heightReference = heightReference
+        self.tiltMedianDegrees = tiltMedianDegrees
+        self.tiltMaxDegrees = tiltMaxDegrees
     }
 }
 
@@ -419,6 +434,12 @@ public enum ProjectStore {
     public static func saveInstrument(_ instrument: SiteInstrument, projectName: String, at root: URL) throws {
         let directory = try projectDirectory(projectName, at: root)
         try write(instrument, to: directory.appendingPathComponent("器械.json"))
+    }
+
+    /// その現場で器械設定を一度でも残したか。残していなければ、ポール高は既定値のまま。
+    public static func instrumentSaved(projectName: String, at root: URL) -> Bool {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return false }
+        return FileManager.default.fileExists(atPath: directory.appendingPathComponent("器械.json").path)
     }
 
     public static func loadInstrument(projectName: String, at root: URL) -> SiteInstrument {

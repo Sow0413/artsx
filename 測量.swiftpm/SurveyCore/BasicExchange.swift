@@ -11,12 +11,10 @@ public enum CoordinateExchange {
     }
 
     public static func parseCSV(_ text: String, zone: Int) -> [CoordinateBookEntry] {
-        let rows = text.split(whereSeparator: \.isNewline).map { String($0) }.filter { !$0.isEmpty }
+        let rows = CSVText.rows(text)
         guard let header = rows.first else { return [] }
-        let columns = split(header)
-        let index = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, $0) })
-        return rows.dropFirst().compactMap { row in
-            let fields = split(row)
+        let index = CSVText.headerIndex(header)
+        return rows.dropFirst().compactMap { fields in
             func field(_ name: String) -> String {
                 guard let offset = index[name], offset < fields.count else { return "" }
                 return fields[offset]
@@ -50,7 +48,11 @@ public enum CoordinateExchange {
                 source: field("出典").nilIfEmpty,
                 solution: solution(field("解")),
                 receiverLabel: field("機器").nilIfEmpty,
-                satelliteNote: field("衛星").nilIfEmpty
+                satelliteNote: field("衛星").nilIfEmpty,
+                antennaHeightMeters: Double(field("アンテナ高m")),
+                heightReference: field("高さの基準").nilIfEmpty,
+                tiltMedianDegrees: Double(field("傾き中央°")),
+                tiltMaxDegrees: Double(field("傾き最大°"))
             )
         }
     }
@@ -68,13 +70,11 @@ public enum CoordinateExchange {
             }
             return nil
         }
-        let rows = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+        let rows = CSVText.rows(text)
         guard let header = rows.first else { return nil }
-        let columns = split(header)
-        let index = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, $0) })
+        let index = CSVText.headerIndex(header)
         guard let northIndex = index["北"], let eastIndex = index["東"] else { return nil }
-        for row in rows.dropFirst() {
-            let fields = split(row)
+        for fields in rows.dropFirst() {
             guard northIndex < fields.count, eastIndex < fields.count,
                   let north = Double(fields[northIndex]), let east = Double(fields[eastIndex]) else { continue }
             return (north, east)
@@ -124,22 +124,40 @@ public enum CoordinateExchange {
 /// プロジェクトと座標簿だけを1ファイルにする。再インストールのあとは、このファイルから戻す。
 public struct BasicBackup: Codable, Equatable, Sendable {
     public static let format = "artsx-basic-1"
+    /// 丸ごとの控え（座標簿＋観測＋器械設定＋生データの目録）。1 も読める。
+    public static let fullFormat = "artsx-basic-2"
     public var format: String
     public var projects: [Item]
+    /// 現場の印が無い古い観測。
+    public var siteUnknownObservations: [FieldObservation]?
+    /// 一緒に置いたファイル（生データ）の目録。受け取った側が欠けや化けを確かめる。
+    public var files: [FileEntry]?
 
     public struct Item: Codable, Equatable, Sendable {
         public var project: SurveyProject
         public var points: [CoordinateBookEntry]
+        public var observations: [FieldObservation]?
+        public var instrument: SiteInstrument?
 
-        public init(project: SurveyProject, points: [CoordinateBookEntry]) {
+        public init(project: SurveyProject, points: [CoordinateBookEntry], observations: [FieldObservation]? = nil, instrument: SiteInstrument? = nil) {
             self.project = project
             self.points = points
+            self.observations = observations
+            self.instrument = instrument
         }
     }
 
-    public init(format: String = BasicBackup.format, projects: [Item]) {
+    public struct FileEntry: Codable, Equatable, Sendable {
+        public var path: String
+        public var bytes: Int
+        public var sha256: String
+    }
+
+    public init(format: String = BasicBackup.format, projects: [Item], siteUnknownObservations: [FieldObservation]? = nil, files: [FileEntry]? = nil) {
         self.format = format
         self.projects = projects
+        self.siteUnknownObservations = siteUnknownObservations
+        self.files = files
     }
 
     public static func capture(at root: URL) -> BasicBackup {
@@ -165,7 +183,7 @@ public struct BasicBackup: Codable, Equatable, Sendable {
 
     @discardableResult
     public func restore(at root: URL) throws -> Int {
-        guard format == Self.format else { throw ProjectStoreError.unreadable }
+        guard format == Self.format || format == Self.fullFormat else { throw ProjectStoreError.unreadable }
         var count = 0
         for item in projects {
             if (try? ProjectStore.projectDirectory(item.project.name, at: root)) == nil {
@@ -174,6 +192,9 @@ public struct BasicBackup: Codable, Equatable, Sendable {
             try ProjectStore.save(item.project, at: root)
             if !item.points.isEmpty {
                 try ProjectStore.saveCoordinates(item.points, projectName: item.project.name, at: root)
+            }
+            if let instrument = item.instrument {
+                try ProjectStore.saveInstrument(instrument, projectName: item.project.name, at: root)
             }
             count += item.points.count
         }

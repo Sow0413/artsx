@@ -35,7 +35,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     @Published public private(set) var vidocLine = "未接続"
     @Published public private(set) var firmwareVersion: String?
     public var onDeviceTilt: ((Double) -> Void)?
-    public var onLaserDistance: ((Double) -> Void)?
+    /// 距離と、下向きで測ったか。
+    public var onLaserDistance: ((Double, Bool) -> Void)?
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
     public var onLaserNeedAim: (() -> Void)?
@@ -73,8 +74,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         vidoc.onTilt = { [weak self] degrees in
             self?.setMain { self?.onDeviceTilt?(degrees) }
         }
-        vidoc.onLaserMeters = { [weak self] meters in
-            self?.setMain { self?.onLaserDistance?(meters) }
+        vidoc.onLaserMeters = { [weak self] meters, down in
+            self?.setMain { self?.onLaserDistance?(meters, down) }
         }
         vidoc.onLaserFailed = { [weak self] in
             self?.setMain { self?.onLaserFailed?() }
@@ -100,13 +101,30 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     // MARK: PositionSource
     public func setObserving(_ on: Bool) { vidoc.setObserving(on) }
     public func setPPKBase(_ url: URL?) { vidoc.setPPKBase(url) }
+    // 生データの知らせは受信機のキューから来る。画面の状態（@Published）を書くので、ほかの知らせと同じくメインへ移す。
+    private var rawStatusHandler: ((String) -> Void)?
+    private var rawFinishedHandler: ((Bool) -> Void)?
     public var onRawStatus: ((String) -> Void)? {
-        get { vidoc.onRawStatus }
-        set { vidoc.onRawStatus = newValue }
+        get { rawStatusHandler }
+        set {
+            rawStatusHandler = newValue
+            if let handler = newValue {
+                vidoc.onRawStatus = { [weak self] text in self?.setMain { handler(text) } }
+            } else {
+                vidoc.onRawStatus = nil
+            }
+        }
     }
     public var onRawFinished: ((Bool) -> Void)? {
-        get { vidoc.onRawFinished }
-        set { vidoc.onRawFinished = newValue }
+        get { rawFinishedHandler }
+        set {
+            rawFinishedHandler = newValue
+            if let handler = newValue {
+                vidoc.onRawFinished = { [weak self] ok in self?.setMain { handler(ok) } }
+            } else {
+                vidoc.onRawFinished = nil
+            }
+        }
     }
     public func beginRawCapture(at base: URL) { vidoc.beginRawCapture(at: base) }
     public func endRawCapture() { vidoc.endRawCapture() }
@@ -118,8 +136,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         vidoc.lightLowerLaser()
     }
 
-    public func measureLowerLaser() {
-        vidoc.measureLowerLaser()
+    public func measureLowerLaser(seconds: UInt8 = 5) {
+        vidoc.measureLowerLaser(seconds: seconds)
     }
 
     public func start() {

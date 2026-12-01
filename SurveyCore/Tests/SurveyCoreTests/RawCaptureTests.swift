@@ -69,6 +69,20 @@ final class RawCaptureTests: XCTestCase {
         XCTAssertFalse(again.restoreUnverified)
     }
 
+    func testRestoreThatNeverAnswersStillFinishesUnverified() {
+        var session = RawCaptureSession()
+        _ = session.begin()
+        _ = session.onFrame(valget(rate: 143, rawx: 0, sfrbx: 0))
+        let restore = UBXConfig.valsetRAM(rateMeas: 143, rawx: 0, sfrbx: 0)
+        XCTAssertEqual(session.end(), restore)
+        XCTAssertEqual(session.timedOut(), restore, "戻しの ACK が来なければ送り直す")
+        XCTAssertEqual(session.onFrame(ack()), UBXConfig.valgetRAM())
+        XCTAssertEqual(session.timedOut(), restore, "確かめの VALGET が来なくても送り直す")
+        XCTAssertNil(session.timedOut())
+        XCTAssertTrue(session.restoreUnverified)
+        XCTAssertEqual(session.phase, .finished)
+    }
+
     func testFFF1ChunksKeepOnlyValidUBXFrames() throws {
         let pvt = nav(klass: 0x01, id: 0x07, payload: pvtPayload(numSV: 12))
         let dop = nav(klass: 0x01, id: 0x04, payload: dopPayload(pdop: 1.5, hdop: 0.8, vdop: 1.1))

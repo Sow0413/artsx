@@ -68,8 +68,14 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
     }
 
     public func groundMarkMeters(ellipsoidal: Double) -> Double? {
+        groundMarkMeters(ellipsoidal: ellipsoidal, tiltDegrees: nil)
+    }
+
+    /// 傾いたポールでは、アンテナから地面までの鉛直の長さは drop×cos(傾き)。
+    public func groundMarkMeters(ellipsoidal: Double, tiltDegrees: Double?) -> Double? {
         guard let drop = antennaToGroundMeters else { return nil }
-        return ellipsoidal - drop
+        let tilt = (tiltDegrees ?? 0) * .pi / 180
+        return ellipsoidal - drop * cos(tilt)
     }
 }
 
@@ -334,6 +340,20 @@ public enum PlaneZoneLabel {
     /// 第VI系を先頭にする。meta が無いときのピッカー。
     public static func pickerZones() -> [Int] {
         [6] + (1...19).filter { $0 != 6 }
+    }
+}
+
+/// 記録のたびに下レーザーで地面までを測る（高さを地面に下ろす根拠を点ごとに持つ）。
+public enum LaserRecordPlan {
+    /// 1点あたりの測距の秒数（viDoc の測距は秒数が過ぎてから距離を返す）。
+    public static let measureSeconds: UInt8 = 2
+    /// 点灯から測距までの間。
+    public static let lightLeadSeconds = 0.8
+    /// これを過ぎて距離が返らなければ、記録しない。
+    public static let timeoutSeconds = 8.0
+
+    public static func measuresEachRecord(antennaMethod: String) -> Bool {
+        antennaMethod == "laser"
     }
 }
 
