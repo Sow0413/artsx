@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SurveyCore
 
 private struct MapChromeHeight: PreferenceKey {
@@ -16,6 +17,28 @@ struct MapTabView: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
+                if let status = field.uiTestDrawingStatus {
+                    Text(status)
+                        .font(SurveyType(14, .heavy))
+                        .foregroundStyle(SurveyColor.amber)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(SurveyColor.card)
+                        .accessibilityIdentifier("draw-overlay-status")
+                }
+                if SurveyBuild.basicMode, field.drawing.overlayCapped, let note = field.drawing.message {
+                    Text(note)
+                        .font(SurveyType(14, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(SurveyColor.card)
+                        .accessibilityIdentifier("draw-capped-note")
+                }
                 if !SurveyBuild.basicMode {
                     WorkBar(field: field)
                 }
@@ -158,17 +181,8 @@ struct MapTabView: View {
                 } else if field.drawing.pick == .mapPoint {
                     mapPickBanner
                 }
-                // 操作の列は上に残す。空いたところは地図で、下のカードだけスクロールする。
-                if let line = field.basicStakeoutLine {
-                    Text(line)
-                        .font(SurveyType(22, .heavy))
-                        .foregroundStyle(SurveyColor.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(SurveyColor.card)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
-                        .accessibilityIdentifier("stakeout-guide")
+                if !SurveyBuild.basicMode, let lines = field.basicStakeoutLines {
+                    StakeoutGuideBlock(lines: lines)
                 }
                 if SurveyBuild.basicMode, field.tab == .map, let message = mapCaptureMessage {
                     Text(message)
@@ -185,18 +199,20 @@ struct MapTabView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 pinnedMapChrome
-                ScrollView {
-                    scrollingChrome
-                        .background {
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: MapChromeHeight.self, value: proxy.size.height)
+                if !field.mapTargetVisible {
+                    ScrollView {
+                        scrollingChrome
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: MapChromeHeight.self, value: proxy.size.height)
+                                }
                             }
-                        }
+                    }
+                    .onPreferenceChange(MapChromeHeight.self) { chromeHeight = $0 }
+                    .layoutPriority(1)
+                    .frame(height: mapChromeBand(in: geo.size.height))
+                    .accessibilityIdentifier("map-controls")
                 }
-                .onPreferenceChange(MapChromeHeight.self) { chromeHeight = $0 }
-                .layoutPriority(1)
-                .frame(height: mapChromeBand(in: geo.size.height))
-                .accessibilityIdentifier("map-controls")
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             .background {
@@ -228,6 +244,15 @@ struct MapTabView: View {
         .sheet(isPresented: $field.showsDisaster) {
             DisasterSheet(field: field)
         }
+        .sheet(isPresented: Binding(
+            get: { field.mapTargetVisible },
+            set: { if !$0 { field.dismissMapTarget() } }
+        )) {
+            mapTargetCard
+                .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 660 : 280)))
+        }
     }
 
     /// FIX に戻ったあとの「記録を止めました」は出さない。
@@ -255,6 +280,189 @@ struct MapTabView: View {
         return "作業半径 \(meters)m"
     }
 
+    private struct StakeoutGuideBlock: View {
+        var lines: StakeoutLines
+        var compact = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 2) {
+                guideLine(lines.zone, "stakeout-zone")
+                guideLine(lines.name, "stakeout-name")
+                guideLine(lines.distance, "stakeout-distance")
+                if !lines.north.isEmpty { guideLine(lines.north, "stakeout-north") }
+                if !lines.east.isEmpty { guideLine(lines.east, "stakeout-east") }
+                guideLine(lines.height, "stakeout-height")
+            }
+            .font(.system(size: compact ? 16 : 28, weight: .bold, design: .monospaced))
+            .foregroundStyle(SurveyColor.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(compact ? 0 : 10)
+            .background(compact ? Color.clear : SurveyColor.card)
+            .padding(.horizontal, compact ? 0 : 12)
+            .padding(.top, compact ? 0 : 6)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("stakeout-guide")
+        }
+
+        private func guideLine(_ text: String, _ identifier: String) -> some View {
+            Text(text)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private var mapTargetCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(targetTitle)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityIdentifier("cad-target-name")
+                Spacer(minLength: 8)
+                Button {
+                    field.dismissMapTarget()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark")
+                        Text("測設をやめる")
+                    }
+                    .font(SurveyType(15, .heavy))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("stakeout-stop")
+            }
+            if let readout = field.precisionReadout {
+                PrecisionDial(readout: readout.close)
+                    .frame(height: 190)
+                    .accessibilityIdentifier("precision-dial")
+                Text(readout.close.forwardText)
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .accessibilityIdentifier("precision-forward")
+                Text(readout.close.rightText)
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .accessibilityIdentifier("precision-right")
+                if readout.close.northUp {
+                    Text("北基準")
+                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                        .foregroundStyle(SurveyColor.amber)
+                        .accessibilityIdentifier("precision-basis")
+                }
+                Text(readout.close.deltaXText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("precision-dx")
+                Text(readout.close.deltaYText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("precision-dy")
+                Text(readout.close.deltaZText)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .foregroundStyle(SurveyColor.amber)
+                    .accessibilityIdentifier("precision-dz")
+                Text("\(readout.xText)　\(readout.yText)")
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityIdentifier("precision-xy")
+                Text(readout.zText)
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityIdentifier("precision-z")
+            } else if let cutFill = field.stakeoutCutFill {
+                Text(cutFill)
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .foregroundStyle(SurveyColor.amber)
+                    .accessibilityIdentifier("stakeout-cutfill")
+            }
+            if field.precisionReadout == nil, let headline = bigDistance {
+                Text(headline)
+                    .font(.system(size: 44, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.25)
+                    .accessibilityIdentifier(field.cadStaking ? "cad-distance" : "stakeout-big")
+                if field.cadStaking {
+                    Text(field.cadHint)
+                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .accessibilityIdentifier("cad-hint")
+                }
+            }
+            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
+                StakeoutGuideBlock(lines: lines, compact: true)
+            }
+            if field.cadPick != nil, !field.cadStaking {
+                Button {
+                    field.stakeCadPick()
+                } label: {
+                    Text("ここへ測設")
+                        .font(SurveyType(20, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(SurveyColor.onAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cad-stake")
+            } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
+                Button {
+                    field.stakeSelectedControlPoint()
+                } label: {
+                    Text("測設")
+                        .font(SurveyType(20, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(SurveyColor.onAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("stake-selected")
+            }
+            HStack(spacing: 16) {
+                Button("戻る") { field.dismissMapTarget() }
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("selection-back")
+                if field.precisionReadout != nil {
+                    Button("記録") { field.stageMapObservation() }
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("map-record")
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SurveyColor.background)
+        .onAppear {
+            if bigDistance == "到達" {
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            }
+        }
+        .onChange(of: bigDistance) { _, next in
+            if next == "到達" {
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            }
+        }
+    }
+
+    private var targetTitle: String {
+        field.cadPick?.name ?? field.selectedControlPoint?.name ?? field.basicTarget?.name ?? "測設"
+    }
+
+    private var bigDistance: String? {
+        if field.cadStaking { return field.cadHeadline }
+        guard let lines = field.basicStakeoutLines, field.basicTarget != nil else { return nil }
+        if lines.distance.contains("m") || lines.distance.contains("cm") || lines.distance.contains("km") {
+            return "あと \(lines.distance)"
+        }
+        return lines.distance
+    }
+
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
@@ -263,6 +471,20 @@ struct MapTabView: View {
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
+            }
+            if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
+                Text("\(field.drawing.zone)系")
+                    .font(SurveyType(18, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("map-zone")
+            }
+            if SurveyBuild.basicMode, !field.visibleControlPoints.isEmpty {
+                Text("測点 \(field.visibleControlPoints.count)")
+                    .font(SurveyType(18, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("survey-points")
             }
             if SurveyBuild.basicMode {
                 Button(action: appearance.cycle) {
@@ -309,7 +531,8 @@ struct MapTabView: View {
                         levelTilt: field.sightTiltRadians,
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
-                        gcpEnabled: field.canStageGCP
+                        gcpEnabled: field.canStageGCP,
+                        rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -419,5 +642,124 @@ struct MapTabView: View {
 
     private var captureButton: some View {
         OperationBar(field: field, showsSkill: false, compact: true)
+    }
+}
+
+struct MapLoadMenu: View {
+    @ObservedObject var field: FieldModel
+    @Binding var showsDrawingImport: Bool
+
+    var body: some View {
+        Menu {
+            Button("図面を読む") { showsDrawingImport = true }
+                .accessibilityIdentifier("map-open-draw")
+            Button("座標を読み込む") { CoordinateImport.start(field: field) }
+                .accessibilityIdentifier("import-coordinates")
+            Menu(field.zoneChoiceLabel) {
+                ForEach(PlaneZoneLabel.pickerZones(), id: \.self) { zone in
+                    Button(PlaneZoneLabel.button(zone)) {
+                        field.chooseCoordinateZone(zone)
+                    }
+                    .accessibilityIdentifier("coord-zone-\(zone)")
+                }
+            }
+            .accessibilityIdentifier("coord-zone-button")
+            Button(field.showDrawing ? "図面を隠す" : "図面を出す") {
+                field.showDrawing.toggle()
+            }
+            .accessibilityIdentifier("toggle-drawing")
+            Button(field.showMapTiles ? "地図を隠す" : "地図を出す") {
+                field.showMapTiles.toggle()
+            }
+            .accessibilityIdentifier("toggle-tiles")
+            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.visibleControlPoints.first {
+                Button(point.name) { field.selectControlPoint(point.id) }
+                    .accessibilityIdentifier("pick-imported-point")
+            }
+            if ProcessInfo.processInfo.arguments.contains("-surveyUITest"), !field.drawing.mapPaths.isEmpty {
+                Button("図面の頂点") { field.snapDrawingVertex() }
+                    .accessibilityIdentifier("cad-tap-vertex")
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.down")
+                .font(SurveyType(18, .heavy))
+                .frame(width: 44, height: 44)
+                .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(SurveyColor.text)
+        }
+        .accessibilityLabel("読込")
+        .accessibilityIdentifier("map-load")
+    }
+}
+
+/// 目標を中心に固定し、今の位置を動かす。画面の上は進行方向。向きが無いときは北。
+private struct PrecisionDial: View {
+    var readout: CloseStakeout.Readout
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let radius = side / 2
+            let offset = hypot(Double(readout.deltaXCentimeters), Double(readout.deltaYCentimeters)) / 100
+            let scale = CloseStakeout.dialMeters(offsetMeters: offset)
+            let pixels = (radius * 0.78) / scale
+            ZStack {
+                Circle()
+                    .stroke(SurveyColor.line, lineWidth: 1)
+                ForEach(CloseStakeout.ringsMeters, id: \.self) { ring in
+                    if ring <= scale + 0.0001 {
+                        ZStack {
+                            Circle()
+                                .stroke(SurveyColor.muted, lineWidth: ring <= 0.02 ? 2 : 1)
+                                .frame(width: ring * 2 * pixels, height: ring * 2 * pixels)
+                            Text(CloseStakeout.ringLabel(ring))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SurveyColor.muted)
+                                .rotationEffect(.degrees(readout.facingDegrees))
+                                .offset(Self.ringLabelOffset(ring: ring, pixels: pixels))
+                        }
+                    }
+                }
+                Rectangle()
+                    .fill(SurveyColor.line)
+                    .frame(width: 1, height: side)
+                Rectangle()
+                    .fill(SurveyColor.line)
+                    .frame(width: side, height: 1)
+                Text("N")
+                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(SurveyColor.amber)
+                    .rotationEffect(.degrees(readout.facingDegrees))
+                    .offset(y: -radius + 16)
+                Circle()
+                    .fill(SurveyColor.red)
+                    .frame(width: 16, height: 16)
+                    .offset(
+                        x: -Double(readout.deltaYCentimeters) / 100 * pixels,
+                        y: Double(readout.deltaXCentimeters) / 100 * pixels
+                    )
+                Circle()
+                    .fill(SurveyColor.amber)
+                    .frame(width: 8, height: 8)
+            }
+            .frame(width: side, height: side)
+            .clipShape(Circle())
+            .rotationEffect(.degrees(-readout.facingDegrees))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 輪の文字は東側。北の N と同じ場所に置かない。
+    private static func ringLabelOffset(ring: Double, pixels: Double) -> CGSize {
+        let bearing: Double
+        switch ring {
+        case ..<0.05: bearing = 150
+        case ..<0.2: bearing = 35
+        case ..<0.7: bearing = 90
+        default: bearing = 115
+        }
+        let radians = bearing * .pi / 180
+        let radius = max(ring * pixels * 0.88, 26)
+        return CGSize(width: sin(radians) * radius, height: -cos(radians) * radius)
     }
 }
