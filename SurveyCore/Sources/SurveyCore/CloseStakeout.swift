@@ -88,28 +88,37 @@ public enum CloseStakeout {
         courseDegrees: Double?,
         headingDegrees: Double?
     ) -> Readout? {
-        guard northMeters.isFinite, eastMeters.isFinite else { return nil }
+        guard northMeters.isFinite, eastMeters.isFinite, azimuthDegrees.isFinite, distanceMeters.isFinite else { return nil }
         let known = facing(courseDegrees: courseDegrees, headingDegrees: headingDegrees)
         let used = known ?? 0
-        guard let axes = StakeoutPace.axes(
-            distanceMeters: distanceMeters,
-            azimuthDegrees: azimuthDegrees,
-            facingDegrees: used
-        ) else { return nil }
+        let body = bodyMeters(northMeters: northMeters, eastMeters: eastMeters, facingDegrees: used)
+        let forward = signedCentimeters(body.forward)
+        let right = signedCentimeters(body.right)
         let deltaX = signedCentimeters(northMeters)
         let deltaY = signedCentimeters(eastMeters)
         return Readout(
             facingDegrees: used,
             northUp: known == nil,
-            forwardCentimeters: axes.alongCentimeters,
-            rightCentimeters: axes.acrossCentimeters,
-            forwardText: bodyLine(axes.alongCentimeters, positive: "前", negative: "後ろ"),
-            rightText: bodyLine(axes.acrossCentimeters, positive: "右", negative: "左"),
+            forwardCentimeters: forward,
+            rightCentimeters: right,
+            forwardText: bodyLine(forward, positive: "前", negative: "後ろ"),
+            rightText: bodyLine(right, positive: "右", negative: "左"),
             deltaXText: deltaLine("ΔX", deltaX),
             deltaYText: deltaLine("ΔY", deltaY),
             deltaZText: heightLine(heightMeters),
             deltaXCentimeters: deltaX,
             deltaYCentimeters: deltaY
+        )
+    }
+
+    /// 北・東の差を、今向いている方向の前後左右にする。センチへの丸めは ΔX ΔY と同じ。
+    private static func bodyMeters(northMeters: Double, eastMeters: Double, facingDegrees: Double) -> (forward: Double, right: Double) {
+        let radians = facingDegrees * .pi / 180
+        let north = cos(radians)
+        let east = sin(radians)
+        return (
+            forward: northMeters * north + eastMeters * east,
+            right: eastMeters * north - northMeters * east
         )
     }
 

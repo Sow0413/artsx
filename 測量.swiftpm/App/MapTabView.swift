@@ -716,7 +716,7 @@ private struct PrecisionDial: View {
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                                 .foregroundStyle(SurveyColor.muted)
                                 .rotationEffect(.degrees(readout.facingDegrees))
-                                .offset(y: -(ring * pixels) - 8)
+                                .offset(Self.ringLabelOffset(ring: ring, pixels: pixels))
                         }
                     }
                 }
@@ -730,7 +730,7 @@ private struct PrecisionDial: View {
                     .font(.system(size: 13, weight: .heavy, design: .monospaced))
                     .foregroundStyle(SurveyColor.amber)
                     .rotationEffect(.degrees(readout.facingDegrees))
-                    .offset(y: -radius + 12)
+                    .offset(y: -radius + 16)
                 Circle()
                     .fill(SurveyColor.red)
                     .frame(width: 16, height: 16)
@@ -747,5 +747,19 @@ private struct PrecisionDial: View {
             .rotationEffect(.degrees(-readout.facingDegrees))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// 輪の文字は東側。北の N と同じ場所に置かない。
+    private static func ringLabelOffset(ring: Double, pixels: Double) -> CGSize {
+        let bearing: Double
+        switch ring {
+        case ..<0.05: bearing = 150
+        case ..<0.2: bearing = 35
+        case ..<0.7: bearing = 90
+        default: bearing = 115
+        }
+        let radians = bearing * .pi / 180
+        let radius = max(ring * pixels * 0.88, 26)
+        return CGSize(width: sin(radians) * radius, height: -cos(radians) * radius)
     }
 }

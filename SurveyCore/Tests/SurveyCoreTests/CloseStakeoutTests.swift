@@ -53,6 +53,7 @@ final class CloseStakeoutTests: XCTestCase {
         XCTAssertEqual(plain?.forwardText, "前へ 30 cm")
         XCTAssertEqual(plain?.deltaXText, "ΔX 30 cm")
         XCTAssertEqual(plain?.deltaYText, "ΔY 2 cm")
+        XCTAssertEqual(plain?.rightText, "右へ 2 cm")
         XCTAssertEqual(plain?.deltaZText, "ΔZ 切り 12 cm")
         let body = plain?.bodyLines.joined(separator: " ") ?? ""
         XCTAssertFalse(body.contains("北"))
@@ -105,6 +106,33 @@ final class CloseStakeoutTests: XCTestCase {
         let body = readout?.bodyLines.joined(separator: " ") ?? ""
         XCTAssertFalse(body.contains("北"))
         XCTAssertFalse(body.contains("東"))
+    }
+
+    func testSideStepAndDeltaYUseTheSameCentimeter() {
+        let east = CloseStakeout.readout(
+            northMeters: 0.30,
+            eastMeters: 0.009,
+            heightMeters: nil,
+            azimuthDegrees: 0,
+            distanceMeters: 0.301,
+            courseDegrees: 0,
+            headingDegrees: nil
+        )
+        XCTAssertEqual(east?.rightText, "右へ 1 cm")
+        XCTAssertEqual(east?.deltaYText, "ΔY 1 cm")
+        XCTAssertEqual(east?.rightCentimeters, east?.deltaYCentimeters)
+        let west = CloseStakeout.readout(
+            northMeters: 0.30,
+            eastMeters: -0.009,
+            heightMeters: nil,
+            azimuthDegrees: 0,
+            distanceMeters: 0.301,
+            courseDegrees: 0,
+            headingDegrees: nil
+        )
+        XCTAssertEqual(west?.rightText, "左へ 1 cm")
+        XCTAssertEqual(west?.deltaYText, "ΔY −1 cm")
+        XCTAssertEqual(west?.rightCentimeters, west?.deltaYCentimeters)
     }
 
     func testDialUsesTheSmallestRingThatHoldsTheOffset() {

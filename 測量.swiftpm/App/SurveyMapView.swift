@@ -78,6 +78,8 @@ struct SurveyMapView: UIViewRepresentable {
         private var onSelectControlPoint: (String) -> Void = { _ in }
         private var controlAnnotations: [String: ControlPointAnnotation] = [:]
         private var observedAnnotations: [String: ObservedPointAnnotation] = [:]
+        private var observedNames: [String: UILabel] = [:]
+        private var observedForNames: [FieldObservation] = []
         private var selectedControlID: String?
         private var store: TileStore?
         private var tileOverlay: MKTileOverlay?
@@ -604,6 +606,7 @@ struct SurveyMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             reportVisible(mapView)
             scheduleDrawingCull(on: mapView)
+            placeObservedNames(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
@@ -688,16 +691,11 @@ struct SurveyMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             if let observed = annotation as? ObservedPointAnnotation {
-                let view = mapView.dequeueReusableAnnotationView(withIdentifier: "observed-point")
-                    ?? MKAnnotationView(annotation: observed, reuseIdentifier: "observed-point")
-                view.annotation = observed
-                view.image = Self.observedDot
-                view.centerOffset = CGPoint(x: 0, y: -8)
-                view.canShowCallout = false
-                view.isAccessibilityElement = true
-                view.accessibilityIdentifier = "observed-\(observed.name)"
-                view.accessibilityLabel = "観測点 \(observed.name)"
-                return view
+                let marker = mapView.dequeueReusableAnnotationView(withIdentifier: ObservedMarkerView.reuseID) as? ObservedMarkerView
+                    ?? ObservedMarkerView(annotation: observed, reuseIdentifier: ObservedMarkerView.reuseID)
+                marker.annotation = observed
+                marker.configure(name: observed.name)
+                return marker
             }
             if let point = annotation as? ControlPointAnnotation {
                 let marker = mapView.dequeueReusableAnnotationView(withIdentifier: ControlMarkerView.reuseID) as? ControlMarkerView
@@ -912,6 +910,44 @@ struct SurveyMapView: UIViewRepresentable {
                 observedAnnotations[key] = mark
                 map.addAnnotation(mark)
             }
+            observedForNames = observations
+            placeObservedNames(on: map)
+        }
+
+        /// 注記ビューは MapKit が読み上げから外す。名前は地図の上に直接置く。
+        private func placeObservedNames(on map: MKMapView) {
+            let names = Set(observedForNames.map(\.name))
+            for (name, label) in observedNames where !names.contains(name) {
+                label.removeFromSuperview()
+                observedNames.removeValue(forKey: name)
+            }
+            for observation in observedForNames {
+                let label = observedNames[observation.name] ?? {
+                    let created = UILabel()
+                    created.font = .systemFont(ofSize: 13, weight: .bold)
+                    created.textColor = .white
+                    created.backgroundColor = UIColor(red: 0.55, green: 0.04, blue: 0.04, alpha: 0.92)
+                    created.layer.cornerRadius = 4
+                    created.clipsToBounds = true
+                    created.isAccessibilityElement = true
+                    map.addSubview(created)
+                    return created
+                }()
+                label.text = " \(observation.name) "
+                label.accessibilityIdentifier = "observed-\(observation.name)"
+                label.accessibilityLabel = "観測点 \(observation.name)"
+                label.sizeToFit()
+                let point = map.convert(
+                    CLLocationCoordinate2D(
+                        latitude: observation.captured.latitudeDegrees,
+                        longitude: observation.captured.longitudeDegrees
+                    ),
+                    toPointTo: map
+                )
+                label.frame = CGRect(x: point.x + 16, y: point.y - label.bounds.height / 2, width: label.bounds.width, height: label.bounds.height)
+                map.bringSubviewToFront(label)
+                observedNames[observation.name] = label
+            }
         }
 
         func syncControls(on map: MKMapView, points: [ControlPoint], selectedID: String?) {
@@ -1018,17 +1054,6 @@ struct SurveyMapView: UIViewRepresentable {
             }
         }()
 
-        private static let observedDot: UIImage = {
-            let size = CGSize(width: 22, height: 22)
-            let renderer = UIGraphicsImageRenderer(size: size)
-            return renderer.image { context in
-                UIColor.white.setFill()
-                context.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size))
-                UIColor(red: 0.86, green: 0.12, blue: 0.12, alpha: 1).setFill()
-                context.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 16, height: 16))
-            }
-        }()
-
         private static let userDotImage: UIImage = {
             let size = CGSize(width: 28, height: 28)
             let renderer = UIGraphicsImageRenderer(size: size)
@@ -1071,6 +1096,45 @@ final class ControlPointAnnotation: NSObject, MKAnnotation {
         self.title = title
         super.init()
     }
+}
+
+final class ObservedMarkerView: MKAnnotationView {
+    static let reuseID = "observed-point"
+    private let dot = UIImageView()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        dot.image = Self.redDot
+        addSubview(dot)
+        canShowCallout = false
+        isEnabled = true
+        displayPriority = .required
+        zPriority = .max
+        bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+        dot.frame = bounds
+        centerOffset = .zero
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    func configure(name: String) {
+        isAccessibilityElement = false
+        accessibilityIdentifier = "observed-\(name)"
+        accessibilityLabel = "観測点 \(name)"
+    }
+
+    private static let redDot: UIImage = {
+        let size = CGSize(width: 22, height: 22)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { context in
+            UIColor.white.setFill()
+            context.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size))
+            UIColor(red: 0.86, green: 0.12, blue: 0.12, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 16, height: 16))
+        }
+    }()
 }
 
 final class ControlMarkerView: MKAnnotationView {

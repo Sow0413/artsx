@@ -1369,7 +1369,7 @@ final class FieldModel: ObservableObject {
         rtkSession?.setObserving(true)
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
-        guard let position = reading.position, position.isPlottable, position.hasValidHorizontalAccuracy else {
+        guard let position = mapRecordPosition(), position.isPlottable, position.hasValidHorizontalAccuracy else {
             captureMessage = "位置が無いので残せません。"
             return false
         }
@@ -1403,6 +1403,8 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
+        followUser = true
+        viewport = camera.update(for: position)
         if let base = ppkBase { PPKLog.noteObservation(observation.name, base: base) }
         if rawCaptureEnabled {
             startRawCapture(observation)
@@ -1412,6 +1414,12 @@ final class FieldModel: ObservableObject {
             ? "\(name)を仮置きしました。GCP \(position.solutionLabel) \(accuracy)。"
             : "\(name)を仮置きしました。\(position.solutionLabel) \(accuracy)。"
         return true
+    }
+
+    /// 地図に出している位置。画面試験の固定位置は、受信を待たずに記録する。
+    private func mapRecordPosition() -> GeodeticPosition? {
+        if let pin = uiTestPin?.position { return pin }
+        return reading.position
     }
 
     /// ベーシックは、今の位置を GCP として残す。RTK が無いときは、その解のまま書く。
@@ -1902,6 +1910,9 @@ final class FieldModel: ObservableObject {
         }
         consumePendingConfirm()
         guard !SurveyBuild.basicMode else {
+            if let pin = uiTestPin?.position, pin.isPlottable {
+                viewport = camera.update(for: pin)
+            }
             source.start()
             if readTask == nil {
                 let readings = source.readings

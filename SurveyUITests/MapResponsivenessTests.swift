@@ -188,10 +188,23 @@ final class MapResponsivenessTests: XCTestCase {
         let record = app.buttons["map-record"]
         XCTAssertTrue(record.waitForExistence(timeout: 8), "記録が無い")
         record.tap()
-        let dot = app.descendants(matching: .any)["observed-T1"]
+        let dot = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'observed-'")).firstMatch
         XCTAssertTrue(dot.waitForExistence(timeout: 8), "観測点が出ない")
         XCTAssertTrue(dot.label.contains("観測点"))
+        let markerID = dot.identifier
         shot("61-recorded-point")
+        app.terminate()
+        app.launchArguments = ["-surveyUITest", "-uitestLatitude", "34.6", "-uitestLongitude", "135.8"]
+        app.launch()
+        allowSystemPrompts()
+        dismissStaturePrompt()
+        let mapAgain = app.buttons["tab-map"]
+        XCTAssertTrue(mapAgain.waitForExistence(timeout: 8))
+        mapAgain.tap()
+        let kept = app.descendants(matching: .any)[markerID]
+        XCTAssertTrue(kept.waitForExistence(timeout: 8), "記録した観測点が再起動後に無い")
+        XCTAssertTrue(kept.label.contains("観測点"))
+        shot("61-recorded-persists")
         let export = app.buttons["tab-export"]
         export.tap()
         let coordinate = app.buttons["open-coordinate"]
@@ -254,7 +267,45 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
         XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
         XCTAssertTrue(app.buttons["map-record"].label.contains("記録"))
-        assertLoadMenuStays()
+        let rightCentimeters = centimeters(in: right.label)
+        let deltaY = centimeters(in: app.staticTexts["precision-dy"].label)
+        XCTAssertEqual(rightCentimeters, deltaY, "右へと ΔY のセンチが違う \(right.label) \(app.staticTexts["precision-dy"].label)")
+        if right.label.contains("左へ") {
+            XCTAssertTrue(app.staticTexts["precision-dy"].label.contains("−"))
+        }
+
+        app.terminate()
+        app.launchArguments = ["-surveyUITest", "-uitestLatitude", "34.6", "-uitestLongitude", "135.8"]
+        app.launch()
+        allowSystemPrompts()
+        dismissStaturePrompt()
+        openCloseStake(latitude: "34.6000027", longitude: "135.8", height: "45.5")
+        let basis = app.staticTexts["precision-basis"]
+        XCTAssertTrue(basis.waitForExistence(timeout: 8), "向きが無いのに北基準が無い")
+        XCTAssertEqual(basis.label, "北基準")
+        XCTAssertTrue(app.staticTexts["precision-forward"].label.contains("前へ"))
+        shot("63-precision-north")
+    }
+
+    private func openCloseStake(latitude: String, longitude: String, height: String) {
+        let export = app.buttons["tab-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8))
+        export.tap()
+        let coordinate = app.buttons["open-coordinate"]
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 8))
+        coordinate.tap()
+        let sheet = app.scrollViews["screen-coordinate"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "座標測設が開かない")
+        replace(app.textFields["stakeout-latitude"], with: latitude)
+        replace(app.textFields["stakeout-longitude"], with: longitude)
+        replace(app.textFields["stakeout-height"], with: height)
+        tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
+        app.buttons["tab-map"].tap()
+    }
+
+    private func centimeters(in label: String) -> Int {
+        let digits = label.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
+        return Int(digits.last ?? "") ?? -1
     }
 
     func testVIDrawingAndSurveyPoints() {
