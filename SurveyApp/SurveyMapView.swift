@@ -930,6 +930,13 @@ struct SurveyMapView: UIViewRepresentable {
                 observedAnnotations[key] = mark
                 map.addAnnotation(mark)
             }
+            // 地図に実際に置いた点の一覧を、地図そのものの読み上げ値にする。
+            // MapKit は地図の上の印を UI 試験や読み上げに出さないので、置いたかどうかはここで確かめる。
+            let placed = map.annotations.compactMap { $0 as? ObservedPointAnnotation }
+            let staged = placed.filter { !$0.booked }.map(\.name).sorted()
+            let inBook = placed.filter(\.booked).map(\.name).sorted()
+            let value = "仮置き " + staged.joined(separator: " ") + " / 台帳 " + inBook.joined(separator: " ")
+            if map.accessibilityValue != value { map.accessibilityValue = value }
         }
 
         func syncControls(on map: MKMapView, points: [ControlPoint], selectedID: String?) {

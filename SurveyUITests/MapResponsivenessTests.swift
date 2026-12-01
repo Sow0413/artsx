@@ -191,13 +191,12 @@ final class MapResponsivenessTests: XCTestCase {
         // 記録できたか（文言）と、地図に点が出たか（部品）を分けて確かめる。
         let staged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'を仮置きしました'")).firstMatch
         XCTAssertTrue(staged.waitForExistence(timeout: 8), "記録できていない")
-        let dot = app.descendants(matching: .any)["observed-T1"]
-        if !dot.waitForExistence(timeout: 8) {
-            // 1回で撮った地図の写し（1つずつ数えると、地図が描き直す間に部品が入れ替わって落ちる）
-            XCTFail("観測点が出ない。地図の中:\n" + String(app.maps.firstMatch.debugDescription.prefix(4000)))
-            return
-        }
-        XCTAssertTrue(dot.label.contains("観測点"))
+        // MapKit は地図の上の印を UI 試験に出さない。地図が「実際に置いた点」を値として持つので、それで確かめる。
+        let mapView = app.maps.firstMatch
+        let placed = NSPredicate(format: "value CONTAINS 'T1'")
+        let placedSeen = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: placed, object: mapView)], timeout: 8) == .completed
+        XCTAssertTrue(placedSeen, "観測点が地図に置かれていない（地図の値: \(String(describing: mapView.value))）")
+        XCTAssertTrue((mapView.value as? String)?.hasPrefix("仮置き T1") == true, "T1 が仮置きとして置かれていない")
         shot("61-recorded-point")
         let export = app.buttons["tab-export"]
         export.tap()
