@@ -343,7 +343,7 @@ final class MapResponsivenessTests: XCTestCase {
         let stakeHere = app.buttons["cad-stake"]
         XCTAssertTrue(stakeHere.waitForExistence(timeout: 5), "ここへ測設が無い")
         XCTAssertTrue(app.staticTexts["cad-target-name"].waitForExistence(timeout: 5), "図面の点名が無い")
-        let kind = app.descendants(matching: .any)["cad-snap-kind"]
+        let kind = app.descendants(matching: .any).matching(identifier: "cad-snap-kind").firstMatch
         XCTAssertTrue(kind.waitForExistence(timeout: 5), "スナップの種類が無い")
         XCTAssertTrue(
             kind.label.contains("端点") || kind.label.contains("点") || kind.label.contains("交点")
