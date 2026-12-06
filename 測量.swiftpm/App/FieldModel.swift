@@ -512,6 +512,7 @@ final class FieldModel: ObservableObject {
         paceSession.onSteps = { [weak self] slot, count in
             self?.ingestSteps(slot, count)
         }
+        loadStagedOwners()
     }
 
     func cancelFall() {
@@ -1443,9 +1444,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        if let project = drawing.project?.name {
-            stagedOwner[observation.id] = project
-        }
+        noteStaged(observation.id)
         followUser = true
         viewport = camera.update(for: position)
         if let base = ppkBase { PPKLog.noteObservation(observation.name, base: base) }
@@ -1931,7 +1930,8 @@ final class FieldModel: ObservableObject {
     }
 
     var selectedControlPoint: ControlPoint? {
-        controlPoints.first { $0.id == selectedControlPointID }
+        projectMarks.first { $0.id == selectedControlPointID }
+            ?? controlPoints.first { $0.id == selectedControlPointID }
     }
 
     var isBenchmarkRunning: Bool {
@@ -2104,7 +2104,8 @@ final class FieldModel: ObservableObject {
 
     func selectControlPoint(_ id: String) {
         guard !isBenchmarkRunning else { return }
-        guard controlPoints.contains(where: { $0.id == id }) else { return }
+        let known = controlPoints.contains { $0.id == id } || projectMarks.contains { $0.id == id }
+        guard known else { return }
         if campaignPoint?.id != id {
             clearCampaign()
         }
@@ -2623,6 +2624,51 @@ final class FieldModel: ObservableObject {
         let names = mapMarks().map(\.name).sorted().joined(separator: " ")
         let place = drawing.placementReadout ?? "配置なし"
         return "\(site) \(drawing.zone)系 \(names) \(place)"
+    }
+
+    func nearestShownMark() -> ControlPoint? {
+        let pool = projectMarks.isEmpty ? visibleControlPoints : projectMarks
+        guard let position = navigationReading.position ?? reading.position, position.isPlottable else { return pool.first }
+        return pool.min { lhs, rhs in
+            let left = GRS80Geodesic.inverse(
+                latitude1: position.latitudeDegrees,
+                longitude1: position.longitudeDegrees,
+                latitude2: lhs.latitudeDegrees,
+                longitude2: lhs.longitudeDegrees
+            )?.distanceMeters ?? .greatestFiniteMagnitude
+            let right = GRS80Geodesic.inverse(
+                latitude1: position.latitudeDegrees,
+                longitude1: position.longitudeDegrees,
+                latitude2: rhs.latitudeDegrees,
+                longitude2: rhs.longitudeDegrees
+            )?.distanceMeters ?? .greatestFiniteMagnitude
+            return left < right
+        }
+    }
+
+    func selectProject(named name: String) {
+        guard let project = drawing.projects.first(where: { $0.name == name }) else { return }
+        drawing.select(project)
+    }
+
+    private func loadStagedOwners() {
+        let url = siteDirectory.appendingPathComponent("staged-owners.json")
+        guard let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+        for (key, name) in stored {
+            if let id = UUID(uuidString: key) { stagedOwner[id] = name }
+        }
+    }
+
+    private func noteStaged(_ id: UUID) {
+        guard let name = drawing.project?.name else { return }
+        stagedOwner[id] = name
+        var stored: [String: String] = [:]
+        for (key, value) in stagedOwner { stored[key.uuidString] = value }
+        let url = siteDirectory.appendingPathComponent("staged-owners.json")
+        if let data = try? JSONEncoder().encode(stored) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     func selectNextProject() {

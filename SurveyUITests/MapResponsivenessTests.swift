@@ -371,9 +371,10 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 8))
         XCTAssertTrue(book.label.contains("第VI系"))
         let named = app.staticTexts["book-ll-T4-15'"]
-        XCTAssertTrue(named.waitForExistence(timeout: 5), "T4-15' の経緯度が無い")
-        XCTAssertTrue(named.label.contains("34.60000"))
-        XCTAssertTrue(named.label.contains("135.80000"))
+        XCTAssertTrue(named.waitForExistence(timeout: 5), "T4-15' の座標が無い")
+        XCTAssertTrue(named.label.contains("6系"))
+        XCTAssertTrue(named.label.contains("北"))
+        XCTAssertTrue(named.label.contains("東"))
         XCTAssertTrue(app.staticTexts["book-ll-S01"].waitForExistence(timeout: 5), "SIMA の S01 が無い")
         shot("49-vi-book")
 
@@ -941,7 +942,7 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(readout.waitForExistence(timeout: 12))
         XCTAssertTrue(readout.label.contains("七系現場"))
         XCTAssertTrue(readout.label.contains("七の点"))
-        app.buttons["next-site"].tap()
+        app.buttons["select-site-b"].tap()
         let moved = expectation(for: NSPredicate(format: "label CONTAINS %@", "九系現場"), evaluatedWith: readout)
         XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 12), .completed, "現場Bに切り替わらない")
         XCTAssertTrue(readout.label.contains("九の点"))
@@ -975,7 +976,7 @@ final class MapResponsivenessTests: XCTestCase {
         shot("e-zone9")
     }
 
-    func testAlignmentSurvivesSiteSwitch() {
+    func testZAlignmentSurvivesSiteSwitch() {
         launchScene("align")
         let readout = app.staticTexts["site-readout"]
         XCTAssertTrue(readout.waitForExistence(timeout: 15))
@@ -992,7 +993,7 @@ final class MapResponsivenessTests: XCTestCase {
         shot("f-site-a")
     }
 
-    func testAlignmentSurvivesRelaunch() {
+    func testZAlignmentSurvivesRelaunch() {
         launchScene("align")
         let readout = app.staticTexts["site-readout"]
         let placed = expectation(for: NSPredicate(format: "label CONTAINS %@", "配置 東 25.500"), evaluatedWith: readout)

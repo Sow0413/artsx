@@ -489,6 +489,9 @@ struct MapTabView: View {
                     Button("次の現場") { field.selectNextProject() }
                         .font(SurveyType(14, .heavy))
                         .accessibilityIdentifier("next-site")
+                    Button("九系現場へ") { field.selectProject(named: "九系現場") }
+                        .font(SurveyType(14, .heavy))
+                        .accessibilityIdentifier("select-site-b")
                 }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
@@ -693,7 +696,7 @@ struct MapLoadMenu: View {
                 field.showMapTiles.toggle()
             }
             .accessibilityIdentifier("toggle-tiles")
-            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.mapMarks().first {
+            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.nearestShownMark() {
                 Button(point.name) { field.selectControlPoint(point.id) }
                     .accessibilityIdentifier("pick-imported-point")
             }
