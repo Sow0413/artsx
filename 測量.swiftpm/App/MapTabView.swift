@@ -321,6 +321,12 @@ struct MapTabView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .accessibilityIdentifier("cad-target-name")
+                if let kind = field.cadPick?.snapKind {
+                    Text(kind)
+                        .font(.system(size: 16, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(SurveyColor.amber)
+                        .accessibilityIdentifier("cad-snap-kind")
+                }
                 Spacer(minLength: 8)
                 Button {
                     field.dismissMapTarget()

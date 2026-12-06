@@ -1484,7 +1484,7 @@ public enum DrawingPlacement {
         transform: Similarity2D?,
         composesAxis: Bool = false
     ) -> GeoCoord? {
-        let plane = eastNorth(point, axis: axis, transform: transform, composesAxis: composesAxis)
+        let plane = toPlane(point, axis: axis, transform: transform, composesAxis: composesAxis)
         guard let geo = PlaneRectangular.inverse(
             northingMeters: plane.northing,
             eastingMeters: plane.easting,
@@ -1507,7 +1507,7 @@ public enum DrawingPlacement {
             longitudeDegrees: longitudeDegrees,
             zone: zone
         ) else { return nil }
-        let drawing = drawingPoint(
+        let drawing = toDrawing(
             easting: plane.eastingMeters,
             northing: plane.northingMeters,
             axis: axis,
@@ -1530,7 +1530,7 @@ public enum DrawingPlacement {
         composesAxis: Bool = false,
         snapLabel: String? = nil
     ) -> DrawingInspect {
-        let plane = eastNorth(point, axis: axis, transform: transform, composesAxis: composesAxis)
+        let plane = toPlane(point, axis: axis, transform: transform, composesAxis: composesAxis)
         let geo = PlaneRectangular.inverse(northingMeters: plane.northing, eastingMeters: plane.easting, zone: zone)
         var distance: Double?
         var azimuth: Double?
@@ -1562,7 +1562,7 @@ public enum DrawingPlacement {
 
     /// 手合わせの変換は、図面の X Y をそのまま東・北へ写す。
     /// 背景の自動合わせは、先に軸で公共座標へ読んでから、その上で移動・回転する。
-    private static func eastNorth(
+    public static func toPlane(
         _ point: PlanarPoint,
         axis: DrawingAxis,
         transform: Similarity2D?,
@@ -1580,7 +1580,7 @@ public enum DrawingPlacement {
         return axis.plane(drawingX: point.x, drawingY: point.y)
     }
 
-    private static func drawingPoint(
+    public static func toDrawing(
         easting: Double,
         northing: Double,
         axis: DrawingAxis,

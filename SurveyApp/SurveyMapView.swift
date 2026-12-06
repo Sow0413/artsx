@@ -61,8 +61,8 @@ struct SurveyMapView: UIViewRepresentable {
         context.coordinator.setMapPick(field.drawing.pick == .mapPoint) { latitude, longitude in
             field.completeDrawingMapPick(latitude: latitude, longitude: longitude)
         }
-        context.coordinator.setCadTap { latitude, longitude, free in
-            field.handleMapTap(latitude: latitude, longitude: longitude, free: free)
+        context.coordinator.setCadTap { latitude, longitude, free, width in
+            field.handleMapTap(latitude: latitude, longitude: longitude, free: free, mapWidth: width)
         }
         context.coordinator.syncCad(
             on: map,
@@ -117,7 +117,7 @@ struct SurveyMapView: UIViewRepresentable {
         private var heatKey = ""
         private var mapPick = false
         private var onMapTap: (Double, Double) -> Void = { _, _ in }
-        private var onCadTap: ((Double, Double, Bool) -> Void)?
+        private var onCadTap: ((Double, Double, Bool, Double) -> Void)?
         private var cadLine: MKPolyline?
         private var cadCircle: MKCircle?
         private var cadInner: MKCircle?
@@ -146,7 +146,7 @@ struct SurveyMapView: UIViewRepresentable {
             }
         }
 
-        func setCadTap(_ handler: @escaping (Double, Double, Bool) -> Void) {
+        func setCadTap(_ handler: @escaping (Double, Double, Bool, Double) -> Void) {
             onCadTap = handler
         }
 
@@ -504,13 +504,13 @@ struct SurveyMapView: UIViewRepresentable {
             guard let map = gesture.view as? MKMapView else { return }
             let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             if mapPick { onMapTap(coordinate.latitude, coordinate.longitude) }
-            onCadTap?(coordinate.latitude, coordinate.longitude, false)
+            onCadTap?(coordinate.latitude, coordinate.longitude, false, map.bounds.width)
         }
 
         @objc func handlePress(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began, let map = gesture.view as? MKMapView else { return }
             let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
-            onCadTap?(coordinate.latitude, coordinate.longitude, true)
+            onCadTap?(coordinate.latitude, coordinate.longitude, true, map.bounds.width)
         }
 
         func syncCad(on map: MKMapView, target: CadPick?, user: GeodeticPosition?, close: Bool) {
@@ -551,13 +551,18 @@ struct SurveyMapView: UIViewRepresentable {
                 map.addOverlay(inner, level: .aboveLabels)
             }
             if let spot {
+                let kind = target?.snapKind ?? "目標"
                 if cadCross == nil {
                     let mark = CadCrosshairAnnotation()
-                    mark.title = "目標"
                     cadCross = mark
                     map.addAnnotation(mark)
                 }
                 cadCross?.coordinate = spot
+                cadCross?.kind = kind
+                cadCross?.title = kind
+                if let mark = cadCross, let view = map.view(for: mark) as? CadCrosshairView {
+                    view.configure(kind: kind)
+                }
             } else if let cadCross {
                 map.removeAnnotation(cadCross)
                 self.cadCross = nil
@@ -748,13 +753,12 @@ struct SurveyMapView: UIViewRepresentable {
                 view.canShowCallout = true
                 return view
             }
-            if annotation is CadCrosshairAnnotation {
-                let view = mapView.dequeueReusableAnnotationView(withIdentifier: "cad-cross")
-                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "cad-cross")
-                view.annotation = annotation
+            if let cross = annotation as? CadCrosshairAnnotation {
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: CadCrosshairView.reuseID) as? CadCrosshairView
+                    ?? CadCrosshairView(annotation: cross, reuseIdentifier: CadCrosshairView.reuseID)
+                view.annotation = cross
                 view.image = Self.crosshairImage
-                view.bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
-                view.canShowCallout = false
+                view.configure(kind: cross.kind)
                 return view
             }
             if let arrow = annotation as? CadArrowAnnotation {
@@ -1067,7 +1071,43 @@ struct SurveyMapView: UIViewRepresentable {
     }
 }
 
-final class CadCrosshairAnnotation: MKPointAnnotation {}
+final class CadCrosshairAnnotation: MKPointAnnotation {
+    var kind = "目標"
+}
+
+final class CadCrosshairView: MKAnnotationView {
+    static let reuseID = "cad-cross"
+    private let caption = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        caption.font = .systemFont(ofSize: 12, weight: .heavy)
+        caption.textColor = .white
+        caption.backgroundColor = UIColor(red: 0.75, green: 0.1, blue: 0.08, alpha: 0.92)
+        caption.textAlignment = .center
+        caption.layer.cornerRadius = 4
+        caption.clipsToBounds = true
+        caption.isAccessibilityElement = true
+        caption.accessibilityIdentifier = "cad-snap-kind"
+        addSubview(caption)
+        canShowCallout = false
+        clipsToBounds = false
+        bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    func configure(kind: String) {
+        caption.text = " \(kind) "
+        caption.sizeToFit()
+        let width = max(44, caption.bounds.width)
+        caption.frame = CGRect(x: (width - caption.bounds.width) / 2, y: -caption.bounds.height - 2, width: caption.bounds.width, height: caption.bounds.height)
+        bounds = CGRect(x: 0, y: 0, width: width, height: 44)
+        caption.accessibilityLabel = kind
+    }
+}
 
 final class CadArrowAnnotation: MKPointAnnotation {
     var bearingDegrees: CLLocationDirection = 0

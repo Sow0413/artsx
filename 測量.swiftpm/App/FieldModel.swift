@@ -6,6 +6,35 @@ struct CadPick: Equatable {
     var name: String
     var latitude: Double
     var longitude: Double
+    /// 端点、点、交点、中心、線上。自由点は nil。
+    var snapKind: String?
+    var eastingMeters: Double?
+    var northingMeters: Double?
+    var zone: Int?
+
+    init(
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        snapKind: String? = nil,
+        eastingMeters: Double? = nil,
+        northingMeters: Double? = nil,
+        zone: Int? = nil
+    ) {
+        self.name = name
+        self.latitude = latitude
+        self.longitude = longitude
+        self.snapKind = snapKind
+        self.eastingMeters = eastingMeters
+        self.northingMeters = northingMeters
+        self.zone = zone
+    }
+}
+
+struct StakePlane: Equatable {
+    var easting: Double
+    var northing: Double
+    var zone: Int
 }
 
 struct NamedStakePoint: Identifiable, Equatable {
@@ -126,6 +155,8 @@ final class FieldModel: ObservableObject {
     @Published var showDrawing = true
     @Published var showMapTiles = true
     @Published var cadPick: CadPick?
+    /// スナップした目標の平面直角。測設はこのメートルを使い、経緯度へは戻さない。
+    private var stakePlane: StakePlane?
     @Published var cadStaking = false
     /// 目標まで 1.0 m 未満で精密画面。1.5 m を超えるまで戻さない。
     @Published private(set) var precisionStakeout = false
@@ -2567,7 +2598,7 @@ final class FieldModel: ObservableObject {
         }
     }
 
-    func aimBasic(name: String, latitude: String, longitude: String, height: String) {
+    func aimBasic(name: String, latitude: String, longitude: String, height: String, plane: StakePlane? = nil) {
         guard let latitudeDegrees = Double(latitude), let longitudeDegrees = Double(longitude) else {
             captureMessage = "緯度と経度を数にしてください。"
             return
@@ -2585,6 +2616,7 @@ final class FieldModel: ObservableObject {
             recordedAt: Date(),
             kind: "設計"
         )
+        stakePlane = plane
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
         followCad()
         refreshPrecisionGate()
@@ -2594,6 +2626,7 @@ final class FieldModel: ObservableObject {
         var horizontal = entry
         horizontal.ellipsoidalHeightMeters = nil
         basicTarget = horizontal
+        stakePlane = nil
         captureMessage = "\(entry.name) へ測設します。高さは未確認。"
         followCad()
         refreshPrecisionGate()
@@ -2663,6 +2696,7 @@ final class FieldModel: ObservableObject {
         selectedControlPointID = nil
         stakeoutCamera = false
         precisionStakeout = false
+        stakePlane = nil
     }
 
     func snapDrawingVertex() {
@@ -2670,29 +2704,56 @@ final class FieldModel: ObservableObject {
         handleMapTap(latitude: coordinate.latitudeDegrees, longitude: coordinate.longitudeDegrees, free: false, forced: true)
     }
 
-    func handleMapTap(latitude: Double, longitude: Double, free: Bool, forced: Bool = false) {
+    func handleMapTap(latitude: Double, longitude: Double, free: Bool, forced: Bool = false, mapWidth: Double = 390) {
         let zone = trustedZone ?? drawing.zone
         guard let projected = PlaneRectangular.forward(
             latitudeDegrees: latitude,
             longitudeDegrees: longitude,
             zone: zone
         ) else { return }
-        let local = drawing.axis.drawing(easting: projected.eastingMeters, northing: projected.northingMeters)
-        let width = 390.0
-        let metersPerPoint = viewport.longitudeDelta * 111_320 * max(0.2, abs(cos(latitude * .pi / 180))) / width
-        let tolerance = max(metersPerPoint * 30, 0.3)
+        let ground = SnapTolerance.groundMeters(
+            longitudeDelta: viewport.longitudeDelta,
+            latitudeDegrees: latitude,
+            screenWidthPoints: mapWidth
+        )
         if !free {
             if let document = drawing.document,
-               let hit = DrawingSnap.nearest(in: document, to: local, tolerance: forced ? max(tolerance, 1_000_000) : tolerance) {
-                let plane = drawing.axis.plane(drawingX: hit.point.x, drawingY: hit.point.y)
-                guard let geo = PlaneRectangular.inverse(
-                    northingMeters: plane.northing,
-                    eastingMeters: plane.easting,
-                    zone: zone
-                ) else { return }
-                let named = label(near: hit.point, in: document).flatMap { StakeTargetNames.isName($0) ? $0 : nil }
-                cadPick = CadPick(name: named ?? "図面の点", latitude: geo.latitudeDegrees, longitude: geo.longitudeDegrees)
-                return
+               let local = DrawingPlacement.toDrawing(
+                easting: projected.eastingMeters,
+                northing: projected.northingMeters,
+                axis: drawing.axis,
+                transform: drawing.activeTransform,
+                composesAxis: drawing.activeComposesAxis
+               ) {
+                let fileScale = drawing.activeTransform.map { abs($0.scale) } ?? document.metersPerUnit
+                let reach = SnapTolerance.drawingUnits(
+                    groundMeters: forced ? 1_000_000 : ground,
+                    metersPerFileUnit: fileScale
+                )
+                if let hit = DrawingSnap.nearest(in: document, to: local, tolerance: reach) {
+                    let plane = DrawingPlacement.toPlane(
+                        hit.point,
+                        axis: drawing.axis,
+                        transform: drawing.activeTransform,
+                        composesAxis: drawing.activeComposesAxis
+                    )
+                    guard let geo = PlaneRectangular.inverse(
+                        northingMeters: plane.northing,
+                        eastingMeters: plane.easting,
+                        zone: zone
+                    ) else { return }
+                    let named = label(near: hit.point, in: document).flatMap { StakeTargetNames.isName($0) ? $0 : nil }
+                    cadPick = CadPick(
+                        name: named ?? "図面の点",
+                        latitude: geo.latitudeDegrees,
+                        longitude: geo.longitudeDegrees,
+                        snapKind: hit.kind.label,
+                        eastingMeters: plane.easting,
+                        northingMeters: plane.northing,
+                        zone: zone
+                    )
+                    return
+                }
             }
             if let point = controlPoints.min(by: { lhs, rhs in
                 hypot(lhs.latitudeDegrees - latitude, lhs.longitudeDegrees - longitude)
@@ -2700,19 +2761,45 @@ final class FieldModel: ObservableObject {
             }) {
                 let north = (point.latitudeDegrees - latitude) * 111_320
                 let east = (point.longitudeDegrees - longitude) * 111_320 * max(0.2, abs(cos(latitude * .pi / 180)))
-                if (north * north + east * east).squareRoot() <= tolerance {
-                    cadPick = CadPick(name: point.name, latitude: point.latitudeDegrees, longitude: point.longitudeDegrees)
+                if (north * north + east * east).squareRoot() <= ground {
+                    let held = PlaneRectangular.forward(
+                        latitudeDegrees: point.latitudeDegrees,
+                        longitudeDegrees: point.longitudeDegrees,
+                        zone: zone
+                    )
+                    cadPick = CadPick(
+                        name: point.name,
+                        latitude: point.latitudeDegrees,
+                        longitude: point.longitudeDegrees,
+                        snapKind: "点",
+                        eastingMeters: held?.eastingMeters,
+                        northingMeters: held?.northingMeters,
+                        zone: zone
+                    )
                     return
                 }
             }
         }
         guard free else { return }
-        cadPick = CadPick(name: "自由点", latitude: latitude, longitude: longitude)
+        cadPick = CadPick(
+            name: "自由点",
+            latitude: latitude,
+            longitude: longitude,
+            eastingMeters: projected.eastingMeters,
+            northingMeters: projected.northingMeters,
+            zone: zone
+        )
     }
 
     func stakeCadPick() {
         guard let pick = cadPick else { return }
-        aimBasic(name: pick.name, latitude: String(pick.latitude), longitude: String(pick.longitude), height: "")
+        let plane: StakePlane?
+        if let easting = pick.eastingMeters, let northing = pick.northingMeters, let zone = pick.zone {
+            plane = StakePlane(easting: easting, northing: northing, zone: zone)
+        } else {
+            plane = nil
+        }
+        aimBasic(name: pick.name, latitude: String(pick.latitude), longitude: String(pick.longitude), height: "", plane: plane)
         cadStaking = true
         followCad()
     }
@@ -2727,7 +2814,7 @@ final class FieldModel: ObservableObject {
     var cadHint: String {
         guard let position = navigationReading.position, position.isPlottable,
               let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return "" }
+              let guide = stakeGuide(from: position, to: target) else { return "" }
         if let close = closeReadout(for: position, guide: guide) {
             if close.northUp { return "\(close.forwardText)　\(close.rightText)　北基準" }
             return "\(close.forwardText)　\(close.rightText)"
@@ -2747,8 +2834,20 @@ final class FieldModel: ObservableObject {
 
     var cadDistanceMeters: Double? {
         guard let position = navigationReading.position, position.isPlottable, let target = basicTarget,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else { return nil }
+              let guide = stakeGuide(from: position, to: target) else { return nil }
         return guide.distanceMeters
+    }
+
+    /// スナップした目標は、保持した東・北をそのまま使う。
+    private func stakeGuide(from position: GeodeticPosition, to target: CoordinateBookEntry) -> BasicStakeoutGuide? {
+        let plane = stakePlane?.zone == drawing.zone ? stakePlane : nil
+        return BasicStakeout.guide(
+            from: position,
+            to: target,
+            zone: drawing.zone,
+            targetEasting: plane?.easting,
+            targetNorthing: plane?.northing
+        )
     }
 
     private func label(near point: PlanarPoint, in document: DrawingDocument) -> String? {
@@ -2849,7 +2948,7 @@ final class FieldModel: ObservableObject {
         }
         let zone = PlaneZoneLabel.button(drawing.zone)
         guard let position = navigationReading.position, position.isPlottable,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+              let guide = stakeGuide(from: position, to: target) else {
             return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
         }
         let height = CoordinateText.cutFill(
@@ -2882,7 +2981,7 @@ final class FieldModel: ObservableObject {
     /// 精密画面。1 m 以内は前後左右。北基準は向きが無いときだけ。
     var precisionReadout: PrecisionReadout? {
         guard precisionStakeout, let target = basicTarget, let position = navigationReading.position, position.isPlottable,
-              let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone),
+              let guide = stakeGuide(from: position, to: target),
               let close = CloseStakeout.readout(
                 northMeters: guide.northMeters,
                 eastMeters: guide.eastMeters,
@@ -2966,7 +3065,7 @@ final class FieldModel: ObservableObject {
                 return false
             }
         }
-        guard let guide = BasicStakeout.guide(from: position, to: target, zone: drawing.zone) else {
+        guard let guide = stakeGuide(from: position, to: target) else {
             captureMessage = "目標までの距離を出せません。"
             return false
         }
