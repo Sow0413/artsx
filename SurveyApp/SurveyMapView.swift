@@ -41,7 +41,7 @@ struct SurveyMapView: UIViewRepresentable {
         )
         context.coordinator.syncControls(
             on: map,
-            points: field.visibleControlPoints,
+            points: field.mapMarks(),
             selectedID: field.selectedControlPointID
         )
         context.coordinator.syncObserved(on: map, observations: field.stagedPoints())

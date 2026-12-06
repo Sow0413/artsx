@@ -318,6 +318,8 @@ final class FieldModel: ObservableObject {
     private var incidentTimer: Timer?
     private var restoredIncidentProject: String?
     private(set) var controlPoints: [ControlPoint]
+    /// この現場の座標簿。距離では落とさず、再起動後も地図に戻す。
+    @Published private(set) var projectMarks: [ControlPoint] = []
     let journal: FieldJournal
     let gnss: GNSSLink
     let gnssAvailable: Bool
@@ -437,6 +439,8 @@ final class FieldModel: ObservableObject {
         }
         drawing.onProjectCommitted = { [weak self] in
             self?.rememberSession()
+            self?.adoptSavedZone()
+            self?.reloadProjectMarks()
         }
         $tab.dropFirst().sink { [weak self] _ in
             self?.rememberSession()
@@ -2562,6 +2566,29 @@ final class FieldModel: ObservableObject {
             try? ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
         }
         if SurveyBuild.basicMode { basicRevision += 1 }
+        reloadProjectMarks()
+    }
+
+    /// 台帳の点と、今見えている基準点カタログ。台帳は画面の外でも残す。
+    func mapMarks() -> [ControlPoint] {
+        SurveyMarkLayer.forMap(catalog: visibleControlPoints, book: projectMarks)
+    }
+
+    func reloadProjectMarks() {
+        let next = SurveyMarkLayer.marks(from: basicPoints())
+        if next != projectMarks {
+            projectMarks = next
+        }
+    }
+
+    private func adoptSavedZone() {
+        if let zone = drawing.project?.zone {
+            trustedZone = zone
+            zoneIsExplicit = true
+        } else {
+            trustedZone = nil
+            zoneIsExplicit = false
+        }
     }
 
     private func basicProjectReady() -> Bool {
@@ -2592,6 +2619,7 @@ final class FieldModel: ObservableObject {
             try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
             if basicTarget?.name == oldName { basicTarget = entry }
             basicRevision += 1
+            reloadProjectMarks()
             captureMessage = "\(oldName) を \(name) に変えました。"
         } catch {
             captureMessage = "点の名前を変えられませんでした。"
@@ -2618,6 +2646,7 @@ final class FieldModel: ObservableObject {
         )
         stakePlane = plane
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
+        tab = .map
         followCad()
         refreshPrecisionGate()
     }
@@ -2628,6 +2657,7 @@ final class FieldModel: ObservableObject {
         basicTarget = horizontal
         stakePlane = nil
         captureMessage = "\(entry.name) へ測設します。高さは未確認。"
+        tab = .map
         followCad()
         refreshPrecisionGate()
     }
@@ -2677,7 +2707,7 @@ final class FieldModel: ObservableObject {
     private func applyExplicitZone(_ zone: Int) {
         trustedZone = zone
         zoneIsExplicit = true
-        drawing.zone = zone
+        drawing.noteCommittedZone(zone)
     }
 
     var zoneChoiceLabel: String {
@@ -2869,7 +2899,15 @@ final class FieldModel: ObservableObject {
         }
         stakeoutCamera = true
         followUser = false
-        guard let position = navigationReading.position, position.isPlottable else { return }
+        guard let position = navigationReading.position, position.isPlottable else {
+            viewport = MapViewport(
+                centerLatitude: target.latitudeDegrees,
+                centerLongitude: target.longitudeDegrees,
+                latitudeDelta: 0.004,
+                longitudeDelta: 0.004
+            )
+            return
+        }
         let south = min(position.latitudeDegrees, target.latitudeDegrees)
         let north = max(position.latitudeDegrees, target.latitudeDegrees)
         let west = min(position.longitudeDegrees, target.longitudeDegrees)
@@ -3751,6 +3789,7 @@ final class FieldModel: ObservableObject {
         }
         controlPoints = merged
         refreshVisibleControlPoints()
+        reloadProjectMarks()
     }
 
     private func frameMapToSurvey() {

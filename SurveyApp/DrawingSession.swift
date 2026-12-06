@@ -156,8 +156,10 @@ final class DrawingSession: ObservableObject {
         loadGeneration += 1
         let generation = loadGeneration
         project = selected
-        zone = selected.zone ?? zone
+        let committedZone = selected.zone
+        zone = committedZone ?? zone
         axis = selected.axis
+        heldAlignment = nil
         alignments = (try? ProjectStore.alignments(projectName: selected.name, at: projectsRoot)) ?? []
         pairs = []
         fit = nil
@@ -167,8 +169,13 @@ final class DrawingSession: ObservableObject {
         if let active = alignments.last {
             pairs = active.pairs
             lockScale = active.lockScale
-            zone = active.zone
-            axis = active.axis
+            if committedZone == nil {
+                zone = active.zone
+                axis = active.axis
+            }
+            if active.pairs.count < 2, active.zone == zone {
+                heldAlignment = active.transform
+            }
         }
         document = nil
         fileName = nil
@@ -293,8 +300,14 @@ final class DrawingSession: ObservableObject {
         axis nextAxis: DrawingAxis?
     ) -> String {
         guard var current = project else { return "先に現場を作ってください。" }
-        if let nextZone { zone = nextZone }
-        if let nextAxis { axis = nextAxis }
+        if let nextZone {
+            zone = nextZone
+            current.zone = nextZone
+        }
+        if let nextAxis {
+            axis = nextAxis
+            current.axis = nextAxis
+        }
         do {
             let stored = try ProjectStore.importDXF(
                 data: data,
@@ -310,7 +323,8 @@ final class DrawingSession: ObservableObject {
             if let nextZone { zone = nextZone }
             if let nextAxis { axis = nextAxis }
             adopt(parsed, fileName: stored)
-            let waiting = parsed.unitWarning?.contains("位置合わせが必要") == true && heldAlignment == nil && activeTransform == nil
+            mapGeneration += 1
+            let waiting = awaitsAlignment
             var note = "設計に \(stored) を置きました。"
             if let unit = parsed.unitWarning { note += unit }
             if let notice = parsed.readNotice { note += notice }
@@ -348,6 +362,8 @@ final class DrawingSession: ObservableObject {
         heldAlignment = transform
         zone = number
         axis = .cadEastNorth
+        project?.zone = number
+        project?.axis = .cadEastNorth
         mapGeneration += 1
         mapIndex = DrawingMapIndex.build(
             document: document,
@@ -360,6 +376,19 @@ final class DrawingSession: ObservableObject {
         mapPaths = fitted.paths
         overlayCapped = fitted.capped
         mapRevision += 1
+        persistHeldAlignment()
+    }
+
+    /// 選んだ系をプロジェクトに残す。再描画は、図面が既にあるときだけ。
+    func noteCommittedZone(_ number: Int) {
+        guard PlaneRectangular.zone(number) != nil else { return }
+        let changed = zone != number
+        zone = number
+        project?.zone = number
+        persistProject()
+        if changed, document != nil {
+            refresh()
+        }
     }
 
     func setPrefecture(_ raw: String?, latitude: Double?, longitude: Double?) {
@@ -399,7 +428,7 @@ final class DrawingSession: ObservableObject {
         if !choices.contains(zone) { choices.append(zone) }
         zoneChoices = choices.sorted()
         placementNote = placement.note
-        guard overrideZone else { return }
+        guard overrideZone, project?.zone == nil else { return }
         if let decided = placement.decidedZone, PlaneRectangular.zone(decided) != nil {
             zone = decided
             project?.zone = decided
@@ -1218,6 +1247,43 @@ final class DrawingSession: ObservableObject {
         }
     }
 
+    /// 位置合わせが要ると書かれた図面でも、系を決めて置いたあとは地図から外さない。
+    private var awaitsAlignment: Bool {
+        guard let document else { return false }
+        return document.unitWarning?.contains("位置合わせが必要") == true
+            && heldAlignment == nil
+            && activeTransform == nil
+            && project?.zone == nil
+    }
+
+    private func persistHeldAlignment() {
+        guard let heldAlignment, let project, let fileName else {
+            persistProject()
+            return
+        }
+        let record = AlignmentRecord(
+            name: "配置",
+            version: 0,
+            createdAt: Date(),
+            zone: zone,
+            axis: axis,
+            lockScale: true,
+            transform: heldAlignment,
+            pairs: [],
+            residualsMeters: [],
+            rmsMeters: 0,
+            accuracyTag: .mapGrade,
+            stakeoutNotice: AlignmentAccuracy.stakeoutNotice,
+            drawingFileName: fileName,
+            composesAxis: false
+        )
+        if let stored = try? ProjectStore.saveAlignment(record, projectName: project.name, at: projectsRoot) {
+            alignments = (try? ProjectStore.alignments(projectName: project.name, at: projectsRoot)) ?? alignments
+            activeAlignmentID = stored.id
+        }
+        persistProject()
+    }
+
     private func persistProject() {
         guard let project else { return }
         try? ProjectStore.save(project, at: projectsRoot)
@@ -1271,7 +1337,7 @@ final class DrawingSession: ObservableObject {
         let axis = axis
         let transform = heldAlignment ?? activeTransform
         let composes = heldAlignment == nil && activeComposesAxis
-        let provisional = document.unitWarning?.contains("位置合わせが必要") == true && transform == nil
+        let provisional = awaitsAlignment
         if provisional {
             DispatchQueue.main.async {
                 guard generation == self.mapGeneration else { return }

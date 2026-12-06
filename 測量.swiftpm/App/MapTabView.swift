@@ -485,8 +485,8 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("map-zone")
             }
-            if SurveyBuild.basicMode, !field.visibleControlPoints.isEmpty {
-                Text("測点 \(field.visibleControlPoints.count)")
+            if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
+                Text("測点 \(field.mapMarks().count)")
                     .font(SurveyType(18, .heavy))
                     .foregroundStyle(SurveyColor.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
