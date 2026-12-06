@@ -83,6 +83,8 @@ final class DrawingSession: ObservableObject {
     private var mapGeneration = 0
     /// 点名合わせのあと、図面の XY を公共座標へ写す。無いあいだは現場座標を地図に載せない。
     private var heldAlignment: Similarity2D?
+    /// 保存した配置を使っているあいだは、変換を計算し直さない。
+    private var placementFrozen = false
     /// 地図への重ねが更新されたとき。試験の画面合わせだけが使う。
     var onMapPaths: (() -> Void)?
     /// 読めなかったとき。渡す文は、利用者に出す一文。
@@ -94,8 +96,20 @@ final class DrawingSession: ObservableObject {
     }
 
     var activeTransform: Similarity2D? {
+        if placementFrozen, let heldAlignment { return heldAlignment }
         if pairs.count >= 2 { return fit?.transform }
-        return alignments.first { $0.id == activeAlignmentID }?.transform
+        return alignments.first { $0.id == activeAlignmentID }?.restoredTransform
+    }
+
+    /// 地図に出す、保存した配置。合わせ直すまではこの文字列のまま。
+    var placementReadout: String? {
+        guard placementFrozen, let heldAlignment else { return nil }
+        return String(
+            format: "配置 東 %.3f 北 %.3f 縮尺 %.6f",
+            heldAlignment.translationEasting,
+            heldAlignment.translationNorthing,
+            heldAlignment.scale
+        )
     }
 
     var accuracy: AlignmentAccuracy {
@@ -104,6 +118,9 @@ final class DrawingSession: ObservableObject {
 
     /// 2組以上の手合わせが優先。なければ、使っている合わせの札。cm は座標簿の札だけ。
     var stakeoutAccuracy: AlignmentAccuracy? {
+        if placementFrozen, let tag = alignments.first(where: { $0.id == activeAlignmentID })?.accuracyTag {
+            return tag
+        }
         if pairs.count >= 2 { return AlignmentAccuracy.decide(pairs.map(\.kind)) }
         if pairs.isEmpty {
             return alignments.first { $0.id == activeAlignmentID }?.accuracyTag
@@ -118,6 +135,24 @@ final class DrawingSession: ObservableObject {
 
     func reload() {
         projects = (try? ProjectStore.list(at: projectsRoot)) ?? []
+    }
+
+    /// 現場を外す。図面と配置は地図から下ろし、ファイルは消さない。
+    func deselect() {
+        loadGeneration += 1
+        project = nil
+        document = nil
+        fileName = nil
+        pairs = []
+        fit = nil
+        heldAlignment = nil
+        placementFrozen = false
+        activeAlignmentID = nil
+        mapIndex = .empty
+        mapPaths = []
+        overlayCapped = false
+        mapRevision += 1
+        onProjectCommitted?()
     }
 
     func renameProject(to rawName: String) {
@@ -160,6 +195,7 @@ final class DrawingSession: ObservableObject {
         zone = committedZone ?? zone
         axis = selected.axis
         heldAlignment = nil
+        placementFrozen = false
         alignments = (try? ProjectStore.alignments(projectName: selected.name, at: projectsRoot)) ?? []
         pairs = []
         fit = nil
@@ -167,14 +203,10 @@ final class DrawingSession: ObservableObject {
         inspection = nil
         activeAlignmentID = alignments.last?.id
         if let active = alignments.last {
-            pairs = active.pairs
-            lockScale = active.lockScale
+            restoreSaved(active)
             if committedZone == nil {
                 zone = active.zone
                 axis = active.axis
-            }
-            if active.pairs.count < 2, active.zone == zone {
-                heldAlignment = active.transform
             }
         }
         document = nil
@@ -1056,7 +1088,7 @@ final class DrawingSession: ObservableObject {
         do {
             let stored = try ProjectStore.saveAlignment(record, projectName: project.name, at: projectsRoot)
             alignments = (try? ProjectStore.alignments(projectName: project.name, at: projectsRoot)) ?? alignments
-            activeAlignmentID = stored.id
+            restoreSaved(stored)
             message = "合わせ「\(stored.name)」の版 \(stored.version) を設計に置きました。元の図面は変えていません。"
         } catch let error as ProjectStoreError {
             message = error.description
@@ -1066,15 +1098,24 @@ final class DrawingSession: ObservableObject {
     }
 
     func use(_ record: AlignmentRecord) {
-        activeAlignmentID = record.id
         zone = record.zone
         axis = record.axis
-        lockScale = record.lockScale
-        pairs = record.pairs
         alignmentName = record.name
         project?.zone = record.zone
         project?.axis = record.axis
+        restoreSaved(record)
         persistProject()
+        refreshMap()
+    }
+
+    /// 保存した配置を捨て、人が選び直したときだけ計算する。
+    func beginRealign() {
+        placementFrozen = false
+        heldAlignment = nil
+        pairs = []
+        fit = nil
+        activeAlignmentID = nil
+        message = "合わせ直します。対応点を2組以上選んで、保存してください。"
         refresh()
     }
 
@@ -1170,7 +1211,7 @@ final class DrawingSession: ObservableObject {
         do {
             let stored = try ProjectStore.saveAlignment(record, projectName: current.name, at: projectsRoot)
             alignments = (try? ProjectStore.alignments(projectName: current.name, at: projectsRoot)) ?? alignments
-            activeAlignmentID = stored.id
+            restoreSaved(stored)
             persistProject()
             refresh()
             message = "背景のずれで合わせました。札は\(AlignmentAccuracy.mapGrade.rawValue)です。\(AlignmentAccuracy.stakeoutNotice)"
@@ -1279,9 +1320,24 @@ final class DrawingSession: ObservableObject {
         )
         if let stored = try? ProjectStore.saveAlignment(record, projectName: project.name, at: projectsRoot) {
             alignments = (try? ProjectStore.alignments(projectName: project.name, at: projectsRoot)) ?? alignments
-            activeAlignmentID = stored.id
+            restoreSaved(stored)
         }
         persistProject()
+    }
+
+    /// ディスクの変換・対応点・残差・札を、計算せずに置く。
+    private func restoreSaved(_ record: AlignmentRecord) {
+        activeAlignmentID = record.id
+        pairs = record.pairs
+        lockScale = record.lockScale
+        let transform = record.restoredTransform
+        heldAlignment = transform
+        placementFrozen = true
+        fit = SimilarityFit(
+            transform: transform,
+            residualsMeters: record.residualsMeters,
+            rmsMeters: record.rmsMeters
+        )
     }
 
     private func persistProject() {
@@ -1299,7 +1355,9 @@ final class DrawingSession: ObservableObject {
     }
 
     private func refresh() {
-        fit = AlignmentSolver.fit(pairs: pairs, zone: zone, lockScale: lockScale)
+        if !placementFrozen {
+            fit = AlignmentSolver.fit(pairs: pairs, zone: zone, lockScale: lockScale)
+        }
         suggestion = pairs.isEmpty ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
             (drawingX: $0.drawingX, drawingY: $0.drawingY, latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees)
         })

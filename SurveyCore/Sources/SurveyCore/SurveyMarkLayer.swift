@@ -32,4 +32,20 @@ public enum SurveyMarkLayer {
             return lhs.name < rhs.name
         }
     }
+
+    /// 現場があるときは距離で落とさない。現場が無いときだけ、現在地から 50km 以内。
+    public static func catalog(
+        _ points: [ControlPoint],
+        siteSelected: Bool,
+        userLatitude: Double?,
+        userLongitude: Double?
+    ) -> [ControlPoint] {
+        if siteSelected { return points }
+        return ControlPointCatalog.visible(
+            points,
+            userLatitude: userLatitude,
+            userLongitude: userLongitude,
+            bounds: nil
+        )
+    }
 }

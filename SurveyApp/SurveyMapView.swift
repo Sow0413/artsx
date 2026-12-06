@@ -1202,6 +1202,9 @@ final class ControlMarkerView: MKAnnotationView {
     func configure(title: String, selected: Bool) {
         nameLabel.text = " \(title) "
         nameLabel.sizeToFit()
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        accessibilityIdentifier = "survey-mark-\(title)"
         let triangleSide: CGFloat = 22
         let height: CGFloat = 44
         let width = max(44, triangleSide + 6 + nameLabel.bounds.width)

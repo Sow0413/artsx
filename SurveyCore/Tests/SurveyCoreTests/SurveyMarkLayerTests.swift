@@ -67,4 +67,18 @@ final class SurveyMarkLayerTests: XCTestCase {
         XCTAssertEqual(drawn[0].latitudeDegrees, 36.2, accuracy: 1e-9)
         XCTAssertEqual(drawn[0].longitudeDegrees, 140.2, accuracy: 1e-9)
     }
+
+    func testOpenGroundKeepsOnlyPointsInside50km() {
+        let near = ControlPoint(id: "near", name: "近点", kind: "基準点", latitudeDegrees: 43, longitudeDegrees: 141.02)
+        let far = ControlPoint(id: "far", name: "遠点", kind: "基準点", latitudeDegrees: 43, longitudeDegrees: 142)
+        let shown = SurveyMarkLayer.catalog([near, far], siteSelected: false, userLatitude: 43, userLongitude: 141)
+        XCTAssertEqual(shown.map(\.name), ["近点"])
+    }
+
+    func testASelectedSiteKeepsAPointBeyond50km() {
+        let near = ControlPoint(id: "near", name: "近点", kind: "基準点", latitudeDegrees: 43, longitudeDegrees: 141.02)
+        let far = ControlPoint(id: "far", name: "遠点", kind: "基準点", latitudeDegrees: 43, longitudeDegrees: 142)
+        let shown = SurveyMarkLayer.catalog([near, far], siteSelected: true, userLatitude: 43, userLongitude: 141)
+        XCTAssertEqual(shown.map(\.name).sorted(), ["近点", "遠点"])
+    }
 }

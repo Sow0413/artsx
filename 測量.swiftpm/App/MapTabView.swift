@@ -478,6 +478,19 @@ struct MapTabView: View {
                     field.recenter()
                 }
             }
+            if SurveyBuild.basicMode {
+                Text(field.siteReadout)
+                    .font(SurveyType(13, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("site-readout")
+                if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
+                    Button("次の現場") { field.selectNextProject() }
+                        .font(SurveyType(14, .heavy))
+                        .accessibilityIdentifier("next-site")
+                }
+            }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
                 Text("\(field.drawing.zone)系")
                     .font(SurveyType(18, .heavy))
@@ -674,11 +687,13 @@ struct MapLoadMenu: View {
                 field.showDrawing.toggle()
             }
             .accessibilityIdentifier("toggle-drawing")
+            Button("合わせ直す") { field.drawing.beginRealign() }
+                .accessibilityIdentifier("realign")
             Button(field.showMapTiles ? "地図を隠す" : "地図を出す") {
                 field.showMapTiles.toggle()
             }
             .accessibilityIdentifier("toggle-tiles")
-            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.visibleControlPoints.first {
+            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.mapMarks().first {
                 Button(point.name) { field.selectControlPoint(point.id) }
                     .accessibilityIdentifier("pick-imported-point")
             }
