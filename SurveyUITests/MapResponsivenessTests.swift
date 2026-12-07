@@ -942,6 +942,8 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 12))
         XCTAssertEqual(name.label, "七系現場")
         XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
+        app.buttons["tab-measure"].tap()
+        app.buttons["tab-map"].tap()
         let next = app.buttons["next-site"]
         XCTAssertTrue(next.waitForExistence(timeout: 8), "次の現場が無い")
         next.tap()
