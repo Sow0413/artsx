@@ -3113,8 +3113,8 @@ final class FieldModel: ObservableObject {
             design: target.ellipsoidalHeightMeters
         ) ?? "高さは未確認"
         let close = closeReadout(for: position, guide: guide)
-        let north = close?.forwardText ?? Self.offsetText(guide.northMeters, positive: "北", negative: "南")
-        var east = close?.rightText ?? Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
+        let north = Self.offsetText(guide.northMeters, positive: "北", negative: "南")
+        var east = Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
         if close?.northUp == true { east += "　北基準" }
         return StakeoutLines(
             zone: zone,
