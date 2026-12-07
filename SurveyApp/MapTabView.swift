@@ -402,7 +402,7 @@ struct MapTabView: View {
                         .accessibilityIdentifier("cad-hint")
                 }
             }
-            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
+            if let lines = field.basicStakeoutLines, field.basicTarget != nil {
                 StakeoutGuideBlock(lines: lines, compact: true)
             }
             if field.cadPick != nil, !field.cadStaking {
@@ -492,12 +492,14 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("site-readout")
                 if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
-                    Button("次の現場") { field.selectNextProject() }
-                        .font(SurveyType(14, .heavy))
-                        .accessibilityIdentifier("next-site")
-                    Button("九系現場へ") { field.selectProject(named: "九系現場") }
-                        .font(SurveyType(14, .heavy))
-                        .accessibilityIdentifier("select-site-b")
+                    HStack {
+                        Button("次の現場") { field.selectNextProject() }
+                            .accessibilityIdentifier("next-site")
+                        Button("九系現場へ") { field.selectProject(named: "九系現場") }
+                            .accessibilityIdentifier("select-site-b")
+                    }
+                    .font(SurveyType(14, .heavy))
+                    .buttonStyle(.plain)
                 }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {

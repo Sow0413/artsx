@@ -942,8 +942,13 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 12))
         XCTAssertEqual(name.label, "七系現場")
         XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
-        app.buttons["select-site-b"].tap()
-        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "九系現場" }, "現場Bに切り替わらない")
+        let siteB = app.buttons["select-site-b"]
+        XCTAssertTrue(siteB.waitForExistence(timeout: 8), "九系現場へが無い")
+        siteB.tap()
+        XCTAssertTrue(
+            waitUntil { app.staticTexts["site-name"].label == "九系現場" },
+            "現場Bに切り替わらない。今は \(app.staticTexts["site-name"].label)"
+        )
         let after = app.staticTexts["site-readout"].label
         XCTAssertTrue(after.contains("九の点"))
         XCTAssertFalse(after.contains("七の点"))
