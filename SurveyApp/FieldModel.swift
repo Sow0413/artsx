@@ -2641,9 +2641,15 @@ final class FieldModel: ObservableObject {
         return ranked.first { meters($0) >= 2 } ?? ranked.first
     }
 
+    @Published var switchNote = ""
+
     func selectProject(named name: String) {
-        guard let project = drawing.projects.first(where: { $0.name == name }) else { return }
+        guard let project = drawing.projects.first(where: { $0.name == name }) else {
+            switchNote = "見つからない \(drawing.projects.map(\.name).joined(separator: "、"))"
+            return
+        }
         drawing.select(project)
+        switchNote = project.name
     }
 
     private func loadStagedOwners() {

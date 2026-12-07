@@ -232,6 +232,7 @@ struct MapTabView: View {
                 .font(SurveyType(16, .heavy))
                 .buttonStyle(.plain)
                 .padding(8)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(Color.yellow)
             }
         }
@@ -493,7 +494,7 @@ struct MapTabView: View {
                 }
             }
             if SurveyBuild.basicMode {
-                Text(field.drawing.project?.name ?? "現場なし")
+                Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
                     .font(SurveyType(16, .heavy))
                     .accessibilityIdentifier("site-name")
                 Text(field.drawing.placementReadout ?? "配置なし")
