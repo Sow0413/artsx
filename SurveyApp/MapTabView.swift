@@ -221,6 +221,20 @@ struct MapTabView: View {
             .background(SurveyColor.mapBackdrop)
         }
         .clipped()
+        .overlay(alignment: .top) {
+            if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
+                HStack(spacing: 12) {
+                    Button("次の現場") { field.selectNextProject() }
+                        .accessibilityIdentifier("next-site")
+                    Button("九系現場へ") { field.selectProject(named: "九系現場") }
+                        .accessibilityIdentifier("select-site-b")
+                }
+                .font(SurveyType(16, .heavy))
+                .buttonStyle(.plain)
+                .padding(8)
+                .background(Color.yellow)
+            }
+        }
         .overlay {
             ZStack {
                 if !SurveyBuild.basicMode, field.extras.proximity {
@@ -491,16 +505,6 @@ struct MapTabView: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("site-readout")
-                if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
-                    HStack {
-                        Button("次の現場") { field.selectNextProject() }
-                            .accessibilityIdentifier("next-site")
-                        Button("九系現場へ") { field.selectProject(named: "九系現場") }
-                            .accessibilityIdentifier("select-site-b")
-                    }
-                    .font(SurveyType(14, .heavy))
-                    .buttonStyle(.plain)
-                }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
                 Text("\(field.drawing.zone)系")
