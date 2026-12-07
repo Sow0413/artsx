@@ -2629,21 +2629,16 @@ final class FieldModel: ObservableObject {
     func nearestShownMark() -> ControlPoint? {
         let pool = projectMarks.isEmpty ? visibleControlPoints : projectMarks
         guard let position = navigationReading.position ?? reading.position, position.isPlottable else { return pool.first }
-        return pool.min { lhs, rhs in
-            let left = GRS80Geodesic.inverse(
+        func meters(_ mark: ControlPoint) -> Double {
+            GRS80Geodesic.inverse(
                 latitude1: position.latitudeDegrees,
                 longitude1: position.longitudeDegrees,
-                latitude2: lhs.latitudeDegrees,
-                longitude2: lhs.longitudeDegrees
+                latitude2: mark.latitudeDegrees,
+                longitude2: mark.longitudeDegrees
             )?.distanceMeters ?? .greatestFiniteMagnitude
-            let right = GRS80Geodesic.inverse(
-                latitude1: position.latitudeDegrees,
-                longitude1: position.longitudeDegrees,
-                latitude2: rhs.latitudeDegrees,
-                longitude2: rhs.longitudeDegrees
-            )?.distanceMeters ?? .greatestFiniteMagnitude
-            return left < right
         }
+        let ranked = pool.sorted { meters($0) < meters($1) }
+        return ranked.first { meters($0) >= 2 } ?? ranked.first
     }
 
     func selectProject(named name: String) {

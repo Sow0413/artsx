@@ -402,7 +402,7 @@ struct MapTabView: View {
                         .accessibilityIdentifier("cad-hint")
                 }
             }
-            if let lines = field.basicStakeoutLines, field.basicTarget != nil {
+            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
                 StakeoutGuideBlock(lines: lines, compact: true)
             }
             if field.cadPick != nil, !field.cadStaking {
