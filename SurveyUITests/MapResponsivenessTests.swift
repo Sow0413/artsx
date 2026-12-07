@@ -201,7 +201,7 @@ final class MapResponsivenessTests: XCTestCase {
         let mapAgain = app.buttons["tab-map"]
         XCTAssertTrue(mapAgain.waitForExistence(timeout: 8))
         mapAgain.tap()
-        let kept = app.descendants(matching: .any)[markerID]
+        let kept = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", markerID)).firstMatch
         XCTAssertTrue(kept.waitForExistence(timeout: 8), "記録した観測点が再起動後に無い")
         XCTAssertTrue(kept.label.contains("観測点"))
         shot("61-recorded-persists")
@@ -371,9 +371,10 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 8))
         XCTAssertTrue(book.label.contains("第VI系"))
         let named = app.staticTexts["book-ll-T4-15'"]
-        XCTAssertTrue(named.waitForExistence(timeout: 5), "T4-15' の経緯度が無い")
-        XCTAssertTrue(named.label.contains("34.60000"))
-        XCTAssertTrue(named.label.contains("135.80000"))
+        XCTAssertTrue(named.waitForExistence(timeout: 5), "T4-15' の座標が無い")
+        XCTAssertTrue(named.label.contains("6系"))
+        XCTAssertTrue(named.label.contains("北"))
+        XCTAssertTrue(named.label.contains("東"))
         XCTAssertTrue(app.staticTexts["book-ll-S01"].waitForExistence(timeout: 5), "SIMA の S01 が無い")
         shot("49-vi-book")
 
@@ -900,6 +901,131 @@ final class MapResponsivenessTests: XCTestCase {
         let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: element)
         let result = XCTWaiter().wait(for: [selected], timeout: 5)
         XCTAssertEqual(result, .completed, "\(name) が選ばれない")
+    }
+
+    func testFarObservedPointWithSite() {
+        launchScene("far")
+        let mark = app.descendants(matching: .any)["survey-mark-遠方点"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 12), "50kmより遠い観測点が出ない")
+        let readout = app.staticTexts["site-readout"]
+        XCTAssertTrue(readout.label.contains("遠方"))
+        XCTAssertTrue(readout.label.contains("遠方点"))
+        shot("a-far-observed")
+    }
+
+    func testNoSiteHidesFarPoint() {
+        launchScene("open")
+        let near = app.descendants(matching: .any)["survey-mark-近点"]
+        XCTAssertTrue(near.waitForExistence(timeout: 12), "近い点が出ない")
+        let far = app.descendants(matching: .any)["survey-mark-遠点"]
+        XCTAssertFalse(far.waitForExistence(timeout: 2), "現場が無いのに50kmの外が出ている")
+        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("現場なし"))
+        shot("b-no-site")
+    }
+
+    func testZoneSurvivesRelaunch() {
+        launchScene("zone")
+        let zone = app.staticTexts["map-zone"]
+        XCTAssertTrue(zone.waitForExistence(timeout: 15), "7系の図面が出ない")
+        XCTAssertEqual(zone.label, "7系")
+        app.terminate()
+        launchScene("zone")
+        let kept = app.staticTexts["map-zone"]
+        XCTAssertTrue(kept.waitForExistence(timeout: 15), "起動し直すと図面が外れる")
+        XCTAssertEqual(kept.label, "7系")
+        shot("c-zone-kept")
+    }
+
+    func testSwitchingSitesShowsOnlyTheNewSite() {
+        launchScene("switch")
+        let name = app.staticTexts["site-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 12))
+        XCTAssertEqual(name.label, "七系現場")
+        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
+        app.buttons["tab-measure"].tap()
+        app.buttons["tab-map"].tap()
+        let next = app.buttons["next-site"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8), "次の現場が無い")
+        next.tap()
+        XCTAssertTrue(
+            waitUntil { app.staticTexts["site-name"].label == "九系現場" },
+            "現場Bに切り替わらない。今は \(app.staticTexts["site-name"].label)"
+        )
+        let after = app.staticTexts["site-readout"].label
+        XCTAssertTrue(after.contains("九の点"))
+        XCTAssertFalse(after.contains("七の点"))
+        let zone = app.staticTexts["map-zone"]
+        XCTAssertTrue(zone.waitForExistence(timeout: 15))
+        XCTAssertEqual(zone.label, "9系")
+        shot("d-site-b")
+    }
+
+    func testPlaneReadoutFollowsTheSiteZone() {
+        launchScene("switch")
+        app.buttons["tab-measure"].tap()
+        app.buttons["open-ledger"].tap()
+        let first = app.staticTexts["book-ll-共通点"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8), "共通点の座標が出ない")
+        XCTAssertTrue(first.label.contains("7系"))
+        let zone7 = first.label
+        shot("e-zone7")
+        app.buttons["tab-map"].tap()
+        app.buttons["next-site"].tap()
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "九系現場" })
+        app.buttons["tab-measure"].tap()
+        app.buttons["open-ledger"].tap()
+        let second = app.staticTexts["book-ll-共通点"]
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        XCTAssertTrue(second.label.contains("9系"))
+        XCTAssertNotEqual(second.label, zone7)
+        shot("e-zone9")
+    }
+
+    func testZAlignmentSurvivesSiteSwitch() {
+        launchScene("align")
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") }, "現場Aの配置が出ない")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
+        app.buttons["next-site"].tap()
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "合わせB" })
+        app.buttons["next-site"].tap()
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "合わせA" }, "現場Aに戻らない")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("配置 東 25.500"), "現場Aに戻ると配置が変わる")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
+        shot("f-site-a")
+    }
+
+    func testZAlignmentSurvivesRelaunch() {
+        launchScene("align")
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") })
+        app.terminate()
+        launchScene("align")
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") }, "起動し直すと配置が変わる")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
+        shot("g-relaunch")
+    }
+
+    private func waitUntil(_ condition: () -> Bool, _ message: String = "", timeout: TimeInterval = 12) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        if !message.isEmpty { XCTFail(message) }
+        return condition()
+    }
+
+    private func launchScene(_ scene: String) {
+        app.terminate()
+        app.launchArguments = [
+            "-surveyUITest",
+            "-skipStatureAsk",
+            "-uitestScene", scene,
+            "-uitestLatitude", "43",
+            "-uitestLongitude", "141"
+        ]
+        app.launch()
+        allowSystemPrompts()
+        dismissStaturePrompt()
     }
 
     private func dismissStaturePrompt() {
