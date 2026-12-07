@@ -479,10 +479,16 @@ struct MapTabView: View {
                 }
             }
             if SurveyBuild.basicMode {
+                Text(field.drawing.project?.name ?? "現場なし")
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("site-name")
+                Text(field.drawing.placementReadout ?? "配置なし")
+                    .font(SurveyType(14, .heavy))
+                    .accessibilityIdentifier("placement-readout")
                 Text(field.siteReadout)
                     .font(SurveyType(13, .heavy))
                     .foregroundStyle(SurveyColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("site-readout")
                 if ProcessInfo.processInfo.arguments.contains("-uitestScene") {

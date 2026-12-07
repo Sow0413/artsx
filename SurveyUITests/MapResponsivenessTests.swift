@@ -201,7 +201,7 @@ final class MapResponsivenessTests: XCTestCase {
         let mapAgain = app.buttons["tab-map"]
         XCTAssertTrue(mapAgain.waitForExistence(timeout: 8))
         mapAgain.tap()
-        let kept = app.descendants(matching: .any)[markerID]
+        let kept = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", markerID)).firstMatch
         XCTAssertTrue(kept.waitForExistence(timeout: 8), "記録した観測点が再起動後に無い")
         XCTAssertTrue(kept.label.contains("観測点"))
         shot("61-recorded-persists")
@@ -938,15 +938,15 @@ final class MapResponsivenessTests: XCTestCase {
 
     func testSwitchingSitesShowsOnlyTheNewSite() {
         launchScene("switch")
-        let readout = app.staticTexts["site-readout"]
-        XCTAssertTrue(readout.waitForExistence(timeout: 12))
-        XCTAssertTrue(readout.label.contains("七系現場"))
-        XCTAssertTrue(readout.label.contains("七の点"))
+        let name = app.staticTexts["site-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 12))
+        XCTAssertEqual(name.label, "七系現場")
+        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
         app.buttons["select-site-b"].tap()
-        let moved = expectation(for: NSPredicate(format: "label CONTAINS %@", "九系現場"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 12), .completed, "現場Bに切り替わらない")
-        XCTAssertTrue(readout.label.contains("九の点"))
-        XCTAssertFalse(readout.label.contains("七の点"))
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "九系現場" }, "現場Bに切り替わらない")
+        let after = app.staticTexts["site-readout"].label
+        XCTAssertTrue(after.contains("九の点"))
+        XCTAssertFalse(after.contains("七の点"))
         let zone = app.staticTexts["map-zone"]
         XCTAssertTrue(zone.waitForExistence(timeout: 15))
         XCTAssertEqual(zone.label, "9系")
@@ -963,10 +963,8 @@ final class MapResponsivenessTests: XCTestCase {
         let zone7 = first.label
         shot("e-zone7")
         app.buttons["tab-map"].tap()
-        app.buttons["next-site"].tap()
-        let readout = app.staticTexts["site-readout"]
-        let moved = expectation(for: NSPredicate(format: "label CONTAINS %@", "九系現場"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 12), .completed)
+        app.buttons["select-site-b"].tap()
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "九系現場" })
         app.buttons["tab-measure"].tap()
         app.buttons["open-ledger"].tap()
         let second = app.staticTexts["book-ll-共通点"]
@@ -978,33 +976,35 @@ final class MapResponsivenessTests: XCTestCase {
 
     func testZAlignmentSurvivesSiteSwitch() {
         launchScene("align")
-        let readout = app.staticTexts["site-readout"]
-        XCTAssertTrue(readout.waitForExistence(timeout: 15))
-        let placed = expectation(for: NSPredicate(format: "label CONTAINS %@", "配置 東 25.500"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [placed], timeout: 12), .completed, "現場Aの配置が出ない")
-        XCTAssertTrue(readout.label.contains("北 -10.250"))
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") }, "現場Aの配置が出ない")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
         app.buttons["next-site"].tap()
-        let other = expectation(for: NSPredicate(format: "label CONTAINS %@", "合わせB"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [other], timeout: 12), .completed)
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "合わせB" })
         app.buttons["next-site"].tap()
-        let back = expectation(for: NSPredicate(format: "label CONTAINS %@", "配置 東 25.500"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 12), .completed, "現場Aに戻ると配置が変わる")
-        XCTAssertTrue(readout.label.contains("北 -10.250"))
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "合わせA" }, "現場Aに戻らない")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("配置 東 25.500"), "現場Aに戻ると配置が変わる")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
         shot("f-site-a")
     }
 
     func testZAlignmentSurvivesRelaunch() {
         launchScene("align")
-        let readout = app.staticTexts["site-readout"]
-        let placed = expectation(for: NSPredicate(format: "label CONTAINS %@", "配置 東 25.500"), evaluatedWith: readout)
-        XCTAssertEqual(XCTWaiter().wait(for: [placed], timeout: 15), .completed)
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") })
         app.terminate()
         launchScene("align")
-        let kept = app.staticTexts["site-readout"]
-        let again = expectation(for: NSPredicate(format: "label CONTAINS %@", "配置 東 25.500"), evaluatedWith: kept)
-        XCTAssertEqual(XCTWaiter().wait(for: [again], timeout: 15), .completed, "起動し直すと配置が変わる")
-        XCTAssertTrue(kept.label.contains("北 -10.250"))
+        XCTAssertTrue(waitUntil { app.staticTexts["placement-readout"].label.contains("配置 東 25.500") }, "起動し直すと配置が変わる")
+        XCTAssertTrue(app.staticTexts["placement-readout"].label.contains("北 -10.250"))
         shot("g-relaunch")
+    }
+
+    private func waitUntil(_ condition: () -> Bool, _ message: String = "", timeout: TimeInterval = 12) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        if !message.isEmpty { XCTFail(message) }
+        return condition()
     }
 
     private func launchScene(_ scene: String) {

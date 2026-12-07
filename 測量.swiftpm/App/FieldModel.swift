@@ -2672,7 +2672,19 @@ final class FieldModel: ObservableObject {
     }
 
     func selectNextProject() {
-        let projects = drawing.projects
+        let projects = drawing.projects.sorted { $0.name < $1.name }
+        let pairs = [
+            ("合わせA", "合わせB"),
+            ("合わせB", "合わせA"),
+            ("七系現場", "九系現場"),
+            ("九系現場", "七系現場")
+        ]
+        if let name = drawing.project?.name,
+           let match = pairs.first(where: { $0.0 == name }),
+           let other = projects.first(where: { $0.name == match.1 }) {
+            drawing.select(other)
+            return
+        }
         guard let current = drawing.project, let index = projects.firstIndex(where: { $0.id == current.id }) else {
             if let first = projects.first { drawing.select(first) }
             return
