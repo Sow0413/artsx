@@ -66,6 +66,10 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
     public var siteFence: SiteFence?
     /// 位置を共有してよい時間。無いプロジェクトは共有しない。
     public var workHours: WorkHours?
+    /// 系を誰が決めたか。古いプロジェクトは nil。
+    public var zoneSource: ZoneSource?
+    /// 最後に使った合わせ。無いときは createdAt が最新の記録。
+    public var lastAlignmentID: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -90,7 +94,9 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         weather: String? = nil,
         siteAid: SiteAid? = nil,
         siteFence: SiteFence? = nil,
-        workHours: WorkHours? = nil
+        workHours: WorkHours? = nil,
+        zoneSource: ZoneSource? = nil,
+        lastAlignmentID: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -115,6 +121,8 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         self.siteAid = siteAid
         self.siteFence = siteFence
         self.workHours = workHours
+        self.zoneSource = zoneSource
+        self.lastAlignmentID = lastAlignmentID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -122,7 +130,7 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         case machinePreset, machineRadiusMeters, eyeHeightMeters, sightDatum, phoneAtEyes
         case stationIntervalMeters, stationOrigin, stationLine
         case cautionMeters, proximityMarginMeters, approachLeadMeters, approachRepeatSeconds, weather
-        case siteAid, siteFence, workHours
+        case siteAid, siteFence, workHours, zoneSource, lastAlignmentID
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,6 +158,8 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         siteAid = try container.decodeIfPresent(SiteAid.self, forKey: .siteAid)
         siteFence = try container.decodeIfPresent(SiteFence.self, forKey: .siteFence)
         workHours = try container.decodeIfPresent(WorkHours.self, forKey: .workHours)
+        zoneSource = try container.decodeIfPresent(ZoneSource.self, forKey: .zoneSource)
+        lastAlignmentID = try container.decodeIfPresent(String.self, forKey: .lastAlignmentID)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -177,6 +187,8 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         try container.encodeIfPresent(siteAid, forKey: .siteAid)
         try container.encodeIfPresent(siteFence, forKey: .siteFence)
         try container.encodeIfPresent(workHours, forKey: .workHours)
+        try container.encodeIfPresent(zoneSource, forKey: .zoneSource)
+        try container.encodeIfPresent(lastAlignmentID, forKey: .lastAlignmentID)
     }
 }
 

@@ -262,7 +262,7 @@ public enum AlignmentAccuracy: String, Codable, Sendable, Equatable {
     public static let stakeoutNotice = "測設では座標簿の点で合わせ直してください。"
 
     public static func decide(_ kinds: [AlignmentTargetKind]) -> AlignmentAccuracy {
-        guard !kinds.isEmpty, kinds.allSatisfy({ $0 == .coordinateBook }) else { return .mapGrade }
+        guard kinds.count >= 2, kinds.allSatisfy({ $0 == .coordinateBook }) else { return .mapGrade }
         return .coordinateBook
     }
 

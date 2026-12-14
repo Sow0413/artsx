@@ -1,7 +1,70 @@
 import Foundation
 
+public enum MarkShape: Equatable, Sendable {
+    case control
+    case observed
+}
+
+public struct SameNameOffset: Equatable, Sendable {
+    public var deltaNorthMeters: Double
+    public var deltaEastMeters: Double
+    public var deltaHeightMeters: Double?
+    public var line: String
+}
+
 /// 座標簿の点を地図の印にする。距離では落とさない。
 public enum SurveyMarkLayer {
+    /// 基準点は三角、観測点は別の丸。
+    public static func markShape(_ point: ControlPoint) -> MarkShape {
+        point.id.hasPrefix("book-") ? .observed : .control
+    }
+
+    /// 同名のときは基準点。観測点は、その印を人が選んだときだけ。
+    public static func defaultTarget(
+        catalog: [ControlPoint],
+        book: [ControlPoint],
+        name: String,
+        explicitBookID: String?
+    ) -> ControlPoint? {
+        if let explicitBookID, let chosen = book.first(where: { $0.id == explicitBookID && $0.name == name }) {
+            return chosen
+        }
+        return catalog.first { $0.name == name } ?? book.first { $0.name == name }
+    }
+
+    /// 同名の較差。平面は現場の系。観測から基準を引く。
+    public static func sameNameOffset(control: ControlPoint, observed: ControlPoint, zone: Int) -> SameNameOffset? {
+        guard control.name == observed.name, !control.name.isEmpty else { return nil }
+        guard let controlPlane = PlaneRectangular.forward(
+            latitudeDegrees: control.latitudeDegrees,
+            longitudeDegrees: control.longitudeDegrees,
+            zone: zone
+        ), let observedPlane = PlaneRectangular.forward(
+            latitudeDegrees: observed.latitudeDegrees,
+            longitudeDegrees: observed.longitudeDegrees,
+            zone: zone
+        ) else { return nil }
+        let deltaNorth = observedPlane.northingMeters - controlPlane.northingMeters
+        let deltaEast = observedPlane.eastingMeters - controlPlane.eastingMeters
+        let deltaHeight: Double?
+        if let controlHeight = control.heightMeters, let observedHeight = observed.heightMeters,
+           controlHeight.isFinite, observedHeight.isFinite {
+            deltaHeight = observedHeight - controlHeight
+        } else {
+            deltaHeight = nil
+        }
+        var line = String(format: "ΔN %+.3f　ΔE %+.3f", deltaNorth, deltaEast)
+        if let deltaHeight {
+            line += String(format: "　ΔH %+.3f", deltaHeight)
+        }
+        return SameNameOffset(
+            deltaNorthMeters: deltaNorth,
+            deltaEastMeters: deltaEast,
+            deltaHeightMeters: deltaHeight,
+            line: line
+        )
+    }
+
     public static func marks(from entries: [CoordinateBookEntry]) -> [ControlPoint] {
         entries.map { entry in
             ControlPoint(
@@ -18,16 +81,16 @@ public enum SurveyMarkLayer {
         }
     }
 
-    /// 画面付近の基準点カタログに、この現場の台帳を足す。同じ名前は台帳を出す。
+    /// 基準点と観測点は、出どころと名前の id で両方残す。
     public static func forMap(catalog: [ControlPoint], book: [ControlPoint]) -> [ControlPoint] {
-        var byName: [String: ControlPoint] = [:]
-        for point in catalog {
-            byName[point.name] = point
+        var byID: [String: ControlPoint] = [:]
+        for point in catalog where !point.id.isEmpty {
+            byID[point.id] = point
         }
-        for point in book where !point.name.isEmpty {
-            byName[point.name] = point
+        for point in book where !point.id.isEmpty {
+            byID[point.id] = point
         }
-        return byName.values.sorted { lhs, rhs in
+        return byID.values.sorted { lhs, rhs in
             if lhs.name == rhs.name { return lhs.id < rhs.id }
             return lhs.name < rhs.name
         }

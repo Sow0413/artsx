@@ -36,14 +36,16 @@ final class SurveyMarkLayerTests: XCTestCase {
         XCTAssertEqual(shot.ellipsoidalHeightMeters, 12)
     }
 
-    func testBookReplacesACatalogPointWithTheSameName() {
+    func testBookKeepsACatalogPointWithTheSameName() throws {
         let catalog = [
             ControlPoint(
                 id: "old",
                 name: "P1",
                 kind: "見本",
                 latitudeDegrees: 36.0,
-                longitudeDegrees: 140.0
+                longitudeDegrees: 140.0,
+                heightMeters: 10,
+                heightKind: .orthometric
             )
         ]
         let book = SurveyMarkLayer.marks(from: [
@@ -62,10 +64,12 @@ final class SurveyMarkLayerTests: XCTestCase {
             )
         ])
         let drawn = SurveyMarkLayer.forMap(catalog: catalog, book: book)
-        XCTAssertEqual(drawn.count, 1)
-        XCTAssertEqual(drawn[0].id, "book-P1")
-        XCTAssertEqual(drawn[0].latitudeDegrees, 36.2, accuracy: 1e-9)
-        XCTAssertEqual(drawn[0].longitudeDegrees, 140.2, accuracy: 1e-9)
+        XCTAssertEqual(drawn.count, 2)
+        let control = try XCTUnwrap(drawn.first { $0.id == "old" })
+        XCTAssertEqual(control.heightMeters, 10)
+        XCTAssertEqual(control.latitudeDegrees, 36.0, accuracy: 1e-9)
+        let observed = try XCTUnwrap(drawn.first { $0.id == "book-P1" })
+        XCTAssertEqual(observed.latitudeDegrees, 36.2, accuracy: 1e-9)
     }
 
     func testOpenGroundKeepsOnlyPointsInside50km() {
@@ -80,5 +84,57 @@ final class SurveyMarkLayerTests: XCTestCase {
         let far = ControlPoint(id: "far", name: "遠点", kind: "基準点", latitudeDegrees: 43, longitudeDegrees: 142)
         let shown = SurveyMarkLayer.catalog([near, far], siteSelected: true, userLatitude: 43, userLongitude: 141)
         XCTAssertEqual(shown.map(\.name).sorted(), ["近点", "遠点"])
+    }
+
+    func testSameNameCatalogAndObservedBothRemain() throws {
+        let catalog = [
+            ControlPoint(
+                id: "gsi-dk01",
+                name: "dk01'",
+                kind: "基準点",
+                latitudeDegrees: 34.690,
+                longitudeDegrees: 135.190,
+                heightMeters: 42.5,
+                heightKind: .orthometric
+            )
+        ]
+        let book = SurveyMarkLayer.marks(from: [
+            CoordinateBookEntry(
+                name: "dk01'",
+                latitudeDegrees: 34.691,
+                longitudeDegrees: 135.191,
+                ellipsoidalHeightMeters: 80,
+                horizontalAccuracyMeters: 0.02,
+                verticalAccuracyMeters: 0.03,
+                satelliteCount: 12,
+                fixDurationSeconds: 8,
+                recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                kind: "観測",
+                source: "観測"
+            )
+        ])
+        let drawn = SurveyMarkLayer.forMap(catalog: catalog, book: book)
+        XCTAssertEqual(drawn.count, 2)
+        let control = try XCTUnwrap(drawn.first { $0.id == "gsi-dk01" })
+        XCTAssertEqual(control.heightMeters, 42.5)
+        XCTAssertEqual(control.latitudeDegrees, 34.690, accuracy: 1e-9)
+        let observed = try XCTUnwrap(drawn.first { $0.id == "book-dk01'" })
+        XCTAssertEqual(observed.latitudeDegrees, 34.691, accuracy: 1e-9)
+        XCTAssertNotEqual(SurveyMarkLayer.markShape(control), SurveyMarkLayer.markShape(observed))
+        let chosen = SurveyMarkLayer.defaultTarget(catalog: catalog, book: book, name: "dk01'", explicitBookID: nil)
+        XCTAssertEqual(chosen?.id, "gsi-dk01")
+        let explicit = SurveyMarkLayer.defaultTarget(catalog: catalog, book: book, name: "dk01'", explicitBookID: "book-dk01'")
+        XCTAssertEqual(explicit?.id, "book-dk01'")
+        let offset = try XCTUnwrap(SurveyMarkLayer.sameNameOffset(control: control, observed: observed, zone: 5))
+        XCTAssertTrue(offset.line.contains("ΔN"))
+        XCTAssertTrue(offset.line.contains("ΔE"))
+    }
+
+    func testDistantCatalogPointsWithTheSameNameBothRemainWhenASiteIsSelected() {
+        let west = ControlPoint(id: "west-1", name: "1", kind: "基準点", latitudeDegrees: 34.69, longitudeDegrees: 135.19)
+        let east = ControlPoint(id: "east-1", name: "1", kind: "基準点", latitudeDegrees: 43.0, longitudeDegrees: 141.0)
+        let kept = SurveyMarkLayer.catalog([west, east], siteSelected: true, userLatitude: 34.69, userLongitude: 135.19)
+        let drawn = SurveyMarkLayer.forMap(catalog: kept, book: [])
+        XCTAssertEqual(Set(drawn.map(\.id)), Set(["west-1", "east-1"]))
     }
 }

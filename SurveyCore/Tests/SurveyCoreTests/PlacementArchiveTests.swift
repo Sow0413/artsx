@@ -49,5 +49,6 @@ final class PlacementArchiveTests: XCTestCase {
         XCTAssertEqual(loaded.accuracyTag, .mapGrade)
         XCTAssertEqual(AlignmentAccuracy.decide([]), .mapGrade)
         XCTAssertEqual(AlignmentAccuracy.decide([.map]), .mapGrade)
+        XCTAssertEqual(AlignmentAccuracy.decide([.coordinateBook]), .mapGrade)
     }
 }

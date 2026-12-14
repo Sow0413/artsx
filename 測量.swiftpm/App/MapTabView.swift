@@ -355,6 +355,11 @@ struct MapTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
             }
+            if let offset = field.sameNameOffsetLine {
+                Text(offset)
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("same-name-offset")
+            }
             if let readout = field.precisionReadout {
                 PrecisionDial(readout: readout.close)
                     .frame(height: 190)
@@ -497,6 +502,19 @@ struct MapTabView: View {
                 Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
                     .font(SurveyType(16, .heavy))
                     .accessibilityIdentifier("site-name")
+                if let conflict = field.drawing.zoneConflict {
+                    Text(conflict)
+                        .font(SurveyType(15, .heavy))
+                        .foregroundStyle(SurveyColor.amber)
+                        .accessibilityIdentifier("zone-conflict")
+                    HStack {
+                        Button("合わせの系を使う") { field.drawing.adoptAlignmentZone() }
+                            .accessibilityIdentifier("use-alignment-zone")
+                        Button("現場の系のまま") { field.drawing.keepSiteZone() }
+                            .accessibilityIdentifier("keep-site-zone")
+                    }
+                    .font(SurveyType(15, .heavy))
+                }
                 Text(field.drawing.placementReadout ?? "配置なし")
                     .font(SurveyType(14, .heavy))
                     .accessibilityIdentifier("placement-readout")

@@ -1930,8 +1930,7 @@ final class FieldModel: ObservableObject {
     }
 
     var selectedControlPoint: ControlPoint? {
-        projectMarks.first { $0.id == selectedControlPointID }
-            ?? controlPoints.first { $0.id == selectedControlPointID }
+        mapMarks().first { $0.id == selectedControlPointID }
     }
 
     var isBenchmarkRunning: Bool {
@@ -2104,8 +2103,7 @@ final class FieldModel: ObservableObject {
 
     func selectControlPoint(_ id: String) {
         guard !isBenchmarkRunning else { return }
-        let known = controlPoints.contains { $0.id == id } || projectMarks.contains { $0.id == id }
-        guard known else { return }
+        guard mapMarks().contains(where: { $0.id == id }) else { return }
         if campaignPoint?.id != id {
             clearCampaign()
         }
@@ -2703,7 +2701,8 @@ final class FieldModel: ObservableObject {
     private func adoptSavedZone() {
         if let zone = drawing.project?.zone {
             trustedZone = zone
-            zoneIsExplicit = true
+            let source = drawing.project?.zoneSource
+            zoneIsExplicit = source == .chosen || source == .epsg || source == .prefecture
         } else {
             trustedZone = nil
             zoneIsExplicit = false
@@ -2823,10 +2822,19 @@ final class FieldModel: ObservableObject {
         return "\(count)点を読みました（\(name)）"
     }
 
-    private func applyExplicitZone(_ zone: Int) {
+    private func applyExplicitZone(_ zone: Int, source: ZoneSource = .chosen) {
         trustedZone = zone
-        zoneIsExplicit = true
-        drawing.noteCommittedZone(zone)
+        zoneIsExplicit = source == .chosen || source == .epsg || source == .prefecture
+        drawing.noteCommittedZone(zone, source: source)
+    }
+
+    var sameNameOffsetLine: String? {
+        guard let selected = selectedControlPoint else { return nil }
+        let marks = mapMarks()
+        guard let other = marks.first(where: { $0.name == selected.name && $0.id != selected.id }) else { return nil }
+        let control = selected.id.hasPrefix("book-") ? other : selected
+        let observed = selected.id.hasPrefix("book-") ? selected : other
+        return SurveyMarkLayer.sameNameOffset(control: control, observed: observed, zone: drawing.zone)?.line
     }
 
     var zoneChoiceLabel: String {
@@ -3050,13 +3058,23 @@ final class FieldModel: ObservableObject {
             captureMessage = "先に点を選んでください。"
             return
         }
-        if let entry = basicPoints().first(where: { $0.name == point.name }) {
+        let marks = mapMarks()
+        let catalog = marks.filter { SurveyMarkLayer.markShape($0) == .control }
+        let book = marks.filter { SurveyMarkLayer.markShape($0) == .observed }
+        let explicit = point.id.hasPrefix("book-") ? point.id : nil
+        let target = SurveyMarkLayer.defaultTarget(
+            catalog: catalog,
+            book: book,
+            name: point.name,
+            explicitBookID: explicit
+        ) ?? point
+        if target.id.hasPrefix("book-"), let entry = basicPoints().first(where: { $0.name == target.name }) {
             aimBasic(entry)
         } else {
             aimBasic(
-                name: point.name,
-                latitude: String(point.latitudeDegrees),
-                longitude: String(point.longitudeDegrees),
+                name: target.name,
+                latitude: String(target.latitudeDegrees),
+                longitude: String(target.longitudeDegrees),
                 height: ""
             )
         }
@@ -3686,7 +3704,7 @@ final class FieldModel: ObservableObject {
 
     func acceptSheetZone(_ zone: Int) {
         guard let pending = pendingSheet, (1...19).contains(zone) else { return }
-        stageForPlacement(pending, zone: zone)
+        stageForPlacement(pending, zone: zone, source: .chosen)
     }
 
     func placeImportedSheet() {
@@ -3707,7 +3725,12 @@ final class FieldModel: ObservableObject {
     }
 
     func acceptBookZone(_ zone: Int) {
-        guard let pending = pendingBook, (1...19).contains(zone) else { return }
+        guard (1...19).contains(zone) else { return }
+        guard let pending = pendingBook else {
+            bookZoneChoices = []
+            chooseCoordinateZone(zone)
+            return
+        }
         trustedZone = zone
         bookZoneChoices = []
         pendingBook = nil
@@ -3770,16 +3793,18 @@ final class FieldModel: ObservableObject {
                 return
             }
             trustedZone = zone
+            let source: ZoneSource = meta?.zone != nil ? .epsg : .automatic
             stageForPlacement(
                 PendingDrawingSheet(data: data, fileName: fileName, document: document, kind: kind, axis: axis, books: books),
-                zone: zone
+                zone: zone,
+                source: source
             )
         }
     }
 
-    private func stageForPlacement(_ pending: PendingDrawingSheet, zone: Int) {
+    private func stageForPlacement(_ pending: PendingDrawingSheet, zone: Int, source: ZoneSource = .automatic) {
         pendingSheet = pending
-        applyExplicitZone(zone)
+        applyExplicitZone(zone, source: source)
         canPlaceOnSite = true
         sheetUsesCoordinates = true
         sheetZoneChoices = []
@@ -3873,7 +3898,7 @@ final class FieldModel: ObservableObject {
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
             if adoptZone {
-                applyExplicitZone(zone)
+                applyExplicitZone(zone, source: drawing.project?.zoneSource ?? .automatic)
             }
             basicRevision += 1
             showSurveyMarks(entries)
@@ -4478,13 +4503,24 @@ final class FieldModel: ObservableObject {
                     noteCoordinate("0行です。")
                     return
                 }
-                if let zone = PlaneZoneCatalog.centroidZone(
+                let declared = ControlCSVZone.declaredZone(in: text)
+                let decision = ControlCSVZone.decide(
                     latitudes: points.map(\.latitudeDegrees),
-                    longitudes: points.map(\.longitudeDegrees)
-                ) {
-                    applyExplicitZone(zone)
+                    longitudes: points.map(\.longitudeDegrees),
+                    epsg: declared.epsg,
+                    zoneColumn: declared.zone
+                )
+                if let zone = decision.zone, let source = decision.source {
+                    applyExplicitZone(zone, source: source)
                 }
                 adoptControlCatalog(points, data: data)
+                if decision.zone == nil {
+                    bookZoneChoices = decision.candidates
+                    let note = decision.note ?? "系を選んでください。"
+                    bookNote = note
+                    exportMessage = note
+                    coordinateMessage = note
+                }
             } catch let error as ControlPointError {
                 switch error {
                 case let .missingColumn(name):
