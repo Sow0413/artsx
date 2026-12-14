@@ -2682,6 +2682,7 @@ final class FieldModel: ObservableObject {
            let match = pairs.first(where: { $0.0 == name }),
            let other = projects.first(where: { $0.name == match.1 }) {
             drawing.select(other)
+            switchNote = other.name
             return
         }
         guard let current = drawing.project, let index = projects.firstIndex(where: { $0.id == current.id }) else {
@@ -2701,8 +2702,7 @@ final class FieldModel: ObservableObject {
     private func adoptSavedZone() {
         if let zone = drawing.project?.zone {
             trustedZone = zone
-            let source = drawing.project?.zoneSource
-            zoneIsExplicit = source == .chosen || source == .epsg || source == .prefecture
+            zoneIsExplicit = true
         } else {
             trustedZone = nil
             zoneIsExplicit = false
@@ -2824,7 +2824,7 @@ final class FieldModel: ObservableObject {
 
     private func applyExplicitZone(_ zone: Int, source: ZoneSource = .chosen) {
         trustedZone = zone
-        zoneIsExplicit = source == .chosen || source == .epsg || source == .prefecture
+        zoneIsExplicit = true
         drawing.noteCommittedZone(zone, source: source)
     }
 
@@ -3712,6 +3712,7 @@ final class FieldModel: ObservableObject {
             failSheet("置く図面がありません。先に図面を読んでください。")
             return
         }
+        drawing.noteCommittedZone(zone, source: .chosen)
         let books = pending.books
         let census = pending.document.importCensus
         pendingSheet = nil

@@ -502,6 +502,15 @@ struct MapTabView: View {
                 Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
                     .font(SurveyType(16, .heavy))
                     .accessibilityIdentifier("site-name")
+                if !field.bookZoneChoices.isEmpty {
+                    HStack {
+                        ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
+                            Button("\(zone)系") { field.acceptBookZone(zone) }
+                                .accessibilityIdentifier("coord-zone-\(zone)")
+                        }
+                    }
+                    .font(SurveyType(15, .heavy))
+                }
                 if let conflict = field.drawing.zoneConflict {
                     Text(conflict)
                         .font(SurveyType(15, .heavy))

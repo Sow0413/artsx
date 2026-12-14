@@ -1209,7 +1209,7 @@ final class ControlMarkerView: MKAnnotationView {
         nameLabel.sizeToFit()
         isAccessibilityElement = true
         accessibilityLabel = observed ? "観測点 \(title)" : title
-        accessibilityIdentifier = observed ? "survey-mark-obs-\(title)" : "survey-mark-\(title)"
+        accessibilityIdentifier = "survey-mark-\(title)"
         let triangleSide: CGFloat = 22
         let height: CGFloat = 44
         let width = max(44, triangleSide + 6 + nameLabel.bounds.width)
