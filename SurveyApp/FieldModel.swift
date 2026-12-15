@@ -167,6 +167,9 @@ final class FieldModel: ObservableObject {
     private var heldSidecarData: Data?
     private var trustedZone: Int?
     private var trustedZoneSource: ZoneSource?
+    private var sheetZoneCandidate: Int?
+    private var sheetZoneSource: ZoneSource?
+    var sheetZonePending: Bool { pendingSheet?.declaredZone != nil && drawing.zoneConflict != nil }
     private var pendingSheet: PendingDrawingSheet?
     private var pendingBook: (data: Data, filename: String)?
 
@@ -177,6 +180,8 @@ final class FieldModel: ObservableObject {
         var kind: String
         var axis: DrawingAxis
         var books: [(Data, String)]
+        var declaredZone: Int?
+        var declaredSource: ZoneSource?
     }
     @Published var scaleMessage: String?
     @Published var localizeMessage: String?
@@ -3708,10 +3713,13 @@ final class FieldModel: ObservableObject {
 
     func holdSidecar(_ data: Data) {
         heldSidecarData = data
-        if let sidecar = DrawingSidecar.load(data), let zone = sidecar.zone {
-            trustedZone = zone
-            sheetMessage = "\(zone)系（EPSG \(sidecar.epsg)）を覚えました。図面を選んでください。"
-        }
+        guard let sidecar = DrawingSidecar.load(data), let zone = sidecar.zone else { return }
+        let held = SheetZoneGate.hold(trustedZone: trustedZone, trustedSource: trustedZoneSource, sidecarZone: zone)
+        trustedZone = held.trustedZone
+        trustedZoneSource = held.trustedSource
+        sheetZoneCandidate = held.candidateZone
+        sheetZoneSource = held.candidateSource
+        sheetMessage = "\(zone)系（EPSG \(sidecar.epsg)）を覚えました。図面を選んでください。"
     }
 
     func acceptSheetZone(_ zone: Int) {
@@ -3724,29 +3732,76 @@ final class FieldModel: ObservableObject {
             failSheet("置く図面がありません。先に図面を読んでください。")
             return
         }
-        let zone = trustedZone ?? drawing.zone
-        let source = SiteZoneFlow.placeSource(trusted: trustedZoneSource)
-        let applied = drawing.noteCommittedZone(zone, source: source)
-        if applied {
-            trustedZone = zone
-            trustedZoneSource = source
-            zoneIsExplicit = SiteZoneFlow.looksConfirmed(source)
+        let declared = pending.declaredZone ?? sheetZoneCandidate
+        let declaredSource = pending.declaredSource ?? sheetZoneSource
+        let decision = SheetZoneGate.place(
+            siteZone: drawing.zone,
+            siteSource: drawing.project?.zoneSource,
+            trustedZone: trustedZone,
+            trustedSource: trustedZoneSource,
+            declaredZone: declared,
+            declaredSource: declaredSource
+        )
+        guard decision.placed else {
+            canPlaceOnSite = false
+            if let notice = decision.notice {
+                drawing.presentZoneConflict(notice)
+                sheetMessage = notice
+            }
+            return
         }
-        let used = applied ? zone : drawing.zone
+        let zone = decision.zone
+        let source = decision.source ?? SiteZoneFlow.placeSource(trusted: trustedZoneSource)
+        let applied = drawing.noteCommittedZone(zone, source: source)
+        guard applied else {
+            canPlaceOnSite = false
+            if let notice = drawing.zoneConflict {
+                sheetMessage = notice
+            }
+            return
+        }
+        trustedZone = zone
+        trustedZoneSource = source
+        zoneIsExplicit = SiteZoneFlow.looksConfirmed(source)
         let books = pending.books
         let census = pending.document.importCensus
         pendingSheet = nil
         canPlaceOnSite = false
-        placeDrawing(pending, zone: used, axis: pending.axis)
+        placeDrawing(pending, zone: zone, axis: pending.axis)
         importBooks(books)
         frameMapToSurvey()
         if sheetUsesCoordinates {
-            var note = Self.placedNote(zone: used) + "\n" + census
-            if !applied, let conflict = drawing.zoneConflict {
-                note = conflict + "\n" + note
-            }
-            sheetMessage = note
+            sheetMessage = Self.placedNote(zone: zone) + "\n" + census
         }
+    }
+
+    func useDeclaredSheetZone() {
+        guard let pending = pendingSheet, let declared = pending.declaredZone else {
+            drawing.adoptAlignmentZone()
+            return
+        }
+        guard drawing.noteCommittedZone(declared, source: .chosen) else { return }
+        trustedZone = declared
+        trustedZoneSource = .chosen
+        zoneIsExplicit = true
+        drawing.clearZoneConflict()
+        let books = pending.books
+        let census = pending.document.importCensus
+        pendingSheet = nil
+        canPlaceOnSite = false
+        placeDrawing(pending, zone: declared, axis: pending.axis)
+        importBooks(books)
+        frameMapToSurvey()
+        if sheetUsesCoordinates {
+            sheetMessage = Self.placedNote(zone: declared) + "\n" + census
+        }
+    }
+
+    func declineDeclaredSheetZone() {
+        pendingSheet = nil
+        canPlaceOnSite = false
+        drawing.clearZoneConflict()
+        sheetMessage = "現場の系のままにします。図面は置いていません。"
     }
 
     func acceptBookZone(_ zone: Int) {
@@ -3826,8 +3881,29 @@ final class FieldModel: ObservableObject {
     }
 
     private func stageForPlacement(_ pending: PendingDrawingSheet, zone: Int, source: ZoneSource = .automatic) {
+        var pending = pending
+        pending.declaredZone = zone
+        pending.declaredSource = source
         pendingSheet = pending
         applyExplicitZone(zone, source: source)
+        let decision = SheetZoneGate.place(
+            siteZone: drawing.zone,
+            siteSource: drawing.project?.zoneSource,
+            trustedZone: trustedZone,
+            trustedSource: trustedZoneSource,
+            declaredZone: zone,
+            declaredSource: source
+        )
+        if !decision.placed {
+            canPlaceOnSite = false
+            sheetUsesCoordinates = true
+            sheetZoneChoices = []
+            if let notice = decision.notice {
+                drawing.presentZoneConflict(notice)
+                sheetMessage = notice
+            }
+            return
+        }
         canPlaceOnSite = true
         sheetUsesCoordinates = true
         sheetZoneChoices = []
@@ -4049,10 +4125,30 @@ final class FieldModel: ObservableObject {
         return (nil, nil)
     }
 
+    private func prepareEPSGClash(holdFirst: Bool) {
+        drawing.createProject(named: "五系")
+        _ = drawing.noteCommittedZone(5, source: .chosen)
+        trustedZone = 5
+        trustedZoneSource = .chosen
+        zoneIsExplicit = true
+        let meta = Data("{\"epsg\":6674,\"axis\":\"EN\",\"unit\":\"m\"}".utf8)
+        let dxf = Self.lineDXF(east: 1000, north: -250)
+        if holdFirst {
+            holdSidecar(meta)
+            importProjectSheet(data: dxf, fileName: "epsg6.dxf")
+        } else {
+            importProjectSheet(data: dxf, fileName: "epsg6.dxf", sidecar: meta)
+        }
+    }
+
     private func loadSceneIfRequested() {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-uitestScene"), args.indices.contains(index + 1) else { return }
         switch args[index + 1] {
+        case "epsg-hold":
+            prepareEPSGClash(holdFirst: true)
+        case "epsg-direct":
+            prepareEPSGClash(holdFirst: false)
         case "far":
             seedSite(
                 name: "遠方",

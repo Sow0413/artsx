@@ -903,6 +903,24 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertEqual(result, .completed, "\(name) が選ばれない")
     }
 
+    func testHeldEPSGMetaDoesNotReplaceAChosenZone() {
+        launchScene("epsg-hold")
+        let conflict = app.staticTexts["zone-conflict"]
+        XCTAssertTrue(conflict.waitForExistence(timeout: 15), "meta を先に選んでも系の知らせが無い")
+        XCTAssertTrue(conflict.label.contains("合わせは6系で作りました"))
+        XCTAssertTrue(conflict.label.contains("現場は5系"))
+        XCTAssertFalse(app.staticTexts["map-zone"].label == "6系")
+    }
+
+    func testRejectedEPSGSheetIsNotPlacedInTheSiteZone() {
+        launchScene("epsg-direct")
+        let conflict = app.staticTexts["zone-conflict"]
+        XCTAssertTrue(conflict.waitForExistence(timeout: 15), "EPSG を断ったあとに知らせが無い")
+        XCTAssertTrue(conflict.label.contains("合わせは6系で作りました"))
+        XCTAssertTrue(conflict.label.contains("現場は5系"))
+        XCTAssertNotEqual(app.staticTexts["map-zone"].label, "5系")
+    }
+
     func testFarObservedPointWithSite() {
         launchScene("far")
         let mark = app.descendants(matching: .any)["survey-mark-遠方点"]

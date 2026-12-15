@@ -520,9 +520,15 @@ struct MapTabView: View {
                         .background(SurveyColor.amberBackground)
                         .accessibilityIdentifier("zone-conflict")
                     HStack {
-                        Button("合わせの系を使う") { field.drawing.adoptAlignmentZone() }
+                        Button("合わせの系を使う") {
+                            if field.sheetZonePending { field.useDeclaredSheetZone() }
+                            else { field.drawing.adoptAlignmentZone() }
+                        }
                             .accessibilityIdentifier("use-alignment-zone")
-                        Button("現場の系のまま") { field.drawing.keepSiteZone() }
+                        Button("現場の系のまま") {
+                            if field.sheetZonePending { field.declineDeclaredSheetZone() }
+                            else { field.drawing.keepSiteZone() }
+                        }
                             .accessibilityIdentifier("keep-site-zone")
                     }
                     .font(SurveyType(15, .heavy))

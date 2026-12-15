@@ -545,11 +545,22 @@ final class DrawingSession: ObservableObject {
             message = notice
             return
         }
-        guard step.zone != zone, let decided = placement.decidedZone, step.zone == decided else { return }
-        if noteCommittedZone(decided, source: incoming), let axisChoice = placement.decidedAxis {
-            axis = axisChoice
-            project?.axis = axisChoice
+        let zoneWillChange = step.zone != zone && placement.decidedZone == step.zone
+        if zoneWillChange, let decided = placement.decidedZone {
+            _ = noteCommittedZone(decided, source: incoming)
+        }
+        let axisStep = SheetZoneGate.applyAxis(
+            current: axis,
+            decided: placement.decidedAxis,
+            zoneWillChange: zoneWillChange
+        )
+        if axisStep.axis != axis {
+            axis = axisStep.axis
+            project?.axis = axis
             persistProject()
+        }
+        if axisStep.shouldRefresh {
+            refresh()
         }
     }
 
@@ -1226,6 +1237,15 @@ final class DrawingSession: ObservableObject {
         pendingAlignment = nil
         zoneConflict = nil
         message = "現場の系のままにします。"
+    }
+
+    func presentZoneConflict(_ text: String) {
+        zoneConflict = text
+        message = text
+    }
+
+    func clearZoneConflict() {
+        zoneConflict = nil
     }
 
     /// 保存した配置を捨て、人が選び直したときだけ計算する。

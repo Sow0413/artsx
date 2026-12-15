@@ -159,6 +159,42 @@ final class CommanderFixTests: XCTestCase {
         XCTAssertEqual(SiteZoneFlow.resolved(nil), .automatic)
     }
 
+    func testHeldMetaDoesNotRewriteAChosenZoneAndARejectedEPSGSheetIsNotPlaced() {
+        let held = SheetZoneGate.hold(trustedZone: 5, trustedSource: .chosen, sidecarZone: 6)
+        XCTAssertEqual(held.trustedZone, 5)
+        XCTAssertEqual(held.trustedSource, .chosen)
+        XCTAssertEqual(held.candidateZone, 6)
+        XCTAssertEqual(held.candidateSource, .epsg)
+        let afterHold = SheetZoneGate.place(
+            siteZone: 5,
+            siteSource: .chosen,
+            trustedZone: held.trustedZone,
+            trustedSource: held.trustedSource,
+            declaredZone: held.candidateZone,
+            declaredSource: held.candidateSource
+        )
+        XCTAssertFalse(afterHold.placed)
+        XCTAssertEqual(afterHold.trustedZone, 5)
+        XCTAssertEqual(afterHold.notice, "合わせは6系で作りました。現場は5系になっています。")
+        let direct = SheetZoneGate.place(
+            siteZone: 5,
+            siteSource: .chosen,
+            trustedZone: 5,
+            trustedSource: .chosen,
+            declaredZone: 6,
+            declaredSource: .epsg
+        )
+        XCTAssertFalse(direct.placed)
+        XCTAssertNotEqual(direct.zone, 5)
+        XCTAssertEqual(direct.notice, "合わせは6系で作りました。現場は5系になっています。")
+    }
+
+    func testAxisIsAppliedWhenTheZoneStaysAndTheMapIsRedrawn() {
+        let step = SheetZoneGate.applyAxis(current: .cadEastNorth, decided: .surveyNorthEast, zoneWillChange: false)
+        XCTAssertEqual(step.axis, .surveyNorthEast)
+        XCTAssertTrue(step.shouldRefresh)
+    }
+
     func testAutomaticZoneYieldsToPrefectureButAChosenZoneDoesNot() {
         XCTAssertTrue(ZoneLock.allows(.prefecture, over: .automatic))
         XCTAssertTrue(ZoneLock.allows(.epsg, over: .automatic))

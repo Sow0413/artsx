@@ -281,6 +281,110 @@ public enum SiteZoneFlow {
     }
 }
 
+public struct SheetHold: Equatable, Sendable {
+    public var trustedZone: Int?
+    public var trustedSource: ZoneSource?
+    public var candidateZone: Int?
+    public var candidateSource: ZoneSource?
+
+    public init(trustedZone: Int?, trustedSource: ZoneSource?, candidateZone: Int?, candidateSource: ZoneSource?) {
+        self.trustedZone = trustedZone
+        self.trustedSource = trustedSource
+        self.candidateZone = candidateZone
+        self.candidateSource = candidateSource
+    }
+}
+
+public struct SheetPlace: Equatable, Sendable {
+    public var placed: Bool
+    public var zone: Int
+    public var source: ZoneSource?
+    public var trustedZone: Int?
+    public var trustedSource: ZoneSource?
+    public var notice: String?
+
+    public init(placed: Bool, zone: Int, source: ZoneSource?, trustedZone: Int?, trustedSource: ZoneSource?, notice: String?) {
+        self.placed = placed
+        self.zone = zone
+        self.source = source
+        self.trustedZone = trustedZone
+        self.trustedSource = trustedSource
+        self.notice = notice
+    }
+}
+
+public struct AxisStep: Equatable, Sendable {
+    public var axis: DrawingAxis
+    public var shouldRefresh: Bool
+
+    public init(axis: DrawingAxis, shouldRefresh: Bool) {
+        self.axis = axis
+        self.shouldRefresh = shouldRefresh
+    }
+}
+
+public enum SheetZoneGate {
+    /// meta の系は候補だけ。trustedZone は書かない。
+    public static func hold(trustedZone: Int?, trustedSource: ZoneSource?, sidecarZone: Int?) -> SheetHold {
+        SheetHold(
+            trustedZone: trustedZone,
+            trustedSource: trustedSource,
+            candidateZone: sidecarZone,
+            candidateSource: sidecarZone == nil ? nil : .epsg
+        )
+    }
+
+    /// 図面が宣言した系と現場の系が違うときは置かない。
+    public static func place(
+        siteZone: Int,
+        siteSource: ZoneSource?,
+        trustedZone: Int?,
+        trustedSource: ZoneSource?,
+        declaredZone: Int?,
+        declaredSource: ZoneSource?
+    ) -> SheetPlace {
+        if let declaredZone, declaredZone != siteZone {
+            return SheetPlace(
+                placed: false,
+                zone: declaredZone,
+                source: siteSource,
+                trustedZone: trustedZone,
+                trustedSource: trustedSource,
+                notice: ZoneConflict.notice(alignmentZone: declaredZone, projectZone: siteZone)
+            )
+        }
+        let zone = trustedZone ?? siteZone
+        let source = SiteZoneFlow.placeSource(trusted: trustedSource)
+        guard ZoneLock.allows(source, over: SiteZoneFlow.resolved(siteSource)) else {
+            return SheetPlace(
+                placed: false,
+                zone: siteZone,
+                source: siteSource,
+                trustedZone: trustedZone,
+                trustedSource: trustedSource,
+                notice: ZoneConflict.notice(alignmentZone: zone, projectZone: siteZone)
+            )
+        }
+        return SheetPlace(
+            placed: true,
+            zone: zone,
+            source: source,
+            trustedZone: zone,
+            trustedSource: source,
+            notice: nil
+        )
+    }
+
+    /// 軸は系が変わらなくても入れる。入れたら描き直す。
+    public static func applyAxis(current: DrawingAxis, decided: DrawingAxis?, zoneWillChange: Bool) -> AxisStep {
+        _ = zoneWillChange
+        guard let decided, decided != current else {
+            return AxisStep(axis: current, shouldRefresh: false)
+        }
+        return AxisStep(axis: decided, shouldRefresh: true)
+    }
+}
+
 public enum AlignmentRefit {
     /// 固定中でも、残差の数が対応点と違うときは今の対応点から計算し直す。
     public static func fit(
