@@ -514,7 +514,10 @@ struct MapTabView: View {
                 if let conflict = field.drawing.zoneConflict {
                     Text(conflict)
                         .font(SurveyType(15, .heavy))
-                        .foregroundStyle(SurveyColor.amber)
+                        .foregroundStyle(SurveyColor.text)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(SurveyColor.amberBackground)
                         .accessibilityIdentifier("zone-conflict")
                     HStack {
                         Button("合わせの系を使う") { field.drawing.adoptAlignmentZone() }

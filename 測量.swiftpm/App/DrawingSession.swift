@@ -89,6 +89,8 @@ final class DrawingSession: ObservableObject {
     private var placementFrozen = false
     /// 系の食い違いで、まだ適用していない合わせ。
     private var pendingAlignment: AlignmentRecord?
+    /// いまの fit を計算した系。保存は、現場の系と一致するときだけ。
+    private var fitZone: Int?
     /// 地図への重ねが更新されたとき。試験の画面合わせだけが使う。
     var onMapPaths: (() -> Void)?
     /// 読めなかったとき。渡す文は、利用者に出す一文。
@@ -438,17 +440,35 @@ final class DrawingSession: ObservableObject {
 
     /// 選んだ系をプロジェクトに残す。再描画は、図面が既にあるときだけ。
     /// 自動や都道府県は、人が選んだ系と meta の EPSG を上書きしない。
-    func noteCommittedZone(_ number: Int, source: ZoneSource = .chosen) {
-        guard PlaneRectangular.zone(number) != nil else { return }
-        guard ZoneLock.allows(source, over: project?.zoneSource) else { return }
+    /// 固定した合わせと系が違うときは知らせて、系も合わせも変えない。
+    @discardableResult
+    func noteCommittedZone(_ number: Int, source: ZoneSource = .chosen) -> Bool {
+        guard PlaneRectangular.zone(number) != nil else { return false }
+        let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+        let step = SiteZoneFlow.changeZone(
+            zone: zone,
+            source: project?.zoneSource,
+            alignmentZone: recordZone,
+            alignmentApplied: placementFrozen && recordZone != nil,
+            requested: number,
+            requestedSource: source
+        )
+        if let notice = step.notice {
+            zoneConflict = notice
+            message = notice
+            return false
+        }
+        guard step.zone == number else { return false }
         let changed = zone != number
         zone = number
         project?.zone = number
-        project?.zoneSource = source
+        project?.zoneSource = step.source ?? source
+        if changed { fitZone = number }
         persistProject()
         if changed, document != nil {
             refresh()
         }
+        return true
     }
 
     func setPrefecture(_ raw: String?, latitude: Double?, longitude: Double?) {
@@ -472,11 +492,23 @@ final class DrawingSession: ObservableObject {
                 placementNote = record.decidesZone
                     ? "\(record.name)は\(record.zones[0])系です。"
                     : "\(record.name)は\(record.zones.map { "\($0)系" }.joined(separator: "・"))です。"
-                if record.decidesZone, let decided = record.zones.first, ZoneLock.allows(.prefecture, over: project?.zoneSource) {
-                    zone = decided
-                    project?.zone = decided
-                    project?.zoneSource = .prefecture
-                    persistProject()
+                if record.decidesZone, let decided = record.zones.first {
+                    let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+                    let step = SiteZoneFlow.refreshZone(
+                        override: overrideZone,
+                        zone: zone,
+                        source: project?.zoneSource,
+                        alignmentZone: recordZone,
+                        alignmentApplied: placementFrozen && recordZone != nil,
+                        decidedZone: decided,
+                        decidedSource: .prefecture
+                    )
+                    if let notice = step.notice {
+                        zoneConflict = notice
+                        message = notice
+                    } else if step.zone != zone {
+                        _ = noteCommittedZone(step.zone, source: .prefecture)
+                    }
                 }
             }
             return
@@ -492,25 +524,33 @@ final class DrawingSession: ObservableObject {
         if !choices.contains(zone) { choices.append(zone) }
         zoneChoices = choices.sorted()
         placementNote = placement.note
-        guard overrideZone else { return }
         let incoming: ZoneSource = {
             if let name = project?.prefecture, PlaneZoneCatalog.named(name)?.decidesZone == true {
                 return .prefecture
             }
             return .automatic
         }()
-        guard ZoneLock.allows(incoming, over: project?.zoneSource) else { return }
-        if let decided = placement.decidedZone, PlaneRectangular.zone(decided) != nil {
-            zone = decided
-            project?.zone = decided
-            project?.zoneSource = incoming
+        let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+        let step = SiteZoneFlow.refreshZone(
+            override: overrideZone,
+            zone: zone,
+            source: project?.zoneSource,
+            alignmentZone: recordZone,
+            alignmentApplied: placementFrozen && recordZone != nil,
+            decidedZone: placement.decidedZone,
+            decidedSource: incoming
+        )
+        if let notice = step.notice {
+            zoneConflict = notice
+            message = notice
+            return
         }
-        if let decided = placement.decidedAxis {
-            axis = decided
-            project?.axis = decided
+        guard step.zone != zone, let decided = placement.decidedZone, step.zone == decided else { return }
+        if noteCommittedZone(decided, source: incoming), let axisChoice = placement.decidedAxis {
+            axis = axisChoice
+            project?.axis = axisChoice
+            persistProject()
         }
-        persistProject()
-        refresh()
     }
 
     func setAxis(_ next: DrawingAxis) {
@@ -1109,10 +1149,17 @@ final class DrawingSession: ObservableObject {
             message = "先に図面を読み込んでください。"
             return
         }
-        guard let fit, AlignmentSaveGate.allows(residualCount: fit.residualsMeters.count, pairCount: pairs.count) else {
-            message = pairs.count < 2
-                ? "対応は2組以上にしてください。"
-                : "対応点と残差が一致しないので、保存しません。合わせ直してください。"
+        guard let fit, AlignmentSaveGate.allows(
+            residualCount: fit.residualsMeters.count,
+            pairCount: pairs.count,
+            fitZone: fitZone ?? zone,
+            siteZone: zone
+        ) else {
+            message = (fitZone ?? zone) != zone
+                ? "合わせは\(fitZone ?? zone)系で作りました。現場は\(zone)系になっています。"
+                : (pairs.count < 2
+                    ? "対応は2組以上にしてください。"
+                    : "対応点と残差が一致しないので、保存しません。合わせ直してください。")
             return
         }
         let accuracy = AlignmentAccuracy.decide(pairs.map(\.kind))
@@ -1412,6 +1459,7 @@ final class DrawingSession: ObservableObject {
             rmsMeters: record.rmsMeters
         )
         project?.lastAlignmentID = record.id
+        fitZone = record.zone
     }
 
     /// 対応点を足す・外す・縮尺固定を変えたら、保存した変換を捨てて計算し直す。
@@ -1443,6 +1491,9 @@ final class DrawingSession: ObservableObject {
             zone: zone,
             lockScale: lockScale
         )
+        if !placementFrozen, fit != nil {
+            fitZone = zone
+        }
         suggestion = pairs.isEmpty ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
             (drawingX: $0.drawingX, drawingY: $0.drawingY, latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees)
         })

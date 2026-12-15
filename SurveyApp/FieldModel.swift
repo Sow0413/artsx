@@ -166,6 +166,7 @@ final class FieldModel: ObservableObject {
     private var uiTestDrawingStep = 0
     private var heldSidecarData: Data?
     private var trustedZone: Int?
+    private var trustedZoneSource: ZoneSource?
     private var pendingSheet: PendingDrawingSheet?
     private var pendingBook: (data: Data, filename: String)?
 
@@ -2702,9 +2703,11 @@ final class FieldModel: ObservableObject {
     private func adoptSavedZone() {
         if let zone = drawing.project?.zone {
             trustedZone = zone
-            zoneIsExplicit = true
+            trustedZoneSource = SiteZoneFlow.resolved(drawing.project?.zoneSource)
+            zoneIsExplicit = SiteZoneFlow.looksConfirmed(drawing.project?.zoneSource)
         } else {
             trustedZone = nil
+            trustedZoneSource = nil
             zoneIsExplicit = false
         }
     }
@@ -2823,17 +2826,26 @@ final class FieldModel: ObservableObject {
     }
 
     private func applyExplicitZone(_ zone: Int, source: ZoneSource = .chosen) {
+        let step = SiteZoneFlow.applyExplicit(
+            siteZone: drawing.zone,
+            siteSource: drawing.project?.zoneSource,
+            trustedZone: trustedZone,
+            requested: zone,
+            source: source
+        )
+        guard step.zone == zone, step.trustedZone == zone else { return }
+        guard drawing.noteCommittedZone(zone, source: source) else { return }
         trustedZone = zone
-        zoneIsExplicit = true
-        drawing.noteCommittedZone(zone, source: source)
+        trustedZoneSource = source
+        zoneIsExplicit = SiteZoneFlow.looksConfirmed(source)
     }
 
     var sameNameOffsetLine: String? {
         guard let selected = selectedControlPoint else { return nil }
         let marks = mapMarks()
-        guard let other = marks.first(where: { $0.name == selected.name && $0.id != selected.id }) else { return nil }
-        let control = selected.id.hasPrefix("book-") ? other : selected
-        let observed = selected.id.hasPrefix("book-") ? selected : other
+        guard let other = SurveyMarkLayer.offsetPartner(of: selected, among: marks) else { return nil }
+        let control = SurveyMarkLayer.markShape(selected) == .control ? selected : other
+        let observed = SurveyMarkLayer.markShape(selected) == .observed ? selected : other
         return SurveyMarkLayer.sameNameOffset(control: control, observed: observed, zone: drawing.zone)?.line
     }
 
@@ -3708,20 +3720,32 @@ final class FieldModel: ObservableObject {
     }
 
     func placeImportedSheet() {
-        guard let pending = pendingSheet, let zone = trustedZone else {
+        guard let pending = pendingSheet else {
             failSheet("置く図面がありません。先に図面を読んでください。")
             return
         }
-        drawing.noteCommittedZone(zone, source: .chosen)
+        let zone = trustedZone ?? drawing.zone
+        let source = SiteZoneFlow.placeSource(trusted: trustedZoneSource)
+        let applied = drawing.noteCommittedZone(zone, source: source)
+        if applied {
+            trustedZone = zone
+            trustedZoneSource = source
+            zoneIsExplicit = SiteZoneFlow.looksConfirmed(source)
+        }
+        let used = applied ? zone : drawing.zone
         let books = pending.books
         let census = pending.document.importCensus
         pendingSheet = nil
         canPlaceOnSite = false
-        placeDrawing(pending, zone: zone, axis: pending.axis)
+        placeDrawing(pending, zone: used, axis: pending.axis)
         importBooks(books)
         frameMapToSurvey()
         if sheetUsesCoordinates {
-            sheetMessage = Self.placedNote(zone: zone) + "\n" + census
+            var note = Self.placedNote(zone: used) + "\n" + census
+            if !applied, let conflict = drawing.zoneConflict {
+                note = conflict + "\n" + note
+            }
+            sheetMessage = note
         }
     }
 
@@ -3732,10 +3756,9 @@ final class FieldModel: ObservableObject {
             chooseCoordinateZone(zone)
             return
         }
-        trustedZone = zone
         bookZoneChoices = []
         pendingBook = nil
-        commitPlaneBook(pending.data, filename: pending.filename, zone: zone, adoptZone: true)
+        commitPlaneBook(pending.data, filename: pending.filename, zone: zone, adoptZone: true, source: .chosen)
     }
 
     private func finishDrawingSheet(
@@ -3793,7 +3816,6 @@ final class FieldModel: ObservableObject {
                 sheetMessage = "系を選んでください。"
                 return
             }
-            trustedZone = zone
             let source: ZoneSource = meta?.zone != nil ? .epsg : .automatic
             stageForPlacement(
                 PendingDrawingSheet(data: data, fileName: fileName, document: document, kind: kind, axis: axis, books: books),
@@ -3889,7 +3911,7 @@ final class FieldModel: ObservableObject {
         }
     }
 
-    private func commitPlaneBook(_ data: Data, filename: String, zone: Int, adoptZone: Bool) {
+    private func commitPlaneBook(_ data: Data, filename: String, zone: Int, adoptZone: Bool, source: ZoneSource = .automatic) {
         guard let project = drawing.project else { return }
         let entries = CoordinateExchange.parse(data: data, filename: filename, zone: zone)
         guard !entries.isEmpty else {
@@ -3899,7 +3921,11 @@ final class FieldModel: ObservableObject {
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
             if adoptZone {
-                applyExplicitZone(zone, source: drawing.project?.zoneSource ?? .automatic)
+                let chosen = source == .chosen
+                applyExplicitZone(
+                    zone,
+                    source: SiteZoneFlow.planeBookSource(personChose: chosen, current: chosen ? nil : source)
+                )
             }
             basicRevision += 1
             showSurveyMarks(entries)
@@ -4543,7 +4569,13 @@ final class FieldModel: ObservableObject {
             return
         }
         if let trustedZone {
-            commitPlaneBook(data, filename: filename, zone: trustedZone, adoptZone: true)
+            commitPlaneBook(
+                data,
+                filename: filename,
+                zone: trustedZone,
+                adoptZone: true,
+                source: trustedZoneSource ?? SiteZoneFlow.resolved(drawing.project?.zoneSource)
+            )
             return
         }
         let here = placementSample()

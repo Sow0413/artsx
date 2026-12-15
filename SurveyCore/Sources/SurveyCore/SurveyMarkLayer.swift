@@ -32,6 +32,23 @@ public enum SurveyMarkLayer {
         return catalog.first { $0.name == name } ?? book.first { $0.name == name }
     }
 
+    /// 較差の相手は反対の種類。候補が複数なら、選んだ点に一番近いもの。
+    public static func offsetPartner(of selected: ControlPoint, among marks: [ControlPoint]) -> ControlPoint? {
+        let wanted: MarkShape = markShape(selected) == .observed ? .control : .observed
+        let candidates = marks.filter {
+            $0.name == selected.name && $0.id != selected.id && markShape($0) == wanted
+        }
+        return candidates.min { lhs, rhs in
+            separation(selected, lhs) < separation(selected, rhs)
+        }
+    }
+
+    private static func separation(_ left: ControlPoint, _ right: ControlPoint) -> Double {
+        let north = left.latitudeDegrees - right.latitudeDegrees
+        let east = left.longitudeDegrees - right.longitudeDegrees
+        return north * north + east * east
+    }
+
     /// 同名の較差。平面は現場の系。観測から基準を引く。
     public static func sameNameOffset(control: ControlPoint, observed: ControlPoint, zone: Int) -> SameNameOffset? {
         guard control.name == observed.name, !control.name.isEmpty else { return nil }
@@ -47,15 +64,22 @@ public enum SurveyMarkLayer {
         let deltaNorth = observedPlane.northingMeters - controlPlane.northingMeters
         let deltaEast = observedPlane.eastingMeters - controlPlane.eastingMeters
         let deltaHeight: Double?
+        var heightNote: String?
         if let controlHeight = control.heightMeters, let observedHeight = observed.heightMeters,
-           controlHeight.isFinite, observedHeight.isFinite {
+           controlHeight.isFinite, observedHeight.isFinite,
+           control.heightKind == observed.heightKind, control.heightKind != .unspecified {
             deltaHeight = observedHeight - controlHeight
+        } else if control.heightMeters != nil || observed.heightMeters != nil || control.ellipsoidalHeightMeters != nil || observed.ellipsoidalHeightMeters != nil {
+            deltaHeight = nil
+            heightNote = "ΔHは高さの種類が違うので出していません"
         } else {
             deltaHeight = nil
         }
         var line = String(format: "ΔN %+.3f　ΔE %+.3f", deltaNorth, deltaEast)
         if let deltaHeight {
             line += String(format: "　ΔH %+.3f", deltaHeight)
+        } else if let heightNote {
+            line += "　" + heightNote
         }
         return SameNameOffset(
             deltaNorthMeters: deltaNorth,
@@ -73,9 +97,11 @@ public enum SurveyMarkLayer {
                 kind: entry.kind ?? "測点",
                 latitudeDegrees: entry.latitudeDegrees,
                 longitudeDegrees: entry.longitudeDegrees,
-                heightMeters: nil,
+                heightMeters: entry.orthometricHeightMeters,
                 ellipsoidalHeightMeters: entry.ellipsoidalHeightMeters,
-                heightKind: entry.ellipsoidalHeightMeters == nil ? .unspecified : .ellipsoidal,
+                heightKind: entry.orthometricHeightMeters != nil
+                    ? .orthometric
+                    : (entry.ellipsoidalHeightMeters == nil ? .unspecified : .ellipsoidal),
                 sourceNote: entry.source ?? ""
             )
         }
@@ -84,16 +110,20 @@ public enum SurveyMarkLayer {
     /// 基準点と観測点は、出どころと名前の id で両方残す。
     public static func forMap(catalog: [ControlPoint], book: [ControlPoint]) -> [ControlPoint] {
         var byID: [String: ControlPoint] = [:]
-        for point in catalog where !point.id.isEmpty {
-            byID[point.id] = point
+        for (index, point) in catalog.enumerated() {
+            byID[mapKey(point, fallback: "catalog-\(index)")] = point
         }
-        for point in book where !point.id.isEmpty {
-            byID[point.id] = point
+        for (index, point) in book.enumerated() {
+            byID[mapKey(point, fallback: "book-\(index)-\(point.name)")] = point
         }
         return byID.values.sorted { lhs, rhs in
             if lhs.name == rhs.name { return lhs.id < rhs.id }
             return lhs.name < rhs.name
         }
+    }
+
+    private static func mapKey(_ point: ControlPoint, fallback: String) -> String {
+        point.id.isEmpty ? fallback : point.id
     }
 
     /// 現場があるときは距離で落とさない。現場が無いときだけ、現在地から 50km 以内。

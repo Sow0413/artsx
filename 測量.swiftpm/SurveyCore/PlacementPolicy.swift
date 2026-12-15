@@ -152,6 +152,133 @@ public enum AlignmentSaveGate {
     public static func allows(residualCount: Int, pairCount: Int) -> Bool {
         pairCount >= 2 && residualCount == pairCount
     }
+
+    /// 数に加え、計算した系と現場の系が同じときだけ保存する。
+    public static func allows(residualCount: Int, pairCount: Int, fitZone: Int, siteZone: Int) -> Bool {
+        allows(residualCount: residualCount, pairCount: pairCount) && fitZone == siteZone
+    }
+}
+
+public struct ZoneStep: Equatable, Sendable {
+    public var zone: Int
+    public var source: ZoneSource?
+    public var trustedZone: Int?
+    public var alignmentApplied: Bool
+    public var notice: String?
+
+    public init(zone: Int, source: ZoneSource?, trustedZone: Int?, alignmentApplied: Bool, notice: String?) {
+        self.zone = zone
+        self.source = source
+        self.trustedZone = trustedZone
+        self.alignmentApplied = alignmentApplied
+        self.notice = notice
+    }
+}
+
+public enum SiteZoneFlow {
+    public static func resolved(_ source: ZoneSource?) -> ZoneSource {
+        source ?? .automatic
+    }
+
+    /// 自動と、出どころの無い古い現場は仮。人が選んだ系・EPSG・都道府県は確定に見せる。
+    public static func looksConfirmed(_ source: ZoneSource?) -> Bool {
+        switch resolved(source) {
+        case .automatic: return false
+        case .chosen, .epsg, .prefecture: return true
+        }
+    }
+
+    /// 置くときは、覚えた系の出どころをそのまま渡す。空なら自動。
+    public static func placeSource(trusted: ZoneSource?) -> ZoneSource {
+        resolved(trusted)
+    }
+
+    public static func placeSheet(siteZone: Int, siteSource: ZoneSource?, trustedZone: Int, trustedSource: ZoneSource?) -> ZoneStep {
+        let source = placeSource(trusted: trustedSource)
+        guard ZoneLock.allows(source, over: resolved(siteSource)) else {
+            return ZoneStep(zone: siteZone, source: siteSource, trustedZone: siteZone, alignmentApplied: false, notice: nil)
+        }
+        return ZoneStep(zone: trustedZone, source: source, trustedZone: trustedZone, alignmentApplied: false, notice: nil)
+    }
+
+    /// 錠で拒まれたときは trustedZone も現場の系も動かさない。
+    public static func applyExplicit(
+        siteZone: Int,
+        siteSource: ZoneSource?,
+        trustedZone: Int?,
+        requested: Int,
+        source: ZoneSource
+    ) -> ZoneStep {
+        let step = changeZone(
+            zone: siteZone,
+            source: siteSource,
+            alignmentZone: nil,
+            alignmentApplied: false,
+            requested: requested,
+            requestedSource: source
+        )
+        let trusted = step.zone == requested ? requested : trustedZone
+        return ZoneStep(
+            zone: step.zone,
+            source: step.source,
+            trustedZone: trusted,
+            alignmentApplied: step.alignmentApplied,
+            notice: step.notice
+        )
+    }
+
+    /// 固定した合わせと系が違うときは、知らせて系を変えない。合わせも外さない。
+    public static func changeZone(
+        zone: Int,
+        source: ZoneSource?,
+        alignmentZone: Int?,
+        alignmentApplied: Bool,
+        requested: Int,
+        requestedSource: ZoneSource
+    ) -> ZoneStep {
+        guard ZoneLock.allows(requestedSource, over: resolved(source)) else {
+            return ZoneStep(zone: zone, source: source, trustedZone: zone, alignmentApplied: alignmentApplied, notice: nil)
+        }
+        if alignmentApplied, let alignmentZone, alignmentZone != requested {
+            return ZoneStep(
+                zone: zone,
+                source: source,
+                trustedZone: zone,
+                alignmentApplied: true,
+                notice: ZoneConflict.notice(alignmentZone: alignmentZone, projectZone: requested)
+            )
+        }
+        return ZoneStep(zone: requested, source: requestedSource, trustedZone: requested, alignmentApplied: alignmentApplied, notice: nil)
+    }
+
+    /// override が false のときは系を書かない。書くときは合わせとの食い違いを知らせて止める。
+    public static func refreshZone(
+        override: Bool,
+        zone: Int,
+        source: ZoneSource?,
+        alignmentZone: Int?,
+        alignmentApplied: Bool,
+        decidedZone: Int?,
+        decidedSource: ZoneSource
+    ) -> ZoneStep {
+        guard override, let decidedZone else {
+            return ZoneStep(zone: zone, source: source, trustedZone: zone, alignmentApplied: alignmentApplied, notice: nil)
+        }
+        return changeZone(
+            zone: zone,
+            source: source,
+            alignmentZone: alignmentZone,
+            alignmentApplied: alignmentApplied,
+            requested: decidedZone,
+            requestedSource: decidedSource
+        )
+    }
+
+    /// 人がボタンで選んだ系は chosen。自動の判断は automatic。
+    public static func planeBookSource(personChose: Bool, current: ZoneSource?) -> ZoneSource {
+        if personChose { return .chosen }
+        return resolved(current)
+    }
 }
 
 public enum AlignmentRefit {

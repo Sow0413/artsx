@@ -915,6 +915,12 @@ final class MapResponsivenessTests: XCTestCase {
 
     func testNoSiteHidesFarPoint() {
         launchScene("open")
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが無い")
+        if !map.isSelected { map.tap() }
+        XCTAssertTrue(map.isSelected, "地図タブが前に出ていない")
+        let readout = app.staticTexts["site-readout"]
+        XCTAssertTrue(readout.waitForExistence(timeout: 12), "地図の現場表示が無い")
         let near = app.descendants(matching: .any)["survey-mark-近点"]
         XCTAssertTrue(near.waitForExistence(timeout: 12), "近い点が出ない")
         let far = app.descendants(matching: .any)["survey-mark-遠点"]

@@ -128,6 +128,40 @@ final class SurveyMarkLayerTests: XCTestCase {
         let offset = try XCTUnwrap(SurveyMarkLayer.sameNameOffset(control: control, observed: observed, zone: 5))
         XCTAssertTrue(offset.line.contains("ΔN"))
         XCTAssertTrue(offset.line.contains("ΔE"))
+        let withHeight = SurveyMarkLayer.marks(from: [
+            CoordinateBookEntry(
+                name: "dk01'",
+                latitudeDegrees: 34.691,
+                longitudeDegrees: 135.191,
+                ellipsoidalHeightMeters: 80,
+                orthometricHeightMeters: 43.2,
+                horizontalAccuracyMeters: 0.02,
+                verticalAccuracyMeters: 0.03,
+                satelliteCount: 12,
+                fixDurationSeconds: 8,
+                recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                kind: "観測",
+                source: "観測"
+            )
+        ])
+        let height = try XCTUnwrap(SurveyMarkLayer.sameNameOffset(control: control, observed: withHeight[0], zone: 5))
+        XCTAssertEqual(height.deltaHeightMeters ?? 0, 0.7, accuracy: 0.0001)
+        XCTAssertTrue(height.line.contains("ΔH"))
+    }
+
+    func testOffsetPartnerIsTheOtherKindNotAnotherControl() {
+        let west = ControlPoint(id: "west", name: "1", kind: "基準点", latitudeDegrees: 34.69, longitudeDegrees: 135.19, heightMeters: 10, heightKind: .orthometric)
+        let east = ControlPoint(id: "east", name: "1", kind: "基準点", latitudeDegrees: 43.0, longitudeDegrees: 141.0, heightMeters: 20, heightKind: .orthometric)
+        let observed = ControlPoint(id: "book-1", name: "1", kind: "観測", latitudeDegrees: 34.6904, longitudeDegrees: 135.1904, heightMeters: 10.2, heightKind: .orthometric)
+        let partner = SurveyMarkLayer.offsetPartner(of: west, among: [west, east, observed])
+        XCTAssertEqual(partner?.id, "book-1")
+    }
+
+    func testACatalogPointWithAnEmptyIDStaysOnTheMap() {
+        let blank = ControlPoint(id: "", name: "無名", kind: "基準点", latitudeDegrees: 34.69, longitudeDegrees: 135.19)
+        let drawn = SurveyMarkLayer.forMap(catalog: [blank], book: [])
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertEqual(drawn[0].name, "無名")
     }
 
     func testDistantCatalogPointsWithTheSameNameBothRemainWhenASiteIsSelected() {

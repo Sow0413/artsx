@@ -91,6 +91,74 @@ final class CommanderFixTests: XCTestCase {
         XCTAssertTrue(ZoneConflict.onSelect(projectZone: nil, alignmentZone: 5).usesAlignment)
     }
 
+    func testPlacingASheetKeepsAnAutomaticZoneAutomatic() {
+        let step = SiteZoneFlow.placeSheet(siteZone: 5, siteSource: .chosen, trustedZone: 6, trustedSource: .automatic)
+        XCTAssertEqual(step.zone, 5)
+        XCTAssertEqual(step.source, .chosen)
+        XCTAssertEqual(step.trustedZone, 5)
+        let open = SiteZoneFlow.placeSheet(siteZone: 9, siteSource: .automatic, trustedZone: 6, trustedSource: .automatic)
+        XCTAssertEqual(open.zone, 6)
+        XCTAssertEqual(open.source, .automatic)
+    }
+
+    func testRejectedZoneDoesNotMoveTheTrustedZone() {
+        let step = SiteZoneFlow.applyExplicit(
+            siteZone: 5,
+            siteSource: .chosen,
+            trustedZone: 5,
+            requested: 6,
+            source: .automatic
+        )
+        XCTAssertEqual(step.zone, 5)
+        XCTAssertEqual(step.source, .chosen)
+        XCTAssertEqual(step.trustedZone, 5)
+    }
+
+    func testChangingZoneWhileAnAlignmentIsFrozenIsNotApplied() {
+        let step = SiteZoneFlow.changeZone(
+            zone: 6,
+            source: .chosen,
+            alignmentZone: 6,
+            alignmentApplied: true,
+            requested: 5,
+            requestedSource: .chosen
+        )
+        XCTAssertEqual(step.notice, "合わせは6系で作りました。現場は5系になっています。")
+        XCTAssertEqual(step.zone, 6)
+        XCTAssertTrue(step.alignmentApplied)
+        let prefecture = SiteZoneFlow.refreshZone(
+            override: false,
+            zone: 6,
+            source: nil,
+            alignmentZone: 6,
+            alignmentApplied: true,
+            decidedZone: 5,
+            decidedSource: .prefecture
+        )
+        XCTAssertEqual(prefecture.zone, 6)
+        XCTAssertNil(prefecture.notice)
+        let asked = SiteZoneFlow.changeZone(
+            zone: 6,
+            source: nil,
+            alignmentZone: 6,
+            alignmentApplied: true,
+            requested: 5,
+            requestedSource: .prefecture
+        )
+        XCTAssertEqual(asked.notice, "合わせは6系で作りました。現場は5系になっています。")
+        XCTAssertEqual(asked.zone, 6)
+        XCTAssertFalse(AlignmentSaveGate.allows(residualCount: 2, pairCount: 2, fitZone: 6, siteZone: 5))
+    }
+
+    func testAPersonBookZoneIsChosenAndAnOldSiteStaysProvisional() {
+        XCTAssertEqual(SiteZoneFlow.planeBookSource(personChose: true, current: nil), .chosen)
+        XCTAssertEqual(SiteZoneFlow.planeBookSource(personChose: false, current: nil), .automatic)
+        XCTAssertFalse(SiteZoneFlow.looksConfirmed(nil))
+        XCTAssertFalse(SiteZoneFlow.looksConfirmed(.automatic))
+        XCTAssertTrue(SiteZoneFlow.looksConfirmed(.chosen))
+        XCTAssertEqual(SiteZoneFlow.resolved(nil), .automatic)
+    }
+
     func testAutomaticZoneYieldsToPrefectureButAChosenZoneDoesNot() {
         XCTAssertTrue(ZoneLock.allows(.prefecture, over: .automatic))
         XCTAssertTrue(ZoneLock.allows(.epsg, over: .automatic))
