@@ -41,7 +41,7 @@ struct SurveyMapView: UIViewRepresentable {
         )
         context.coordinator.syncControls(
             on: map,
-            points: field.visibleControlPoints,
+            points: field.mapMarks(),
             selectedID: field.selectedControlPointID
         )
         context.coordinator.syncObserved(on: map, observations: field.stagedPoints())
@@ -706,7 +706,7 @@ struct SurveyMapView: UIViewRepresentable {
                 let marker = mapView.dequeueReusableAnnotationView(withIdentifier: ControlMarkerView.reuseID) as? ControlMarkerView
                     ?? ControlMarkerView(annotation: point, reuseIdentifier: ControlMarkerView.reuseID)
                 marker.annotation = point
-                marker.configure(title: point.title ?? point.pointID, selected: point.pointID == selectedControlID)
+                marker.configure(title: point.title ?? point.pointID, selected: point.pointID == selectedControlID, observed: point.observed)
                 return marker
             }
             if let site = annotation as? DisasterSiteAnnotation {
@@ -962,17 +962,20 @@ struct SurveyMapView: UIViewRepresentable {
             }
             for point in points {
                 let title = point.name
+                let observed = SurveyMarkLayer.markShape(point) == .observed
                 if let existing = controlAnnotations[point.id] {
                     existing.coordinate = CLLocationCoordinate2D(
                         latitude: point.latitudeDegrees,
                         longitude: point.longitudeDegrees
                     )
                     existing.title = title
+                    existing.observed = observed
                 } else {
                     let created = ControlPointAnnotation(
                         pointID: point.id,
                         coordinate: CLLocationCoordinate2D(latitude: point.latitudeDegrees, longitude: point.longitudeDegrees),
-                        title: title
+                        title: title,
+                        observed: observed
                     )
                     controlAnnotations[point.id] = created
                     map.addAnnotation(created)
@@ -981,7 +984,7 @@ struct SurveyMapView: UIViewRepresentable {
             selectedControlID = selectedID
             for (id, annotation) in controlAnnotations {
                 guard let marker = map.view(for: annotation) as? ControlMarkerView else { continue }
-                marker.configure(title: annotation.title ?? id, selected: id == selectedID)
+                marker.configure(title: annotation.title ?? id, selected: id == selectedID, observed: annotation.observed)
             }
         }
 
@@ -1129,11 +1132,13 @@ final class ControlPointAnnotation: NSObject, MKAnnotation {
     let pointID: String
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String?
+    var observed: Bool
 
-    init(pointID: String, coordinate: CLLocationCoordinate2D, title: String) {
+    init(pointID: String, coordinate: CLLocationCoordinate2D, title: String, observed: Bool = false) {
         self.pointID = pointID
         self.coordinate = coordinate
         self.title = title
+        self.observed = observed
         super.init()
     }
 }
@@ -1199,15 +1204,18 @@ final class ControlMarkerView: MKAnnotationView {
         nil
     }
 
-    func configure(title: String, selected: Bool) {
+    func configure(title: String, selected: Bool, observed: Bool = false) {
         nameLabel.text = " \(title) "
         nameLabel.sizeToFit()
+        isAccessibilityElement = true
+        accessibilityLabel = observed ? "観測点 \(title)" : title
+        accessibilityIdentifier = "survey-mark-\(title)"
         let triangleSide: CGFloat = 22
         let height: CGFloat = 44
         let width = max(44, triangleSide + 6 + nameLabel.bounds.width)
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         triangle.frame = CGRect(x: 0, y: (height - triangleSide) / 2, width: triangleSide, height: triangleSide)
-        triangle.image = Self.triangle(selected: selected)
+        triangle.image = observed ? Self.circle(selected: selected) : Self.triangle(selected: selected)
         nameLabel.frame = CGRect(
             x: triangleSide + 4,
             y: (height - nameLabel.bounds.height) / 2,
@@ -1215,6 +1223,20 @@ final class ControlMarkerView: MKAnnotationView {
             height: nameLabel.bounds.height
         )
         centerOffset = CGPoint(x: bounds.midX - triangleSide / 2, y: 0)
+    }
+
+    private static func circle(selected: Bool) -> UIImage {
+        let side: CGFloat = 22
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        return renderer.image { _ in
+            let rect = CGRect(x: 1, y: 1, width: side - 2, height: side - 2)
+            let path = UIBezierPath(ovalIn: rect)
+            (selected ? SurveyUIColor.amber : UIColor(red: 0.12, green: 0.35, blue: 0.85, alpha: 1)).setFill()
+            path.fill()
+            UIColor.white.setStroke()
+            path.lineWidth = 2
+            path.stroke()
+        }
     }
 
     private static func triangle(selected: Bool) -> UIImage {

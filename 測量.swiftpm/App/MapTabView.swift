@@ -221,6 +221,21 @@ struct MapTabView: View {
             .background(SurveyColor.mapBackdrop)
         }
         .clipped()
+        .overlay(alignment: .top) {
+            if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
+                HStack(spacing: 12) {
+                    Button("次の現場") { field.selectNextProject() }
+                        .accessibilityIdentifier("next-site")
+                    Button("九系現場へ") { field.selectProject(named: "九系現場") }
+                        .accessibilityIdentifier("select-site-b")
+                }
+                .font(SurveyType(16, .heavy))
+                .buttonStyle(.plain)
+                .padding(8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.yellow)
+            }
+        }
         .overlay {
             ZStack {
                 if !SurveyBuild.basicMode, field.extras.proximity {
@@ -339,6 +354,11 @@ struct MapTabView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
+            }
+            if let offset = field.sameNameOffsetLine {
+                Text(offset)
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .accessibilityIdentifier("same-name-offset")
             }
             if let readout = field.precisionReadout {
                 PrecisionDial(readout: readout.close)
@@ -478,6 +498,51 @@ struct MapTabView: View {
                     field.recenter()
                 }
             }
+            if SurveyBuild.basicMode {
+                Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("site-name")
+                if !field.bookZoneChoices.isEmpty {
+                    HStack {
+                        ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
+                            Button("\(zone)系") { field.acceptBookZone(zone) }
+                                .accessibilityIdentifier("coord-zone-\(zone)")
+                        }
+                    }
+                    .font(SurveyType(15, .heavy))
+                }
+                if let conflict = field.drawing.zoneConflict {
+                    Text(conflict)
+                        .font(SurveyType(15, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(SurveyColor.amberBackground)
+                        .accessibilityIdentifier("zone-conflict")
+                    HStack {
+                        Button("合わせの系を使う") {
+                            if field.sheetZonePending { field.useDeclaredSheetZone() }
+                            else { field.drawing.adoptAlignmentZone() }
+                        }
+                            .accessibilityIdentifier("use-alignment-zone")
+                        Button("現場の系のまま") {
+                            if field.sheetZonePending { field.declineDeclaredSheetZone() }
+                            else { field.drawing.keepSiteZone() }
+                        }
+                            .accessibilityIdentifier("keep-site-zone")
+                    }
+                    .font(SurveyType(15, .heavy))
+                }
+                Text(field.drawing.placementReadout ?? "配置なし")
+                    .font(SurveyType(14, .heavy))
+                    .accessibilityIdentifier("placement-readout")
+                Text(field.siteReadout)
+                    .font(SurveyType(13, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("site-readout")
+            }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
                 Text("\(field.drawing.zone)系")
                     .font(SurveyType(18, .heavy))
@@ -485,8 +550,8 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("map-zone")
             }
-            if SurveyBuild.basicMode, !field.visibleControlPoints.isEmpty {
-                Text("測点 \(field.visibleControlPoints.count)")
+            if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
+                Text("測点 \(field.mapMarks().count)")
                     .font(SurveyType(18, .heavy))
                     .foregroundStyle(SurveyColor.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -674,11 +739,13 @@ struct MapLoadMenu: View {
                 field.showDrawing.toggle()
             }
             .accessibilityIdentifier("toggle-drawing")
+            Button("合わせ直す") { field.drawing.beginRealign() }
+                .accessibilityIdentifier("realign")
             Button(field.showMapTiles ? "地図を隠す" : "地図を出す") {
                 field.showMapTiles.toggle()
             }
             .accessibilityIdentifier("toggle-tiles")
-            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.visibleControlPoints.first {
+            if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.nearestShownMark() {
                 Button(point.name) { field.selectControlPoint(point.id) }
                     .accessibilityIdentifier("pick-imported-point")
             }
