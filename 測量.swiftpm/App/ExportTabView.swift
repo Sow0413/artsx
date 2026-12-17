@@ -5,6 +5,7 @@ struct ExportTabView: View {
     @ObservedObject var field: FieldModel
     @State private var accuracyText = ""
     @State private var importedDay = ""
+    @State private var showsPaywall = false
 
     private let listBottomClearance: CGFloat = 68 + 24
 
@@ -13,6 +14,9 @@ struct ExportTabView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("出す")
                     .font(SurveyType(28, .heavy))
+                PlanEntryButton {
+                    showsPaywall = true
+                }
                 if !SurveyBuild.basicMode {
                 ExtraEntryButton {
                     field.showsExtras = true
@@ -84,6 +88,9 @@ struct ExportTabView: View {
         .accessibilityIdentifier("screen-export")
         .background(SurveyColor.background)
         .foregroundStyle(SurveyColor.text)
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
+        }
     }
 
     private var filters: some View {

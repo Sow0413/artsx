@@ -1,0 +1,75 @@
+import Foundation
+
+/// 有料機能を開けるかの入口。
+/// `enforced` の既定は false。本番のゲートと権利票の検証を入れるまで、何もロックしない。
+/// 時計が戻ったときはロックせず、`refreshRequired` だけ立てる。
+public final class EntitlementController {
+    public var enforced: Bool
+    public let verifier: any EntitlementTicketVerifier
+    public private(set) var ticket: EntitlementTicket?
+    public private(set) var refreshRequired = false
+
+    public init(enforced: Bool = false, verifier: any EntitlementTicketVerifier = UnconfiguredTicketVerifier()) {
+        self.enforced = enforced
+        self.verifier = verifier
+    }
+
+    /// 無料は、期限切れ・保留・返金・失効のあとでも開ける。
+    /// ロックがオフのあいだは、有料も開ける。
+    public func allows(_ feature: PaidFeature, at now: Date = Date()) -> Bool {
+        if feature.tier == .free { return true }
+        if !enforced { return true }
+        guard let ticket, ticket.grantsPaidAccess(at: now) else { return false }
+        guard ticket.plan.includes(feature) else { return false }
+        if ticket.features.isEmpty { return true }
+        return ticket.features.contains(feature)
+    }
+
+    /// 署名検証が済んだ票だけを入れる。未検証の JSON では呼ばない。
+    @discardableResult
+    public func applyVerifiedTicket(_ ticket: EntitlementTicket) -> Bool {
+        guard ticket.ver == EntitlementTicket.supportedVersion else { return false }
+        self.ticket = ticket
+        return true
+    }
+
+    @discardableResult
+    public func ingest(
+        signedPayload: Data,
+        signature: Data,
+        now: Date,
+        uptime: TimeInterval,
+        clock: any ServerClockStoring
+    ) -> TicketVerificationResult {
+        let result = verifier.verify(signedPayload: signedPayload, signature: signature)
+        guard case .verified(let ticket) = result else { return result }
+        guard applyVerifiedTicket(ticket) else { return .rejected(.unsupportedVersion) }
+        recordServerTime(ticket.serverTime, now: now, uptime: uptime, clock: clock)
+        return .verified(ticket)
+    }
+
+    public func restoreClock(now: Date, uptime: TimeInterval, clock: any ServerClockStoring) {
+        let assessment = ServerClockGuard.assess(previous: clock.loadCheckpoint(), now: now, uptime: uptime)
+        refreshRequired = assessment == .refreshRequired
+    }
+
+    /// 水位より時計が戻っていたら、古い水位は残し、印だけ付ける。機能は止めない。
+    public func recordServerTime(
+        _ serverTime: Date,
+        now: Date,
+        uptime: TimeInterval,
+        clock: any ServerClockStoring
+    ) {
+        let previous = clock.loadCheckpoint()
+        let assessment = ServerClockGuard.assess(previous: previous, now: now, uptime: uptime)
+        if assessment == .refreshRequired {
+            refreshRequired = true
+            return
+        }
+        refreshRequired = false
+        let watermark = max(previous?.lastServerTime ?? serverTime, serverTime)
+        clock.saveCheckpoint(
+            ServerClockCheckpoint(lastServerTime: watermark, wallClock: now, monotonicUptime: uptime)
+        )
+    }
+}

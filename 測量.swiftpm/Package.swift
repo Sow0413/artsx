@@ -51,7 +51,8 @@ let package = Package(
                 "Info.plist",
                 "PrivacyInfo.xcprivacy",
                 "Previews.swift",
-                "Assets.xcassets"
+                "Assets.xcassets",
+                "Configuration"
             ],
             resources: [
                 .process("Resources")
