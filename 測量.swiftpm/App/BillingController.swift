@@ -149,12 +149,12 @@ final class BillingController: ObservableObject {
     }
 
     private func observeTransactions() async {
-        for await update in Transaction.updates {
+        for await update in StoreKit.Transaction.updates {
             await handle(update)
         }
     }
 
-    private func handle(_ result: VerificationResult<Transaction>) async {
+    private func handle(_ result: VerificationResult<StoreKit.Transaction>) async {
         guard case .verified(let transaction) = result else { return }
         await transaction.finish()
         await refreshStorePlan()
@@ -182,7 +182,7 @@ final class BillingController: ObservableObject {
 
     private func refreshStorePlan() async {
         var best: SubscriptionPlan?
-        for await result in Transaction.currentEntitlements {
+        for await result in StoreKit.Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else { continue }
             guard transaction.revocationDate == nil else { continue }
             if let expiration = transaction.expirationDate, expiration < Date() { continue }

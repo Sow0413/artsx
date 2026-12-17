@@ -163,7 +163,7 @@ struct PaywallView: View {
     /// 商品が未取得のあいだは、カタログの 14 日を出す。取得後は、無料体験が 14 日のときだけ同じ文を出す。
     private func trialLine(_ product: Product?) -> String? {
         guard let product else { return copy.trialLine }
-        guard let offer = product.subscription?.introductoryOffer, offer.paymentMode == .free else {
+        guard let offer = product.subscription?.introductoryOffer, offer.paymentMode == .freeTrial else {
             return nil
         }
         guard Self.freeTrialDays(offer.period) == SubscriptionCatalog.trialDays else { return nil }
