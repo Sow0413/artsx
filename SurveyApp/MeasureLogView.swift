@@ -3,6 +3,8 @@ import UIKit
 import SurveyCore
 
 struct MeasureLogView: View {
+    @EnvironmentObject private var billing: BillingController
+    @State private var showsPaywall = false
     @ObservedObject var field: FieldModel
 
     private let listBottomClearance: CGFloat = 68 + 24
@@ -21,6 +23,9 @@ struct MeasureLogView: View {
         .clipped()
         .background(SurveyColor.background)
         .foregroundStyle(SurveyColor.text)
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
+        }
         }
     }
 
@@ -221,7 +226,11 @@ struct MeasureLogView: View {
                 #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                 if let session = field.rtkSession {
                     RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                        field.openRTK()
+                        if billing.gate.allows(.ntripRTK) {
+                            field.openRTK()
+                        } else {
+                            showsPaywall = true
+                        }
                     }
                 }
                 #endif

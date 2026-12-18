@@ -12,8 +12,10 @@ private struct MapChromeHeight: PreferenceKey {
 struct MapTabView: View {
     @ObservedObject var field: FieldModel
     @ObservedObject var appearance: SurveyAppearance
+    @EnvironmentObject private var billing: BillingController
     @Binding var showsDrawingImport: Bool
     @State private var chromeHeight: CGFloat = 0
+    @State private var showsPaywall = false
 
     var body: some View {
         GeometryReader { geo in
@@ -132,7 +134,7 @@ struct MapTabView: View {
                     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                     if let session = field.rtkSession {
                         RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                            field.openRTK()
+                            openPaid(.ntripRTK) { field.openRTK() }
                         }
                     }
                     #endif
@@ -300,6 +302,9 @@ struct MapTabView: View {
         .sheet(isPresented: $field.showsDisaster) {
             DisasterSheet(field: field)
         }
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
+        }
         .sheet(isPresented: Binding(
             get: { field.mapTargetVisible },
             set: { if !$0 { field.dismissMapTarget() } }
@@ -308,6 +313,14 @@ struct MapTabView: View {
                 .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 660 : 280)))
+        }
+    }
+
+    private func openPaid(_ feature: PaidFeature, action: () -> Void) {
+        if billing.gate.allows(feature) {
+            action()
+        } else {
+            showsPaywall = true
         }
     }
 
@@ -468,7 +481,7 @@ struct MapTabView: View {
             }
             if field.cadPick != nil, !field.cadStaking {
                 Button {
-                    field.stakeCadPick()
+                    openPaid(.cadStakeout) { field.stakeCadPick() }
                 } label: {
                     Text("ここへ測設")
                         .font(SurveyType(20, .heavy))
@@ -747,11 +760,13 @@ struct MapTabView: View {
 
 struct MapLoadMenu: View {
     @ObservedObject var field: FieldModel
+    @EnvironmentObject private var billing: BillingController
     @Binding var showsDrawingImport: Bool
+    @State private var showsPaywall = false
 
     var body: some View {
         Menu {
-            Button("図面を読む") { showsDrawingImport = true }
+            Button("図面を読む") { openDrawing { showsDrawingImport = true } }
                 .accessibilityIdentifier("map-open-draw")
             Button("座標を読み込む") { CoordinateImport.start(field: field) }
                 .accessibilityIdentifier("import-coordinates")
@@ -765,10 +780,10 @@ struct MapLoadMenu: View {
             }
             .accessibilityIdentifier("coord-zone-button")
             Button(field.showDrawing ? "図面を隠す" : "図面を出す") {
-                field.showDrawing.toggle()
+                openDrawing { field.showDrawing.toggle() }
             }
             .accessibilityIdentifier("toggle-drawing")
-            Button("合わせ直す") { field.drawing.beginRealign() }
+            Button("合わせ直す") { openDrawing { field.drawing.beginRealign() } }
                 .accessibilityIdentifier("realign")
             Button(field.showMapTiles ? "地図を隠す" : "地図を出す") {
                 field.showMapTiles.toggle()
@@ -779,8 +794,14 @@ struct MapLoadMenu: View {
                     .accessibilityIdentifier("pick-imported-point")
             }
             if ProcessInfo.processInfo.arguments.contains("-surveyUITest"), !field.drawing.mapPaths.isEmpty {
-                Button("図面の頂点") { field.snapDrawingVertex() }
-                    .accessibilityIdentifier("cad-tap-vertex")
+                Button("図面の頂点") {
+                    if billing.gate.allows(.cadStakeout) {
+                        field.snapDrawingVertex()
+                    } else {
+                        showsPaywall = true
+                    }
+                }
+                .accessibilityIdentifier("cad-tap-vertex")
             }
         } label: {
             Image(systemName: "square.and.arrow.down")
@@ -791,6 +812,17 @@ struct MapLoadMenu: View {
         }
         .accessibilityLabel("読込")
         .accessibilityIdentifier("map-load")
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
+        }
+    }
+
+    private func openDrawing(_ action: () -> Void) {
+        if billing.gate.allows(.drawingsOverlay) {
+            action()
+        } else {
+            showsPaywall = true
+        }
     }
 }
 

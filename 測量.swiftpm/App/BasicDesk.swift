@@ -13,6 +13,8 @@ private enum BasicPage: Hashable {
 /// ベーシックの現場、データ管理、書き出し。測設は出すタブ。ほかの測量機能は出さない。
 struct BasicDesk: View {
     @ObservedObject var field: FieldModel
+    @EnvironmentObject private var billing: BillingController
+    @State private var showsPaywall = false
     @State private var projectName = ""
     @State private var rename = ""
     @State private var pointName = ""
@@ -98,6 +100,9 @@ struct BasicDesk: View {
                 case .setup: setupPage
                 }
             }
+        }
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
         }
     }
 
@@ -394,7 +399,11 @@ struct BasicDesk: View {
             }
             HStack(alignment: .top, spacing: 10) {
                 DeskTile(title: "SIMA", systemImage: "doc.text", identifier: "basic-export-sima") {
-                    field.exportBasic(.sima)
+                    if billing.gate.allows(.sima) {
+                        field.exportBasic(.sima)
+                    } else {
+                        showsPaywall = true
+                    }
                 }
                 DeskTile(title: "バックアップ", systemImage: "archivebox", identifier: "basic-backup") {
                     field.makeBasicBackup()

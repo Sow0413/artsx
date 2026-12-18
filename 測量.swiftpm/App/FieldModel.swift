@@ -4426,9 +4426,7 @@ final class FieldModel: ObservableObject {
             return
         }
         // 試験は、伊良部の 16 系が残った状態から始める。人が選んだ系ではないので、meta の 6674 が上書きする。
-        drawing.project?.zone = 16
-        drawing.project?.zoneSource = .automatic
-        drawing.zone = 16
+        drawing.noteLeftoverZone(16)
         trustedZone = nil
         trustedZoneSource = nil
         zoneIsExplicit = false

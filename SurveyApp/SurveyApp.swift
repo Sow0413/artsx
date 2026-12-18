@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct SurveyApp: App {
     private let environment = AppEnvironment.live()
+    @StateObject private var billing = BillingController()
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,7 @@ struct SurveyApp: App {
                 controlPointNotice: environment.notice,
                 siteDirectory: environment.site
             )
+            .environmentObject(billing)
         }
     }
 }

@@ -1519,6 +1519,15 @@ final class DrawingSession: ObservableObject {
         heldAlignment = nil
     }
 
+    /// 人が選んでいない、残った系。meta の EPSG は上書きできる。
+    func noteLeftoverZone(_ number: Int) {
+        guard PlaneRectangular.zone(number) != nil else { return }
+        zone = number
+        project?.zone = number
+        project?.zoneSource = .automatic
+        persistProject()
+    }
+
     /// 拒んだ図面は地図に残さない。読み込み中の採用も捨てる。
     func concealUnplacedSheet() {
         loadGeneration += 1

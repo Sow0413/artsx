@@ -42,6 +42,7 @@ targets:
         INFOPLIST_KEY_UIBackgroundModes: push-to-talk
     scheme:
       gatherCoverageData: false
+      storeKitConfiguration: SurveyApp/Configuration/ArtsxSubscriptions.storekit
       testTargets:
         - SurveyUITests
   SurveyUITests:

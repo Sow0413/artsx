@@ -23,17 +23,24 @@ private enum DeliverPage: Hashable {
 
 struct ExportTabView: View {
     @ObservedObject var field: FieldModel
+    @EnvironmentObject private var billing: BillingController
     @State private var accuracyText = ""
     @State private var importedDay = ""
     @State private var deliverPath: [DeliverPage] = []
+    @State private var showsPaywall = false
 
     private let listBottomClearance: CGFloat = 68 + 24
 
     var body: some View {
-        if SurveyBuild.basicMode {
-            futureEntrance
-        } else {
-            legacyExport
+        Group {
+            if SurveyBuild.basicMode {
+                futureEntrance
+            } else {
+                legacyExport
+            }
+        }
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
         }
     }
 
@@ -45,6 +52,9 @@ struct ExportTabView: View {
                         .font(SurveyType(18, .heavy))
                         .lineLimit(1)
                         .accessibilityIdentifier("purpose-deliver")
+                    PlanEntryButton {
+                        showsPaywall = true
+                    }
                     stepTile(order: 1, title: "図面を読み込む", systemImage: "doc", page: .drawing, status: field.projectSheet == nil ? "未着手" : "済", locked: false, later: false)
                     stepTile(order: 2, title: "図面の縮尺設定／2点割り付け", systemImage: "ruler", page: .scale, status: "2cm・1/10000", locked: field.projectSheet == nil, later: false)
                     stepTile(order: 3, title: "GNSSローカライズ", systemImage: "location.north.line", page: .localize, status: "3点以上", locked: false, later: false)
@@ -76,7 +86,11 @@ struct ExportTabView: View {
 
     private func stepTile(order: Int?, title: String, systemImage: String, page: DeliverPage, status: String, locked: Bool, later: Bool) -> some View {
         Button {
-            deliverPath.append(page)
+            if let feature = paidFeature(for: page), !billing.gate.allows(feature) {
+                showsPaywall = true
+            } else {
+                deliverPath.append(page)
+            }
         } label: {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: systemImage)
@@ -108,6 +122,20 @@ struct ExportTabView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(page.identifier)
         .accessibilityLabel("\(title)。\(status)\(later ? "。次の版" : "")")
+    }
+
+    /// 出すの有料入口。座標簿の閲覧と CSV はここを通らない。
+    private func paidFeature(for page: DeliverPage) -> PaidFeature? {
+        switch page {
+        case .drawing, .scale:
+            return .drawingsOverlay
+        case .localize:
+            return .localization
+        case .cad, .coordinate:
+            return .cadStakeout
+        case .restore:
+            return nil
+        }
     }
 
     @ViewBuilder
@@ -155,6 +183,9 @@ struct ExportTabView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("出す")
                     .font(SurveyType(28, .heavy))
+                PlanEntryButton {
+                    showsPaywall = true
+                }
                 if !SurveyBuild.basicMode {
                 ExtraEntryButton {
                     field.showsExtras = true
@@ -181,7 +212,11 @@ struct ExportTabView: View {
                     !SurveyBuild.basicMode || format == .csv || format == .sima
                 }) { format in
                     Button {
-                        field.exportDelivery(format)
+                        if format == .sima, !billing.gate.allows(.sima) {
+                            showsPaywall = true
+                        } else {
+                            field.exportDelivery(format)
+                        }
                     } label: {
                         Text(format.label)
                             .font(SurveyType(18, .heavy))
