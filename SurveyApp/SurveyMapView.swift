@@ -19,6 +19,7 @@ struct SurveyMapView: UIViewRepresentable {
         map.isScrollEnabled = true
         map.isRotateEnabled = true
         map.showsTraffic = false
+        map.showsCompass = false
         map.backgroundColor = SurveyUIColor.mapBackdrop
         context.coordinator.attach(field: field, map: map)
         return map
@@ -28,7 +29,10 @@ struct SurveyMapView: UIViewRepresentable {
         map.isZoomEnabled = true
         map.isScrollEnabled = true
         map.isRotateEnabled = true
+        map.showsCompass = false
         map.backgroundColor = SurveyUIColor.mapBackdrop
+        // 端まで地図を出し、Apple の出典は上の操作と下の板に隠れない位置へずらす。
+        map.layoutMargins = UIEdgeInsets(top: 150, left: 10, bottom: 220, right: 10)
         context.coordinator.attach(field: field, map: map)
         context.coordinator.update(
             map: map,

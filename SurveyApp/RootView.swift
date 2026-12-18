@@ -32,59 +32,13 @@ struct RootView: View {
 
     var body: some View {
         let _ = SurveyColor.install(appearance.outdoor)
-        VStack(spacing: 0) {
-            if field.extras.mesh {
-                MeshRelayStatus(field: field)
-            }
-            if field.extras.sharesLocation {
-                LocationShareBanner(field: field)
-            }
-            if field.gnssState == .connecting || field.gnssState == .reconnecting {
-                Text(field.gnssState.label)
-                    .font(SurveyType(14, .heavy))
-                    .foregroundStyle(SurveyColor.amber)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-            }
-            if field.tab != .seat {
-                AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
-            }
-            if field.tab != .seat, let correction = field.correctionStore.active {
-                CorrectionStatusBar(correction: correction)
-            }
-            if field.tab != .seat, let progress = field.benchmarkProgressLabel {
-                Text(progress)
-                    .font(SurveyType(16, .heavy))
-                    .foregroundStyle(SurveyColor.amber)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
-            }
-            ZStack {
-                MapTabView(field: field, appearance: appearance)
-                    .opacity(field.tab == .map ? 1 : 0)
-                    .allowsHitTesting(field.tab == .map)
-                    .accessibilityHidden(field.tab != .map)
-                if field.tab == .drawing {
-                    DrawingTabView(field: field, drawing: field.drawing)
-                } else if field.tab == .measure {
-                    MeasureLogView(field: field)
-                } else if field.tab == .export {
-                    ExportTabView(field: field)
-                } else if field.tab == .seat {
-                    OperatorView(field: field, drawing: field.drawing)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !SurveyBuild.basicMode {
-                themeButton
-            }
-            if field.tab != .seat {
-                SurveyTabBar(selection: $field.tab)
+        ZStack {
+            MapTabView(field: field, appearance: appearance)
+                .opacity(field.tab == .map ? 1 : 0)
+                .allowsHitTesting(field.tab == .map)
+                .accessibilityHidden(field.tab != .map)
+            if field.tab != .map {
+                deskStack
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -165,6 +119,63 @@ struct RootView: View {
             if !showing { field.resumeGNSS() }
         }
         #endif
+    }
+
+    /// 地図以外。地図は端までの MapTabView がタブも精度も持つ。
+    private var deskStack: some View {
+        VStack(spacing: 0) {
+            if field.extras.mesh {
+                MeshRelayStatus(field: field)
+            }
+            if field.extras.sharesLocation {
+                LocationShareBanner(field: field)
+            }
+            if field.gnssState == .connecting || field.gnssState == .reconnecting {
+                Text(field.gnssState.label)
+                    .font(SurveyType(14, .heavy))
+                    .foregroundStyle(SurveyColor.amber)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+            }
+            if field.tab != .seat {
+                AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+            }
+            if field.tab != .seat, let correction = field.correctionStore.active {
+                CorrectionStatusBar(correction: correction)
+            }
+            if field.tab != .seat, let progress = field.benchmarkProgressLabel {
+                Text(progress)
+                    .font(SurveyType(16, .heavy))
+                    .foregroundStyle(SurveyColor.amber)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
+            ZStack {
+                if field.tab == .drawing {
+                    DrawingTabView(field: field, drawing: field.drawing)
+                } else if field.tab == .measure {
+                    MeasureLogView(field: field)
+                } else if field.tab == .export {
+                    ExportTabView(field: field)
+                } else if field.tab == .seat {
+                    OperatorView(field: field, drawing: field.drawing)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !SurveyBuild.basicMode, field.tab != .seat {
+                themeButton
+            }
+            if field.tab != .seat {
+                SurveyTabBar(selection: $field.tab)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SurveyColor.background.ignoresSafeArea())
     }
 
     private func syncVolume() {

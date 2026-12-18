@@ -67,19 +67,17 @@ struct RTKEntryButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button("RTK", action: action)
-            .font(SurveyType(14, .heavy))
-            .foregroundStyle(SurveyColor.text)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(SurveyColor.card)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .accessibilityLabel("RTK 設定")
-            .accessibilityIdentifier("rtk-entry")
+        Button(action: action) {
+            Text("RTK")
+                .font(SurveyType(14, .heavy))
+                .foregroundStyle(SurveyColor.text)
+                .padding(.horizontal, 12)
+                .frame(minHeight: MapChromeMetrics.tap)
+                .mapGlassPlate()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("RTK 設定")
+        .accessibilityIdentifier("rtk-entry")
     }
 }
 
@@ -87,17 +85,15 @@ struct ExtraEntryButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button("おまけ", action: action)
-            .font(SurveyType(14, .heavy))
-            .foregroundStyle(SurveyColor.muted)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(SurveyColor.card)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .accessibilityLabel("おまけの設定")
+        Button(action: action) {
+            Text("おまけ")
+                .font(SurveyType(13, .heavy))
+                .foregroundStyle(SurveyColor.muted)
+                .padding(.horizontal, 10)
+                .frame(minHeight: MapChromeMetrics.tap)
+                .mapGlassPlate()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("おまけの設定")
     }
 }
