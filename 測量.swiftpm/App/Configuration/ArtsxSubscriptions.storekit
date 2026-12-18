@@ -1,0 +1,161 @@
+{
+  "identifier" : "ARTSX_STOREKIT",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "0",
+    "_askToBuyEnabled" : false,
+    "_billingGracePeriodEnabled" : false,
+    "_billingIssuesEnabled" : false,
+    "_developerTeamID" : "",
+    "_disableDialogs" : false,
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 0,
+    "_locale" : "ja_JP",
+    "_renewalBillingIssuesEnabled" : false,
+    "_storefront" : "JPN",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ],
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "ARTSX_PLANS",
+      "localizations" : [
+
+      ],
+      "name" : "artsx_plans",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "7980",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "ARTSX_ADVANCE",
+          "introductoryOffer" : {
+            "internalID" : "ARTSX_ADVANCE_TRIAL",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "Standard のすべての機能と、指揮。購入1件につき同時に使える端末は1台。14日間の無料体験。",
+              "displayName" : "Advance",
+              "locale" : "ja"
+            },
+            {
+              "description" : "Every Standard feature, plus Commander. One purchase covers one device at a time. 14-day free trial.",
+              "displayName" : "Advance",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "artsx_advance",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Advance Monthly",
+          "subscriptionGroupID" : "ARTSX_PLANS",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "2980",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "ARTSX_STANDARD",
+          "introductoryOffer" : {
+            "internalID" : "ARTSX_STANDARD_TRIAL",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "外部受信機、NTRIP/RTK、図面の重ね、ローカライズ、CAD測設、SIMA、サーバー。購入1件につき同時に使える端末は1台。14日間の無料体験。",
+              "displayName" : "Standard",
+              "locale" : "ja"
+            },
+            {
+              "description" : "External receiver, NTRIP/RTK, drawing overlay, localization, CAD stakeout, SIMA, and server features. One purchase covers one device at a time. 14-day free trial.",
+              "displayName" : "Standard",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "artsx_standard",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Standard Monthly",
+          "subscriptionGroupID" : "ARTSX_PLANS",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

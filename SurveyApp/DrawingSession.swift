@@ -35,12 +35,16 @@ final class DrawingSession: ObservableObject {
     @Published private(set) var activeAlignmentID: String?
     @Published var alignmentName = "手合わせ"
     @Published private(set) var message: String?
+    /// 合わせの系と現場の系が違うとき。人が選ぶまで合わせは適用しない。
+    @Published private(set) var zoneConflict: String?
     @Published var pick: DrawingPick = .idle
     @Published private(set) var pending: PlanarPoint?
     @Published private(set) var inspection: DrawingInspect?
     @Published private(set) var mapPaths: [GeographicPath] = []
     @Published private(set) var mapRevision = 0
     @Published private(set) var overlayCapped = false
+    /// 地図の範囲照会。描画のたびに図面全体は走査しない。
+    private(set) var mapIndex = DrawingMapIndex.empty
     @Published var camera = DrawingCamera()
     @Published private(set) var backgroundVerdict: BackgroundVerdict?
     @Published private(set) var backgroundBusy = false
@@ -79,6 +83,21 @@ final class DrawingSession: ObservableObject {
     private var referenceStamp: (latitude: Double, longitude: Double)?
     private var loadGeneration = 0
     private var mapGeneration = 0
+    /// 図面タップのスナップ。新しいタップが来たら、古い結果は捨てる。
+    private var drawingTapTask: Task<Void, Never>?
+    private var drawingTapGeneration = 0
+    /// 点名合わせのあと、図面の XY を公共座標へ写す。無いあいだは現場座標を地図に載せない。
+    private var heldAlignment: Similarity2D?
+    /// 保存した配置を使っているあいだは、変換を計算し直さない。
+    private var placementFrozen = false
+    /// 系の食い違いで、まだ適用していない合わせ。
+    private var pendingAlignment: AlignmentRecord?
+    /// いまの fit を計算した系。保存は、現場の系と一致するときだけ。
+    private var fitZone: Int?
+    /// 地図への重ねが更新されたとき。試験の画面合わせだけが使う。
+    var onMapPaths: (() -> Void)?
+    /// 読めなかったとき。渡す文は、利用者に出す一文。
+    var onImportFailed: ((String) -> Void)?
 
     init(projectsRoot: URL) {
         self.projectsRoot = projectsRoot
@@ -86,8 +105,20 @@ final class DrawingSession: ObservableObject {
     }
 
     var activeTransform: Similarity2D? {
+        if placementFrozen, let heldAlignment { return heldAlignment }
         if pairs.count >= 2 { return fit?.transform }
-        return alignments.first { $0.id == activeAlignmentID }?.transform
+        return alignments.first { $0.id == activeAlignmentID }?.restoredTransform
+    }
+
+    /// 地図に出す、保存した配置。合わせ直すまではこの文字列のまま。
+    var placementReadout: String? {
+        guard placementFrozen, let heldAlignment else { return nil }
+        return String(
+            format: "配置 東 %.3f 北 %.3f 縮尺 %.6f",
+            heldAlignment.translationEasting,
+            heldAlignment.translationNorthing,
+            heldAlignment.scale
+        )
     }
 
     var accuracy: AlignmentAccuracy {
@@ -96,6 +127,9 @@ final class DrawingSession: ObservableObject {
 
     /// 2組以上の手合わせが優先。なければ、使っている合わせの札。cm は座標簿の札だけ。
     var stakeoutAccuracy: AlignmentAccuracy? {
+        if placementFrozen, let tag = alignments.first(where: { $0.id == activeAlignmentID })?.accuracyTag {
+            return tag
+        }
         if pairs.count >= 2 { return AlignmentAccuracy.decide(pairs.map(\.kind)) }
         if pairs.isEmpty {
             return alignments.first { $0.id == activeAlignmentID }?.accuracyTag
@@ -110,6 +144,26 @@ final class DrawingSession: ObservableObject {
 
     func reload() {
         projects = (try? ProjectStore.list(at: projectsRoot)) ?? []
+    }
+
+    /// 現場を外す。図面と配置は地図から下ろし、ファイルは消さない。
+    func deselect() {
+        loadGeneration += 1
+        project = nil
+        document = nil
+        fileName = nil
+        pairs = []
+        fit = nil
+        heldAlignment = nil
+        placementFrozen = false
+        pendingAlignment = nil
+        zoneConflict = nil
+        activeAlignmentID = nil
+        mapIndex = .empty
+        mapPaths = []
+        overlayCapped = false
+        mapRevision += 1
+        onProjectCommitted?()
     }
 
     func renameProject(to rawName: String) {
@@ -144,33 +198,49 @@ final class DrawingSession: ObservableObject {
         }
     }
 
+    /// 別の現場の系を引き継がない。保存が無いときだけ初期の 9 系に戻す。
     func select(_ selected: SurveyProject) {
         loadGeneration += 1
         let generation = loadGeneration
-        project = selected
-        zone = selected.zone ?? zone
-        axis = selected.axis
+        let stored = (try? ProjectStore.list(at: projectsRoot))?.first(where: { $0.id == selected.id }) ?? selected
+        project = stored
+        let committedZone = stored.zone
+        zone = committedZone ?? 9
+        axis = stored.axis
+        heldAlignment = nil
+        placementFrozen = false
         alignments = (try? ProjectStore.alignments(projectName: selected.name, at: projectsRoot)) ?? []
         pairs = []
         fit = nil
         pending = nil
         inspection = nil
-        activeAlignmentID = alignments.last?.id
-        if let active = alignments.last {
-            pairs = active.pairs
-            lockScale = active.lockScale
-            zone = active.zone
-            axis = active.axis
+        pendingAlignment = nil
+        zoneConflict = nil
+        let active = AlignmentChoice.current(alignments, lastUsedID: stored.lastAlignmentID)
+        let choice = ZoneConflict.onSelect(projectZone: committedZone, alignmentZone: active?.zone)
+        zoneConflict = choice.notice
+        if let active, choice.usesAlignment {
+            restoreSaved(active)
+            if committedZone == nil {
+                zone = active.zone
+                axis = active.axis
+            }
+        } else if let active, choice.notice != nil {
+            pendingAlignment = active
+            message = choice.notice
         }
         document = nil
         fileName = nil
+        if choice.usesAlignment {
+            persistProject()
+        }
         camera.fittedID = nil
         importProgress = nil
-        applyCab(from: selected)
+        applyCab(from: stored)
         refresh()
         refreshPlacement(latitude: nil, longitude: nil, overrideZone: false)
         onProjectCommitted?()
-        guard let drawing = selected.drawings.last else { return }
+        guard let drawing = stored.drawings.last else { return }
         let drawingName = drawing.fileName
         let projectName = selected.name
         let root = projectsRoot
@@ -245,10 +315,10 @@ final class DrawingSession: ObservableObject {
                     codePage: parsed.codePage,
                     unsupported: parsed.unsupportedCounts
                 )
-                var note = ext == "sfc"
-                    ? "設計に \(stored) を置きました。公共座標として読みました。系を選ぶと地図に載ります。元の SFC は変えていません。"
-                    : "設計に \(stored) を置きました。元の DXF は変えていません。"
-                if let unit = parsed.unitWarning, ext != "sfc" { note += unit }
+                var note = "設計に \(stored) を置きました。"
+                if ext != "sfc" { note += "元の DXF は変えていません。" }
+                if let unit = parsed.unitWarning { note += unit }
+                if let notice = parsed.readNotice { note += notice }
                 if !parsed.unsupportedSummary.isEmpty { note += "読めない要素: \(parsed.unsupportedSummary)。" }
                 let draft = current
                 let base = note
@@ -276,6 +346,136 @@ final class DrawingSession: ObservableObject {
         }
     }
 
+    /// 試験で、解析済みの図面をその場で地図へ載せる。
+    func installParsed(
+        _ parsed: DrawingDocument,
+        data: Data,
+        fileName rawName: String,
+        zone nextZone: Int?,
+        axis nextAxis: DrawingAxis?
+    ) -> String {
+        guard var current = project else { return "先に現場を作ってください。" }
+        if let nextZone, ZoneLock.allows(.epsg, over: current.zoneSource) || current.zone == nextZone {
+            zone = nextZone
+            current.zone = nextZone
+            if current.zoneSource != .chosen {
+                current.zoneSource = .epsg
+            }
+        }
+        if let nextAxis {
+            axis = nextAxis
+            current.axis = nextAxis
+        }
+        do {
+            let stored = try ProjectStore.importDXF(
+                data: data,
+                fileName: rawName,
+                into: &current,
+                at: projectsRoot,
+                codePage: parsed.codePage,
+                unsupported: parsed.unsupportedCounts
+            )
+            project = current
+            onProjectCommitted?()
+            reload()
+            if let nextZone, project?.zone == nextZone {
+                zone = nextZone
+            }
+            if let nextAxis { axis = nextAxis }
+            adopt(parsed, fileName: stored)
+            mapGeneration += 1
+            let waiting = awaitsAlignment
+            var note = "設計に \(stored) を置きました。"
+            if let unit = parsed.unitWarning { note += unit }
+            if let notice = parsed.readNotice { note += notice }
+            if waiting {
+                mapIndex = .empty
+                mapPaths = []
+                overlayCapped = false
+                mapRevision += 1
+                note += "仮置き。"
+            } else {
+                mapIndex = DrawingMapIndex.build(
+                    document: parsed,
+                    zone: zone,
+                    axis: axis,
+                    transform: heldAlignment ?? activeTransform,
+                    composesAxis: MapCompose.forMap(
+                        heldAlignmentIsSet: heldAlignment != nil,
+                        activeComposesAxis: activeComposesAxis
+                    )
+                )
+                let fitted = mapIndex.fitted()
+                mapPaths = fitted.paths
+                overlayCapped = fitted.capped
+                mapRevision += 1
+                if fitted.capped { note += "見えている範囲だけ描きます。" }
+            }
+            message = note
+            return note
+        } catch {
+            let text = "図面を置けませんでした。"
+            message = text
+            return text
+        }
+    }
+
+    /// 合わせた図面を、選んだ系の経緯度で地図に載せる。
+    func placeAligned(_ document: DrawingDocument, transform: Similarity2D, zone number: Int) {
+        heldAlignment = transform
+        zone = number
+        axis = .cadEastNorth
+        project?.zone = number
+        project?.zoneSource = .chosen
+        project?.axis = .cadEastNorth
+        mapGeneration += 1
+        mapIndex = DrawingMapIndex.build(
+            document: document,
+            zone: number,
+            axis: .cadEastNorth,
+            transform: transform,
+            composesAxis: false
+        )
+        let fitted = mapIndex.fitted()
+        mapPaths = fitted.paths
+        overlayCapped = fitted.capped
+        mapRevision += 1
+        persistHeldAlignment()
+    }
+
+    /// 選んだ系をプロジェクトに残す。再描画は、図面が既にあるときだけ。
+    /// 自動や都道府県は、人が選んだ系と meta の EPSG を上書きしない。
+    /// 固定した合わせと系が違うときは知らせて、系も合わせも変えない。
+    @discardableResult
+    func noteCommittedZone(_ number: Int, source: ZoneSource = .chosen) -> Bool {
+        guard PlaneRectangular.zone(number) != nil else { return false }
+        let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+        let step = SiteZoneFlow.changeZone(
+            zone: zone,
+            source: project?.zoneSource,
+            alignmentZone: recordZone,
+            alignmentApplied: placementFrozen && recordZone != nil,
+            requested: number,
+            requestedSource: source
+        )
+        if let notice = step.notice {
+            zoneConflict = notice
+            message = notice
+            return false
+        }
+        guard step.zone == number else { return false }
+        let changed = zone != number
+        zone = number
+        project?.zone = number
+        project?.zoneSource = step.source ?? source
+        if changed { fitZone = number }
+        persistProject()
+        if changed, document != nil {
+            refresh()
+        }
+        return true
+    }
+
     func setPrefecture(_ raw: String?, latitude: Double?, longitude: Double?) {
         let name = raw.flatMap { PlaneZoneCatalog.named($0)?.name }
         project?.prefecture = name
@@ -285,9 +485,7 @@ final class DrawingSession: ObservableObject {
 
     func setZone(_ number: Int) {
         guard PlaneRectangular.zone(number) != nil else { return }
-        zone = number
-        project?.zone = number
-        persistProject()
+        noteCommittedZone(number, source: .chosen)
         refresh()
         rebuildStationLine()
     }
@@ -299,6 +497,24 @@ final class DrawingSession: ObservableObject {
                 placementNote = record.decidesZone
                     ? "\(record.name)は\(record.zones[0])系です。"
                     : "\(record.name)は\(record.zones.map { "\($0)系" }.joined(separator: "・"))です。"
+                if record.decidesZone, let decided = record.zones.first {
+                    let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+                    let step = SiteZoneFlow.refreshZone(
+                        override: overrideZone,
+                        zone: zone,
+                        source: project?.zoneSource,
+                        alignmentZone: recordZone,
+                        alignmentApplied: placementFrozen && recordZone != nil,
+                        decidedZone: decided,
+                        decidedSource: .prefecture
+                    )
+                    if let notice = step.notice {
+                        zoneConflict = notice
+                        message = notice
+                    } else if step.zone != zone {
+                        _ = noteCommittedZone(step.zone, source: .prefecture)
+                    }
+                }
             }
             return
         }
@@ -313,17 +529,44 @@ final class DrawingSession: ObservableObject {
         if !choices.contains(zone) { choices.append(zone) }
         zoneChoices = choices.sorted()
         placementNote = placement.note
-        guard overrideZone else { return }
-        if let decided = placement.decidedZone, PlaneRectangular.zone(decided) != nil {
-            zone = decided
-            project?.zone = decided
+        let incoming: ZoneSource = {
+            if let name = project?.prefecture, PlaneZoneCatalog.named(name)?.decidesZone == true {
+                return .prefecture
+            }
+            return .automatic
+        }()
+        let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
+        let step = SiteZoneFlow.refreshZone(
+            override: overrideZone,
+            zone: zone,
+            source: project?.zoneSource,
+            alignmentZone: recordZone,
+            alignmentApplied: placementFrozen && recordZone != nil,
+            decidedZone: placement.decidedZone,
+            decidedSource: incoming
+        )
+        if let notice = step.notice {
+            zoneConflict = notice
+            message = notice
+            return
         }
-        if let decided = placement.decidedAxis {
-            axis = decided
-            project?.axis = decided
+        let zoneWillChange = step.zone != zone && placement.decidedZone == step.zone
+        if zoneWillChange, let decided = placement.decidedZone {
+            _ = noteCommittedZone(decided, source: incoming)
         }
-        persistProject()
-        refresh()
+        let axisStep = SheetZoneGate.applyAxis(
+            current: axis,
+            decided: placement.decidedAxis,
+            zoneWillChange: zoneWillChange
+        )
+        if axisStep.axis != axis {
+            axis = axisStep.axis
+            project?.axis = axis
+            persistProject()
+        }
+        if axisStep.shouldRefresh {
+            refresh()
+        }
     }
 
     func setAxis(_ next: DrawingAxis) {
@@ -767,32 +1010,57 @@ final class DrawingSession: ObservableObject {
     }
 
     func cancelPick() {
+        cancelDrawingTap()
         pick = .idle
         pending = nil
     }
 
     func takeDrawingTap(_ point: PlanarPoint, tolerance: Double) {
         guard let document else { return }
-        guard let hit = DrawingSnap.nearest(in: document, to: point, tolerance: tolerance) else {
-            message = "交点・端点・点の近くをタップしてください。"
-            return
+        cancelDrawingTap()
+        let generation = drawingTapGeneration
+        let zone = zone
+        let axis = axis
+        let transform = activeTransform
+        let composesAxis = activeComposesAxis
+        let fromLatitude = reference?.latitude
+        let fromLongitude = reference?.longitude
+        let mode = pick
+        let fileName = fileName
+        drawingTapTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let hit = DrawingSnap.nearest(in: document, to: point, tolerance: tolerance)
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.drawingTapGeneration == generation else { return }
+                guard self.fileName == fileName else { return }
+                guard let hit else {
+                    self.message = "交点・端点・点の近くをタップしてください。"
+                    return
+                }
+                if mode == .drawingVertex {
+                    self.pending = hit.point
+                    self.pick = .idle
+                    self.message = "対応する場所を、地図・現在地・座標簿から選んでください。"
+                    return
+                }
+                self.inspection = DrawingPlacement.inspect(
+                    point: hit.point,
+                    zone: zone,
+                    axis: axis,
+                    transform: transform,
+                    fromLatitude: fromLatitude,
+                    fromLongitude: fromLongitude,
+                    composesAxis: composesAxis,
+                    snapLabel: hit.kind.label
+                )
+            }
         }
-        if pick == .drawingVertex {
-            pending = hit.point
-            pick = .idle
-            message = "対応する場所を、地図・現在地・座標簿から選んでください。"
-            return
-        }
-        inspection = DrawingPlacement.inspect(
-            point: hit.point,
-            zone: zone,
-            axis: axis,
-            transform: activeTransform,
-            fromLatitude: reference?.latitude,
-            fromLongitude: reference?.longitude,
-            composesAxis: activeComposesAxis,
-            snapLabel: hit.kind.label
-        )
+    }
+
+    private func cancelDrawingTap() {
+        drawingTapGeneration += 1
+        drawingTapTask?.cancel()
+        drawingTapTask = nil
     }
 
     func setStationInterval(_ text: String) {
@@ -889,6 +1157,7 @@ final class DrawingSession: ObservableObject {
             message = "先に図面の点をタップしてください。"
             return
         }
+        releaseFreeze()
         pairs.append(AlignmentPair(
             drawingX: pending.x,
             drawingY: pending.y,
@@ -904,11 +1173,14 @@ final class DrawingSession: ObservableObject {
     }
 
     func removePair(_ id: String) {
+        releaseFreeze()
         pairs.removeAll { $0.id == id }
         refresh()
     }
 
     func setLockScale(_ locked: Bool) {
+        guard locked != lockScale else { return }
+        releaseFreeze()
         lockScale = locked
         refresh()
     }
@@ -918,11 +1190,20 @@ final class DrawingSession: ObservableObject {
             message = "先に図面を読み込んでください。"
             return
         }
-        guard let fit, pairs.count >= 2 else {
-            message = "対応は2組以上にしてください。"
+        guard let fit, AlignmentSaveGate.allows(
+            residualCount: fit.residualsMeters.count,
+            pairCount: pairs.count,
+            fitZone: fitZone ?? zone,
+            siteZone: zone
+        ) else {
+            message = (fitZone ?? zone) != zone
+                ? "合わせは\(fitZone ?? zone)系で作りました。現場は\(zone)系になっています。"
+                : (pairs.count < 2
+                    ? "対応は2組以上にしてください。"
+                    : "対応点と残差が一致しないので、保存しません。合わせ直してください。")
             return
         }
-        let accuracy = accuracy
+        let accuracy = AlignmentAccuracy.decide(pairs.map(\.kind))
         let record = AlignmentRecord(
             name: alignmentName,
             version: 0,
@@ -941,7 +1222,8 @@ final class DrawingSession: ObservableObject {
         do {
             let stored = try ProjectStore.saveAlignment(record, projectName: project.name, at: projectsRoot)
             alignments = (try? ProjectStore.alignments(projectName: project.name, at: projectsRoot)) ?? alignments
-            activeAlignmentID = stored.id
+            restoreSaved(stored)
+            persistProject()
             message = "合わせ「\(stored.name)」の版 \(stored.version) を設計に置きました。元の図面は変えていません。"
         } catch let error as ProjectStoreError {
             message = error.description
@@ -951,15 +1233,59 @@ final class DrawingSession: ObservableObject {
     }
 
     func use(_ record: AlignmentRecord) {
-        activeAlignmentID = record.id
         zone = record.zone
         axis = record.axis
-        lockScale = record.lockScale
-        pairs = record.pairs
         alignmentName = record.name
         project?.zone = record.zone
+        project?.zoneSource = .chosen
         project?.axis = record.axis
+        zoneConflict = nil
+        pendingAlignment = nil
+        restoreSaved(record)
         persistProject()
+        refreshMap()
+    }
+
+    /// 人が、合わせを作った系を現場の系にする。
+    func adoptAlignmentZone() {
+        guard let record = pendingAlignment else { return }
+        zone = record.zone
+        axis = record.axis
+        project?.zone = record.zone
+        project?.zoneSource = .chosen
+        project?.axis = record.axis
+        zoneConflict = nil
+        pendingAlignment = nil
+        restoreSaved(record)
+        persistProject()
+        refreshMap()
+        message = "合わせの\(record.zone)系を使います。"
+    }
+
+    /// 人が、現場の系を残し、食い違う合わせは適用しない。
+    func keepSiteZone() {
+        pendingAlignment = nil
+        zoneConflict = nil
+        message = "現場の系のままにします。"
+    }
+
+    func presentZoneConflict(_ text: String) {
+        zoneConflict = text
+        message = text
+    }
+
+    func clearZoneConflict() {
+        zoneConflict = nil
+    }
+
+    /// 保存した配置を捨て、人が選び直したときだけ計算する。
+    func beginRealign() {
+        placementFrozen = false
+        heldAlignment = nil
+        pairs = []
+        fit = nil
+        activeAlignmentID = nil
+        message = "合わせ直します。対応点を2組以上選んで、保存してください。"
         refresh()
     }
 
@@ -1055,7 +1381,7 @@ final class DrawingSession: ObservableObject {
         do {
             let stored = try ProjectStore.saveAlignment(record, projectName: current.name, at: projectsRoot)
             alignments = (try? ProjectStore.alignments(projectName: current.name, at: projectsRoot)) ?? alignments
-            activeAlignmentID = stored.id
+            restoreSaved(stored)
             persistProject()
             refresh()
             message = "背景のずれで合わせました。札は\(AlignmentAccuracy.mapGrade.rawValue)です。\(AlignmentAccuracy.stakeoutNotice)"
@@ -1128,11 +1454,102 @@ final class DrawingSession: ObservableObject {
             guard generation == self.loadGeneration else { return }
             self.importProgress = nil
             self.message = text
+            self.onImportFailed?(text)
         }
+    }
+
+    /// 位置合わせが要ると書かれた図面でも、系を決めて置いたあとは地図から外さない。
+    private var awaitsAlignment: Bool {
+        guard let document else { return false }
+        return document.unitWarning?.contains("位置合わせが必要") == true
+            && heldAlignment == nil
+            && activeTransform == nil
+            && project?.zone == nil
+    }
+
+    private func persistHeldAlignment() {
+        guard let heldAlignment, let project, let fileName else {
+            persistProject()
+            return
+        }
+        let record = AlignmentRecord(
+            name: "配置",
+            version: 0,
+            createdAt: Date(),
+            zone: zone,
+            axis: axis,
+            lockScale: true,
+            transform: heldAlignment,
+            pairs: [],
+            residualsMeters: [],
+            rmsMeters: 0,
+            accuracyTag: .mapGrade,
+            stakeoutNotice: AlignmentAccuracy.stakeoutNotice,
+            drawingFileName: fileName,
+            composesAxis: false
+        )
+        if let stored = try? ProjectStore.saveAlignment(record, projectName: project.name, at: projectsRoot) {
+            alignments = (try? ProjectStore.alignments(projectName: project.name, at: projectsRoot)) ?? alignments
+            restoreSaved(stored)
+        }
+        persistProject()
+    }
+
+    /// ディスクの変換・対応点・残差・札を、計算せずに置く。
+    private func restoreSaved(_ record: AlignmentRecord) {
+        activeAlignmentID = record.id
+        pairs = record.pairs
+        lockScale = record.lockScale
+        let transform = record.restoredTransform
+        heldAlignment = transform
+        placementFrozen = true
+        fit = SimilarityFit(
+            transform: transform,
+            residualsMeters: record.residualsMeters,
+            rmsMeters: record.rmsMeters
+        )
+        project?.lastAlignmentID = record.id
+        fitZone = record.zone
+    }
+
+    /// 対応点を足す・外す・縮尺固定を変えたら、保存した変換を捨てて計算し直す。
+    private func releaseFreeze() {
+        guard placementFrozen else { return }
+        placementFrozen = false
+        heldAlignment = nil
+    }
+
+    /// 図面が宣言した系を、現場の確定した系を書き換えずに地図の札へ出す。
+    func showUncommittedZone(_ number: Int) {
+        guard PlaneRectangular.zone(number) != nil else { return }
+        zone = number
+    }
+
+    /// 人が選んでいない、残った系。meta の EPSG は上書きできる。
+    func noteLeftoverZone(_ number: Int) {
+        guard PlaneRectangular.zone(number) != nil else { return }
+        zone = number
+        project?.zone = number
+        project?.zoneSource = .automatic
+        persistProject()
+    }
+
+    /// 拒んだ図面は地図に残さない。読み込み中の採用も捨てる。
+    func concealUnplacedSheet() {
+        loadGeneration += 1
+        document = nil
+        fileName = nil
+        mapIndex = .empty
+        mapPaths = []
+        overlayCapped = false
+        mapRevision += 1
     }
 
     private func persistProject() {
         guard let project else { return }
+        if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            projects[index] = project
+        }
         try? ProjectStore.save(project, at: projectsRoot)
         if let fileName {
             try? ProjectStore.writeZoneTag(
@@ -1146,7 +1563,16 @@ final class DrawingSession: ObservableObject {
     }
 
     private func refresh() {
-        fit = AlignmentSolver.fit(pairs: pairs, zone: zone, lockScale: lockScale)
+        fit = AlignmentRefit.fit(
+            frozen: placementFrozen,
+            held: fit,
+            pairs: pairs,
+            zone: zone,
+            lockScale: lockScale
+        )
+        if !placementFrozen, fit != nil {
+            fitZone = zone
+        }
         suggestion = pairs.isEmpty ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
             (drawingX: $0.drawingX, drawingY: $0.drawingY, latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees)
         })
@@ -1174,6 +1600,7 @@ final class DrawingSession: ObservableObject {
         mapGeneration += 1
         let generation = mapGeneration
         guard let document else {
+            mapIndex = .empty
             mapPaths = []
             overlayCapped = false
             mapRevision += 1
@@ -1181,21 +1608,38 @@ final class DrawingSession: ObservableObject {
         }
         let zone = zone
         let axis = axis
-        let transform = activeTransform
-        let composes = activeComposesAxis
+        let transform = heldAlignment ?? activeTransform
+        let composes = MapCompose.forMap(
+            heldAlignmentIsSet: heldAlignment != nil,
+            activeComposesAxis: activeComposesAxis
+        )
+        let provisional = awaitsAlignment
+        if provisional {
+            DispatchQueue.main.async {
+                guard generation == self.mapGeneration else { return }
+                self.mapIndex = .empty
+                self.mapPaths = []
+                self.overlayCapped = false
+                self.mapRevision += 1
+            }
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            let built = DrawingPlacement.overlay(
+            let index = DrawingMapIndex.build(
                 document: document,
                 zone: zone,
                 axis: axis,
                 transform: transform,
                 composesAxis: composes
             )
+            let fitted = index.fitted()
             DispatchQueue.main.async {
                 guard generation == self.mapGeneration else { return }
-                self.mapPaths = built.paths
-                self.overlayCapped = built.capped
+                self.mapIndex = index
+                self.mapPaths = fitted.paths
+                self.overlayCapped = fitted.capped
                 self.mapRevision += 1
+                self.onMapPaths?()
             }
         }
     }

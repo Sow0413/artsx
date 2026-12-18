@@ -12,13 +12,17 @@ struct WorkBar: View {
                         field.selectWork(work.id)
                     } label: {
                         Text(work.shortTitle)
-                            .font(SurveyType(16, .heavy))
-                            .padding(.horizontal, 14)
+                            .font(SurveyType(15, .heavy))
+                            .padding(.horizontal, 12)
                             .frame(minHeight: OutdoorContrast.primaryPoints)
-                            .foregroundStyle(field.workCatalog.selectedID == work.id ? SurveyColor.onAccent : SurveyColor.muted)
+                            .foregroundStyle(field.workCatalog.selectedID == work.id ? SurveyColor.onAccent : SurveyColor.text)
                             .background(
-                                field.workCatalog.selectedID == work.id ? SurveyColor.blue : SurveyColor.card,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                field.workCatalog.selectedID == work.id ? SurveyColor.blue : SurveyColor.mapGlass,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
                             )
                     }
                     .buttonStyle(.plain)
@@ -29,22 +33,23 @@ struct WorkBar: View {
                     field.showsWorkSettings = true
                 } label: {
                     Text("数値")
-                        .font(SurveyType(16, .heavy))
-                        .padding(.horizontal, 14)
+                        .font(SurveyType(15, .heavy))
+                        .padding(.horizontal, 12)
                         .frame(minHeight: OutdoorContrast.primaryPoints)
                         .foregroundStyle(SurveyColor.text)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(SurveyColor.mapGlass, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
+                        )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("要求精度を編集")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
         }
-        .background(SurveyColor.background)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SurveyColor.line).frame(height: SurveyColor.stroke)
-            }
+        .frame(height: OutdoorContrast.primaryPoints + 6)
         .sheet(isPresented: $field.showsWorkSettings) {
             WorkSettingsSheet(field: field)
         }
