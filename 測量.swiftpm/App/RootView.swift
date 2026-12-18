@@ -37,6 +37,7 @@ struct RootView: View {
                 MapTabView(field: field, appearance: appearance)
                     .opacity(field.tab == .map ? 1 : 0)
                     .allowsHitTesting(field.tab == .map)
+                    .accessibilityElement(children: field.tab == .map ? .contain : .ignore)
                     .accessibilityHidden(field.tab != .map)
                 if field.tab != .map {
                     deskStack

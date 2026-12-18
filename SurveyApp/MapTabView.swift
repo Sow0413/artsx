@@ -73,7 +73,7 @@ struct MapTabView: View {
                     .frame(minHeight: 28)
                     .mapGlassPlate(corner: 8)
             }
-            if field.tab != .seat {
+            if field.tab == .map {
                 AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
             }
             if !SurveyBuild.basicMode, let correction = field.correctionStore.active {
