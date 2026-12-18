@@ -2,15 +2,29 @@ import MapKit
 import SwiftUI
 import SurveyCore
 
+/// 下端のタブに重なる部分はタップを通す。地図の UIView が前面に出ても「測る」が届く。
+final class SurveyMapCanvas: MKMapView {
+    var passThroughBottom: CGFloat = 0
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if passThroughBottom > 0, point.y >= bounds.height - passThroughBottom {
+            return false
+        }
+        return super.point(inside: point, with: event)
+    }
+}
+
 struct SurveyMapView: UIViewRepresentable {
     @ObservedObject var field: FieldModel
+    var passThroughBottom: CGFloat = 0
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
     func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView(frame: .zero)
+        let map = SurveyMapCanvas(frame: .zero)
+        map.passThroughBottom = passThroughBottom
         map.delegate = context.coordinator
         map.showsUserLocation = false
         map.pointOfInterestFilter = .excludingAll
@@ -26,6 +40,7 @@ struct SurveyMapView: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        (map as? SurveyMapCanvas)?.passThroughBottom = passThroughBottom
         map.isZoomEnabled = true
         map.isScrollEnabled = true
         map.isRotateEnabled = true

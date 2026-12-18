@@ -32,13 +32,20 @@ struct RootView: View {
 
     var body: some View {
         let _ = SurveyColor.install(appearance.outdoor)
-        ZStack {
-            MapTabView(field: field, appearance: appearance)
-                .opacity(field.tab == .map ? 1 : 0)
-                .allowsHitTesting(field.tab == .map)
-                .accessibilityHidden(field.tab != .map)
-            if field.tab != .map {
-                deskStack
+        VStack(spacing: 0) {
+            ZStack {
+                MapTabView(field: field, appearance: appearance)
+                    .opacity(field.tab == .map ? 1 : 0)
+                    .allowsHitTesting(field.tab == .map)
+                    .accessibilityHidden(field.tab != .map)
+                if field.tab != .map {
+                    deskStack
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // タブは地図の UIView と重ねない。1つだけ置くので、タップと選択が一致する。
+            if field.tab != .seat {
+                SurveyTabBar(selection: $field.tab)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,7 +128,7 @@ struct RootView: View {
         #endif
     }
 
-    /// 地図以外。地図は端までの MapTabView がタブも精度も持つ。
+    /// 地図以外。タブバーは外側に1つだけある。
     private var deskStack: some View {
         VStack(spacing: 0) {
             if field.extras.mesh {
@@ -169,9 +176,6 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if !SurveyBuild.basicMode, field.tab != .seat {
                 themeButton
-            }
-            if field.tab != .seat {
-                SurveyTabBar(selection: $field.tab)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

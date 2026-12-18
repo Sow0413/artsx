@@ -17,7 +17,8 @@ struct MapTabView: View {
         GeometryReader { geo in
             let controlsLimit = min(controlsHeight, max(96, geo.size.height * 0.32))
             ZStack {
-                SurveyMapView(field: field)
+                // 下端はタブの高さだけタップを通す。地図はタブの下まで描く。
+                SurveyMapView(field: field, passThroughBottom: MapChromeMetrics.tap + 36)
                     .ignoresSafeArea()
                 safetyRims
                 VStack(spacing: 6) {
@@ -28,11 +29,6 @@ struct MapTabView: View {
                     bottomChrome(limit: controlsLimit)
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // タブはセーフエリアの中に置く。地図の ignoresSafeArea と重ねると、
-            // 見た目の位置とタップ位置がずれて「測る」が選ばれない。
-            SurveyTabBar(selection: $field.tab)
         }
         .sheet(isPresented: $field.showsIncidentStats) {
             IncidentStatsSheet(field: field)
