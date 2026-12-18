@@ -23,7 +23,8 @@ final class BillingController: ObservableObject {
     private var updatesTask: Task<Void, Never>?
 
     /// Release は常にロックする。Debug の画面試験だけ `-surveyUITest` で外す。
-    static var releaseEnforced: Bool {
+    /// 既定引数から呼べるよう、MainActor の外に置く。
+    nonisolated static var releaseEnforced: Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-surveyUITest") {
             return false
