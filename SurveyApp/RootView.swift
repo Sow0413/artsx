@@ -48,36 +48,20 @@ struct RootView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
             }
-            if field.tab != .seat {
-                HStack(alignment: .center, spacing: 8) {
-                    AccuracyBadgeView(
-                        badge: field.badge,
-                        stage: field.stageTransition.stage,
-                        compact: field.tab == .map || field.tab == .measure || field.tab == .export
-                    )
-                    if SurveyBuild.basicMode, field.tab == .map {
-                        MapLoadMenu(field: field, showsDrawingImport: $showsDrawingImport)
-                    }
-                }
+            if field.tab != .seat, field.tab != .map {
+                AccuracyBadgeView(
+                    badge: field.badge,
+                    stage: field.stageTransition.stage,
+                    compact: field.tab == .measure || field.tab == .export
+                )
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
-                if SurveyBuild.basicMode, field.tab == .map, let message = field.coordinateMessage {
-                    Text(message)
-                        .font(SurveyType(14, .heavy))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .foregroundStyle(SurveyColor.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
-                        .accessibilityIdentifier("coordinate-result")
-                }
             }
-            if field.tab != .seat, let correction = field.correctionStore.active {
+            if field.tab != .seat, field.tab != .map, let correction = field.correctionStore.active {
                 CorrectionStatusBar(correction: correction)
             }
-            if field.tab != .seat, let progress = field.benchmarkProgressLabel {
+            if field.tab != .seat, field.tab != .map, let progress = field.benchmarkProgressLabel {
                 Text(progress)
                     .font(SurveyType(16, .heavy))
                     .foregroundStyle(SurveyColor.amber)
@@ -86,9 +70,10 @@ struct RootView: View {
                     .padding(.bottom, 6)
             }
             ZStack {
-                MapTabView(field: field, appearance: appearance)
+                MapTabView(field: field, appearance: appearance, showsDrawingImport: $showsDrawingImport)
                     .opacity(field.tab == .map ? 1 : 0)
                     .allowsHitTesting(field.tab == .map)
+                    .accessibilityElement(children: field.tab == .map ? .contain : .ignore)
                     .accessibilityHidden(field.tab != .map)
                 if field.tab == .drawing {
                     DrawingTabView(field: field, drawing: field.drawing)

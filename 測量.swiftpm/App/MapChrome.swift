@@ -1,6 +1,21 @@
 import SwiftUI
 import SurveyCore
 
+/// 地図の上に載せる操作の最小サイズ。RTK ボタンが基準で、これより縮めない。
+enum MapChromeMetrics {
+    static let tap: CGFloat = 44
+}
+
+extension View {
+    func mapGlassPlate(corner: CGFloat = 8, fill: Color = SurveyColor.mapGlass) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
+            )
+    }
+}
+
 struct AccuracyBadgeView: View {
     let badge: AccuracyBadgeModel
     var stage: PositionStage?
@@ -13,7 +28,7 @@ struct AccuracyBadgeView: View {
                 .frame(width: compact ? 14 : 16, height: compact ? 14 : 16)
             if compact {
                 Text(compactLine)
-                    .font(SurveyType(22, .heavy))
+                    .font(SurveyType(15, .heavy))
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
             } else {
@@ -49,14 +64,17 @@ struct AccuracyBadgeView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, compact ? 12 : 14)
-        .padding(.vertical, compact ? 6 : 12)
-        .frame(maxWidth: .infinity, minHeight: compact ? 0 : OutdoorContrast.primaryPoints, alignment: .leading)
+        .padding(.horizontal, compact ? 8 : 14)
+        .padding(.vertical, compact ? 4 : 12)
+        .frame(maxWidth: .infinity, minHeight: compact ? MapChromeMetrics.tap : OutdoorContrast.primaryPoints, alignment: .leading)
         .foregroundStyle(badge.tone.tint)
-        .background(badge.tone.badgeBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(
+            compact ? AnyShapeStyle(SurveyColor.mapGlass) : AnyShapeStyle(badge.tone.badgeBackground),
+            in: RoundedRectangle(cornerRadius: compact ? 10 : 16, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
+            RoundedRectangle(cornerRadius: compact ? 10 : 16, style: .continuous)
+                .stroke(compact ? SurveyColor.mapGlassStroke : SurveyColor.line, lineWidth: compact ? SurveyColor.mapStrokeWidth : SurveyColor.stroke)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("accuracy-badge")
@@ -96,13 +114,14 @@ struct SurveyTabBar: View {
                 Button {
                     selection = tab
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 1) {
                         Image(systemName: tab.symbol)
-                            .font(SurveyType(24, .semibold))
+                            .font(SurveyType(16, .semibold))
                         Text(tab.title)
-                            .font(SurveyType(14, .bold))
+                            .font(SurveyType(11, .bold))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 68)
+                    .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
+                    .contentShape(Rectangle())
                     .foregroundStyle(selection == tab ? SurveyColor.text : SurveyColor.muted)
                 }
                 .buttonStyle(.plain)
@@ -111,9 +130,9 @@ struct SurveyTabBar: View {
                 .accessibilityAddTraits(selection == tab ? .isSelected : [])
             }
         }
-        .background(SurveyColor.bar)
+        .background(SurveyColor.mapGlass)
         .overlay(alignment: .top) {
-            Rectangle().fill(SurveyColor.line).frame(height: SurveyColor.stroke)
+            Rectangle().fill(SurveyColor.mapGlassStroke).frame(height: SurveyColor.mapStrokeWidth)
         }
     }
 }
@@ -220,14 +239,10 @@ struct LocationPanel: View {
             }
         }
         .foregroundStyle(SurveyColor.text)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
-        )
+        .mapGlassPlate(corner: 14)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("location-panel")
     }
@@ -354,21 +369,18 @@ struct DownloadBar: View {
 
 struct AttributionLabel: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(GSITileCatalog.attribution)
-                .font(SurveyType(13, .heavy))
-            Text(GSITileCatalog.sourceCredit)
-                .font(SurveyType(11, .semibold))
-        }
-        .foregroundStyle(Color.black)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black, lineWidth: SurveyColor.stroke)
-        )
-        .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
+        Text("\(GSITileCatalog.attribution) / \(GSITileCatalog.sourceCredit)")
+            .font(SurveyType(10, .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(SurveyColor.outdoor ? Color.black.opacity(0.72) : Color.white.opacity(0.78))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                SurveyColor.outdoor ? Color.white.opacity(0.55) : Color.black.opacity(0.38),
+                in: Capsule()
+            )
+            .accessibilityLabel("\(GSITileCatalog.attribution)。\(GSITileCatalog.sourceCredit)")
     }
 }
 
@@ -379,10 +391,11 @@ struct RecenterButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: following ? "location.fill" : "location")
-                .font(SurveyType(22, .bold))
-                .frame(width: 60, height: 60)
-                .background(Color.white, in: Circle())
-                .foregroundStyle(Color.black)
+                .font(SurveyType(16, .bold))
+                .frame(width: MapChromeMetrics.tap, height: MapChromeMetrics.tap)
+                .foregroundStyle(SurveyColor.text)
+                .background(SurveyColor.mapGlass, in: Circle())
+                .overlay(Circle().stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("現在地へ")

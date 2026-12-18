@@ -198,13 +198,15 @@ final class DrawingSession: ObservableObject {
         }
     }
 
+    /// 別の現場の系を引き継がない。保存が無いときだけ初期の 9 系に戻す。
     func select(_ selected: SurveyProject) {
         loadGeneration += 1
         let generation = loadGeneration
-        project = selected
-        let committedZone = selected.zone
-        zone = committedZone ?? zone
-        axis = selected.axis
+        let stored = (try? ProjectStore.list(at: projectsRoot))?.first(where: { $0.id == selected.id }) ?? selected
+        project = stored
+        let committedZone = stored.zone
+        zone = committedZone ?? 9
+        axis = stored.axis
         heldAlignment = nil
         placementFrozen = false
         alignments = (try? ProjectStore.alignments(projectName: selected.name, at: projectsRoot)) ?? []
@@ -214,7 +216,7 @@ final class DrawingSession: ObservableObject {
         inspection = nil
         pendingAlignment = nil
         zoneConflict = nil
-        let active = AlignmentChoice.current(alignments, lastUsedID: selected.lastAlignmentID)
+        let active = AlignmentChoice.current(alignments, lastUsedID: stored.lastAlignmentID)
         let choice = ZoneConflict.onSelect(projectZone: committedZone, alignmentZone: active?.zone)
         zoneConflict = choice.notice
         if let active, choice.usesAlignment {
@@ -234,11 +236,11 @@ final class DrawingSession: ObservableObject {
         }
         camera.fittedID = nil
         importProgress = nil
-        applyCab(from: selected)
+        applyCab(from: stored)
         refresh()
         refreshPlacement(latitude: nil, longitude: nil, overrideZone: false)
         onProjectCommitted?()
-        guard let drawing = selected.drawings.last else { return }
+        guard let drawing = stored.drawings.last else { return }
         let drawingName = drawing.fileName
         let projectName = selected.name
         let root = projectsRoot
@@ -1517,8 +1519,22 @@ final class DrawingSession: ObservableObject {
         heldAlignment = nil
     }
 
+    /// 拒んだ図面は地図に残さない。読み込み中の採用も捨てる。
+    func concealUnplacedSheet() {
+        loadGeneration += 1
+        document = nil
+        fileName = nil
+        mapIndex = .empty
+        mapPaths = []
+        overlayCapped = false
+        mapRevision += 1
+    }
+
     private func persistProject() {
         guard let project else { return }
+        if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            projects[index] = project
+        }
         try? ProjectStore.save(project, at: projectsRoot)
         if let fileName {
             try? ProjectStore.writeZoneTag(

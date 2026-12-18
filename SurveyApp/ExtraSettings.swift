@@ -69,19 +69,21 @@ struct RTKEntryButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button("RTK", action: action)
-            .font(SurveyType(14, .heavy))
-            .foregroundStyle(ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(fill)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .accessibilityLabel("RTK 設定")
-            .accessibilityIdentifier("rtk-entry")
+        Button(action: action) {
+            Text("RTK")
+                .font(SurveyType(14, .heavy))
+                .foregroundStyle(ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: MapChromeMetrics.tap)
+                .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("RTK 設定")
+        .accessibilityIdentifier("rtk-entry")
     }
 
     private var fill: Color {

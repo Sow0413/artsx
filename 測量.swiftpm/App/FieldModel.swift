@@ -3976,6 +3976,7 @@ final class FieldModel: ObservableObject {
             canPlaceOnSite = false
             sheetUsesCoordinates = true
             sheetZoneChoices = []
+            drawing.concealUnplacedSheet()
             if let notice = decision.notice {
                 drawing.presentZoneConflict(notice)
                 sheetMessage = notice
@@ -4204,11 +4205,17 @@ final class FieldModel: ObservableObject {
     }
 
     private func prepareEPSGClash(holdFirst: Bool) {
-        drawing.createProject(named: "五系")
+        if let existing = drawing.projects.first(where: { $0.name == "五系" }) {
+            drawing.select(existing)
+        } else {
+            drawing.createProject(named: "五系")
+        }
         _ = drawing.noteCommittedZone(5, source: .chosen)
         trustedZone = 5
         trustedZoneSource = .chosen
         zoneIsExplicit = true
+        // 拒む図面を、前の試行で置いた線の上に出さない。
+        drawing.concealUnplacedSheet()
         let meta = Data("{\"epsg\":6674,\"axis\":\"EN\",\"unit\":\"m\"}".utf8)
         let dxf = Self.lineDXF(east: 1000, north: -250)
         if holdFirst {
@@ -4318,7 +4325,9 @@ final class FieldModel: ObservableObject {
         transform: Similarity2D?,
         select: String?
     ) {
-        if drawing.projects.contains(where: { $0.name == name }) {
+        if let existing = drawing.projects.first(where: { $0.name == name }) {
+            drawing.select(existing)
+            _ = drawing.noteCommittedZone(zone, source: .chosen)
             if let select, let project = drawing.projects.first(where: { $0.name == select }) {
                 drawing.select(project)
             }
@@ -4401,8 +4410,12 @@ final class FieldModel: ObservableObject {
               args.indices.contains(flag + 1) else { return }
         let mode = args[flag + 1]
         guard mode == "vi" || mode == "vi-fail" || mode == "vi-nomet" else { return }
-        if drawing.project == nil {
-            drawing.createProject(named: "六系")
+        if drawing.project?.name != "六系" {
+            if let existing = drawing.projects.first(where: { $0.name == "六系" }) {
+                drawing.select(existing)
+            } else {
+                drawing.createProject(named: "六系")
+            }
         }
         if mode == "vi-fail" {
             importProjectSheet(data: Data("not-a-dxf".utf8), fileName: "broken.dxf")
@@ -4412,8 +4425,13 @@ final class FieldModel: ObservableObject {
             importProjectSheet(data: VIPack.dxf, fileName: VIPack.dxfFileName)
             return
         }
-        // 試験は、伊良部の 16 系が残った状態から始める。meta の 6674 が上書きする。
+        // 試験は、伊良部の 16 系が残った状態から始める。人が選んだ系ではないので、meta の 6674 が上書きする。
+        drawing.project?.zone = 16
+        drawing.project?.zoneSource = .automatic
         drawing.zone = 16
+        trustedZone = nil
+        trustedZoneSource = nil
+        zoneIsExplicit = false
         importProjectSheet(
             data: VIPack.dxf,
             fileName: VIPack.dxfFileName,

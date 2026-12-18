@@ -12,11 +12,30 @@ private struct MapChromeHeight: PreferenceKey {
 struct MapTabView: View {
     @ObservedObject var field: FieldModel
     @ObservedObject var appearance: SurveyAppearance
+    @Binding var showsDrawingImport: Bool
     @State private var chromeHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
+                if field.tab == .map {
+                    AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+                    if SurveyBuild.basicMode, let message = field.coordinateMessage {
+                        Text(message)
+                            .font(SurveyType(13, .heavy))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .foregroundStyle(SurveyColor.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .mapGlassPlate(corner: 8)
+                            .padding(.horizontal, 8)
+                            .accessibilityIdentifier("coordinate-result")
+                    }
+                }
                 if let status = field.uiTestDrawingStatus {
                     Text(status)
                         .font(SurveyType(14, .heavy))
@@ -151,6 +170,28 @@ struct MapTabView: View {
                         .background(field.showIncidentHeat ? SurveyColor.red : SurveyColor.card)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
+                    if SurveyBuild.basicMode {
+                        MapLoadMenu(field: field, showsDrawingImport: $showsDrawingImport)
+                        Button(action: appearance.cycle) {
+                            Text(appearance.compactLabel)
+                                .font(SurveyType(13, .heavy))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: MapChromeMetrics.tap)
+                                .foregroundStyle(appearance.outdoor ? SurveyColor.color(OutdoorContrast.black) : SurveyColor.text)
+                                .background(
+                                    appearance.outdoor ? SurveyColor.color(OutdoorContrast.yellow).opacity(0.92) : SurveyColor.mapGlass,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("theme-toggle")
+                        .accessibilityLabel(appearance.label)
+                    }
                     Spacer()
                     if !SurveyBuild.basicMode {
                     Text(reachCaption)
@@ -216,11 +257,11 @@ struct MapTabView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             .background {
-                SurveyMapView(field: field)
+                SurveyMapView(field: field, passThroughBottom: MapChromeMetrics.tap + 36)
+                    .ignoresSafeArea()
             }
             .background(SurveyColor.mapBackdrop)
         }
-        .clipped()
         .overlay(alignment: .top) {
             if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
                 HStack(spacing: 12) {
@@ -557,18 +598,6 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("survey-points")
             }
-            if SurveyBuild.basicMode {
-                Button(action: appearance.cycle) {
-                    Text(appearance.label)
-                        .font(SurveyType(16, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(appearance.outdoor ? SurveyColor.color(OutdoorContrast.yellow) : SurveyColor.card)
-                        .foregroundStyle(appearance.outdoor ? SurveyColor.color(OutdoorContrast.black) : SurveyColor.text)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("theme-toggle")
-            }
         }
         .padding(.horizontal, 12)
     }
@@ -756,8 +785,8 @@ struct MapLoadMenu: View {
         } label: {
             Image(systemName: "square.and.arrow.down")
                 .font(SurveyType(18, .heavy))
-                .frame(width: 44, height: 44)
-                .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: MapChromeMetrics.tap, height: MapChromeMetrics.tap)
+                .mapGlassPlate(corner: 10)
                 .foregroundStyle(SurveyColor.text)
         }
         .accessibilityLabel("読込")

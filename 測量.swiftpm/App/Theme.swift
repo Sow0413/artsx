@@ -37,6 +37,19 @@ enum SurveyColor {
     static var bar: Color { outdoor ? color(OutdoorContrast.white) : Color(red: 16 / 255, green: 19 / 255, blue: 23 / 255) }
     static var mapBackdrop: Color { outdoor ? color(OutdoorContrast.white) : Color(red: 0.91, green: 0.94, blue: 0.89) }
 
+    /// 地図の上に載せる板。屋外は白を厚めに残し、文字が沈まないようにする。
+    static var mapGlass: Color {
+        outdoor
+            ? color(OutdoorContrast.white).opacity(0.88)
+            : Color(red: 16 / 255, green: 19 / 255, blue: 23 / 255).opacity(0.78)
+    }
+
+    static var mapGlassStroke: Color {
+        outdoor ? color(OutdoorContrast.black).opacity(0.88) : Color.white.opacity(0.22)
+    }
+
+    static var mapStrokeWidth: CGFloat { outdoor ? 1.25 : 1 }
+
     static func color(_ value: ContrastColor) -> Color {
         Color(red: value.red, green: value.green, blue: value.blue)
     }
@@ -75,6 +88,15 @@ final class SurveyAppearance: ObservableObject {
         case .automatic: return outdoor ? "表示 自動・屋外" : "表示 自動・屋内"
         case .outdoor: return "表示 屋外"
         case .indoor: return "表示 屋内"
+        }
+    }
+
+    /// 地図の RTK 横に置く短い札。読み上げは `label` のまま。
+    var compactLabel: String {
+        switch choice {
+        case .automatic: return outdoor ? "自動・屋外" : "自動・屋内"
+        case .outdoor: return "屋外"
+        case .indoor: return "屋内"
         }
     }
 
