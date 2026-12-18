@@ -909,8 +909,9 @@ struct DrawingTabView: View {
     }
 
     private var nearestControls: [ControlPoint] {
-        guard let position = field.workingReading.position else { return Array(field.controlPoints.prefix(6)) }
-        return field.controlPoints
+        let controls = field.controlPoints.filter { SurveyMarkLayer.markShape($0) == .control }
+        guard let position = field.workingReading.position else { return Array(controls.prefix(6)) }
+        return controls
             .sorted { lhs, rhs in
                 abs(lhs.latitudeDegrees - position.latitudeDegrees) + abs(lhs.longitudeDegrees - position.longitudeDegrees)
                     < abs(rhs.latitudeDegrees - position.latitudeDegrees) + abs(rhs.longitudeDegrees - position.longitudeDegrees)

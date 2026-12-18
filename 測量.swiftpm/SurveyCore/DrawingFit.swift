@@ -58,6 +58,38 @@ public enum DrawingAxis: String, Codable, Sendable, Equatable, CaseIterable {
 
 /// 図面の点を、平面の東・北（メートル）へ写す相似変換。移動、回転、縮尺。
 /// 出力の x は東、y は北。反転は入れない。
+/// 相似変換を、JSON の十進数を介さずビットのまま残す。
+public struct TransformBits: Sendable, Equatable, Codable {
+    public var scale: String
+    public var rotationDegrees: String
+    public var translationEasting: String
+    public var translationNorthing: String
+
+    public init(_ transform: Similarity2D) {
+        scale = Self.hex(transform.scale)
+        rotationDegrees = Self.hex(transform.rotationDegrees)
+        translationEasting = Self.hex(transform.translationEasting)
+        translationNorthing = Self.hex(transform.translationNorthing)
+    }
+
+    public var restored: Similarity2D {
+        Similarity2D(
+            scale: Self.double(scale),
+            rotationDegrees: Self.double(rotationDegrees),
+            translationEasting: Self.double(translationEasting),
+            translationNorthing: Self.double(translationNorthing)
+        )
+    }
+
+    private static func hex(_ value: Double) -> String {
+        String(value.bitPattern, radix: 16)
+    }
+
+    private static func double(_ hex: String) -> Double {
+        Double(bitPattern: UInt64(hex, radix: 16) ?? 0)
+    }
+}
+
 public struct Similarity2D: Sendable, Equatable, Codable {
     public var scale: Double
     public var rotationDegrees: Double
@@ -106,6 +138,33 @@ public struct SimilarityFit: Sendable, Equatable {
         self.transform = transform
         self.residualsMeters = residualsMeters
         self.rmsMeters = rmsMeters
+    }
+}
+
+public enum ScaleCheck {
+    public static let absoluteLimitMeters = 0.02
+    public static let ratioLimit = 1.0 / 10_000
+
+    public struct Result: Equatable, Sendable {
+        public var differenceMeters: Double
+        public var ratio: Double
+        public var passed: Bool
+    }
+
+    /// 図面の距離と測った距離。差が 2cm 以内、かつ 1/10000 以内のときだけ合格。
+    public static func compare(drawingMeters: Double, measuredMeters: Double) -> Result? {
+        guard drawingMeters.isFinite, measuredMeters.isFinite, drawingMeters > 0, measuredMeters > 0 else { return nil }
+        let difference = measuredMeters - drawingMeters
+        let ratio = abs(difference) / drawingMeters
+        let passed = abs(difference) <= absoluteLimitMeters + 1e-12 && ratio <= ratioLimit + 1e-15
+        return Result(differenceMeters: difference, ratio: ratio, passed: passed)
+    }
+}
+
+public enum SiteLocalize {
+    public static func fit(_ pairs: [(source: PlanarPoint, target: PlanarPoint)]) -> SimilarityFit? {
+        guard pairs.count >= PrecisionGate.minimumKnownPoints else { return nil }
+        return SimilaritySolver.fit(pairs, lockScale: true)
     }
 }
 
@@ -203,7 +262,7 @@ public enum AlignmentAccuracy: String, Codable, Sendable, Equatable {
     public static let stakeoutNotice = "測設では座標簿の点で合わせ直してください。"
 
     public static func decide(_ kinds: [AlignmentTargetKind]) -> AlignmentAccuracy {
-        guard !kinds.isEmpty, kinds.allSatisfy({ $0 == .coordinateBook }) else { return .mapGrade }
+        guard kinds.count >= 2, kinds.allSatisfy({ $0 == .coordinateBook }) else { return .mapGrade }
         return .coordinateBook
     }
 
@@ -228,8 +287,15 @@ public struct AlignmentRecord: Sendable, Equatable, Codable, Identifiable {
     public var drawingFileName: String
     /// true のとき、変換は軸で読んだ公共座標の上に載せる。手合わせは false で、図面の X Y を直接写す。
     public var composesAxis: Bool
+    /// 保存した変換のビット。復元はここを使い、計算し直さない。
+    public var transformBits: TransformBits?
 
     public var id: String { "\(name)-v\(version)" }
+
+    /// 保存したビット。無ければ、読んだ変換そのもの。
+    public var restoredTransform: Similarity2D {
+        transformBits?.restored ?? transform
+    }
 
     public init(
         name: String,
@@ -261,11 +327,12 @@ public struct AlignmentRecord: Sendable, Equatable, Codable, Identifiable {
         self.stakeoutNotice = stakeoutNotice
         self.drawingFileName = drawingFileName
         self.composesAxis = composesAxis
+        self.transformBits = TransformBits(transform)
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, version, createdAt, zone, axis, lockScale, transform, pairs
-        case residualsMeters, rmsMeters, accuracyTag, stakeoutNotice, drawingFileName, composesAxis
+        case residualsMeters, rmsMeters, accuracyTag, stakeoutNotice, drawingFileName, composesAxis, transformBits
     }
 
     public init(from decoder: Decoder) throws {
@@ -284,6 +351,7 @@ public struct AlignmentRecord: Sendable, Equatable, Codable, Identifiable {
         stakeoutNotice = try container.decodeIfPresent(String.self, forKey: .stakeoutNotice)
         drawingFileName = try container.decode(String.self, forKey: .drawingFileName)
         composesAxis = try container.decodeIfPresent(Bool.self, forKey: .composesAxis) ?? false
+        transformBits = try container.decodeIfPresent(TransformBits.self, forKey: .transformBits)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -302,6 +370,7 @@ public struct AlignmentRecord: Sendable, Equatable, Codable, Identifiable {
         try container.encodeIfPresent(stakeoutNotice, forKey: .stakeoutNotice)
         try container.encode(drawingFileName, forKey: .drawingFileName)
         try container.encode(composesAxis, forKey: .composesAxis)
+        try container.encode(transformBits ?? TransformBits(transform), forKey: .transformBits)
     }
 }
 

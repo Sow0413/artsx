@@ -1,14 +1,156 @@
 import SwiftUI
 import SurveyCore
 
+private enum DeliverPage: Hashable {
+    case drawing
+    case scale
+    case localize
+    case cad
+    case restore
+    case coordinate
+
+    var identifier: String {
+        switch self {
+        case .drawing: return "open-draw"
+        case .scale: return "open-scale"
+        case .localize: return "open-localize"
+        case .cad: return "open-cad"
+        case .restore: return "open-restore-points"
+        case .coordinate: return "open-coordinate"
+        }
+    }
+}
+
 struct ExportTabView: View {
     @ObservedObject var field: FieldModel
     @State private var accuracyText = ""
     @State private var importedDay = ""
+    @State private var deliverPath: [DeliverPage] = []
 
     private let listBottomClearance: CGFloat = 68 + 24
 
     var body: some View {
+        if SurveyBuild.basicMode {
+            futureEntrance
+        } else {
+            legacyExport
+        }
+    }
+
+    private var futureEntrance: some View {
+        NavigationStack(path: $deliverPath) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("図面を合わせて、点へ測設する。")
+                        .font(SurveyType(18, .heavy))
+                        .lineLimit(1)
+                        .accessibilityIdentifier("purpose-deliver")
+                    stepTile(order: 1, title: "図面を読み込む", systemImage: "doc", page: .drawing, status: field.projectSheet == nil ? "未着手" : "済", locked: false, later: false)
+                    stepTile(order: 2, title: "図面の縮尺設定／2点割り付け", systemImage: "ruler", page: .scale, status: "2cm・1/10000", locked: field.projectSheet == nil, later: false)
+                    stepTile(order: 3, title: "GNSSローカライズ", systemImage: "location.north.line", page: .localize, status: "3点以上", locked: false, later: false)
+                    stepTile(order: 4, title: "CAD測設", systemImage: "square.and.pencil", page: .cad, status: "地図でタップ", locked: false, later: false)
+                    Text("別の入口")
+                        .font(SurveyType(18, .heavy))
+                        .padding(.top, 8)
+                    stepTile(order: nil, title: "データから点の復元", systemImage: "arrow.uturn.backward", page: .restore, status: "書き出しから", locked: false, later: false)
+                    Text("測設")
+                        .font(SurveyType(18, .heavy))
+                        .padding(.top, 8)
+                    stepTile(order: nil, title: "座標を打って測設", systemImage: "scope", page: .coordinate, status: "未着手", locked: false, later: false)
+                }
+                .padding(20)
+                .padding(.bottom, listBottomClearance)
+            }
+            .accessibilityIdentifier("screen-export")
+            .background(SurveyColor.background)
+            .navigationTitle("出す")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(deliverPath.isEmpty ? .hidden : .visible, for: .navigationBar)
+            .onAppear { field.refreshProjectSheet() }
+            .navigationDestination(for: DeliverPage.self) { page in
+                deliverPage(page)
+            }
+        }
+        .foregroundStyle(SurveyColor.text)
+    }
+
+    private func stepTile(order: Int?, title: String, systemImage: String, page: DeliverPage, status: String, locked: Bool, later: Bool) -> some View {
+        Button {
+            deliverPath.append(page)
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(locked ? SurveyColor.muted : SurveyColor.blue)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(order.map { "\($0) \(title)" } ?? title)
+                        .font(SurveyType(18, .heavy))
+                        .lineLimit(2)
+                    Text(later ? "\(status)・次の版" : status)
+                        .font(SurveyType(15, .heavy))
+                        .foregroundStyle(locked ? SurveyColor.muted : SurveyColor.amber)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(SurveyColor.muted)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+            .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(locked ? SurveyColor.line : SurveyColor.blue, lineWidth: locked ? 1 : 3)
+            )
+            .opacity(locked ? 0.72 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(page.identifier)
+        .accessibilityLabel("\(title)。\(status)\(later ? "。次の版" : "")")
+    }
+
+    @ViewBuilder
+    private func deliverPage(_ page: DeliverPage) -> some View {
+        switch page {
+        case .coordinate:
+            BasicStakeoutCard(field: field)
+                .navigationTitle("座標を打って測設")
+                .navigationBarTitleDisplayMode(.inline)
+                .deliverBack { deliverPath.removeLast() }
+        case .drawing:
+            SheetImportPage(field: field) {
+                deliverPath.append(.scale)
+            }
+            .navigationTitle("図面を読み込む")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(SurveyColor.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .deliverBack { deliverPath.removeLast() }
+        case .scale:
+            ScaleCheckPage(field: field)
+                .navigationTitle("縮尺設定")
+                .navigationBarTitleDisplayMode(.inline)
+                .deliverBack { deliverPath.removeLast() }
+        case .localize:
+            LocalizePage(field: field)
+                .navigationTitle("GNSSローカライズ")
+                .navigationBarTitleDisplayMode(.inline)
+                .deliverBack { deliverPath.removeLast() }
+        case .cad:
+            CadStakePage(field: field)
+                .navigationTitle("CAD測設")
+                .navigationBarTitleDisplayMode(.inline)
+                .deliverBack { deliverPath.removeLast() }
+        case .restore:
+            RestorePointsPage(field: field)
+                .navigationTitle("点の復元")
+                .navigationBarTitleDisplayMode(.inline)
+                .deliverBack { deliverPath.removeLast() }
+        }
+    }
+
+    private var legacyExport: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("出す")
@@ -234,5 +376,21 @@ struct ExportTabView: View {
         case .dgps: return "DGPS"
         case .standalone, .none: return "単独"
         }
+    }
+}
+
+private extension View {
+    func deliverBack(action: @escaping () -> Void) -> some View {
+        navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(action: action) {
+                        Label("戻る", systemImage: "chevron.left")
+                            .font(SurveyType(18, .heavy))
+                            .frame(minWidth: 56, minHeight: 56)
+                    }
+                    .accessibilityIdentifier("deliver-back")
+                }
+            }
     }
 }

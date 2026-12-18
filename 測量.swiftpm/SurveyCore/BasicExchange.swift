@@ -55,6 +55,33 @@ public enum CoordinateExchange {
         }
     }
 
+    /// 最初の平面点。緯度経度だけの CSV は nil。
+    public static func firstPlane(data: Data, filename: String) -> (northing: Double, easting: Double)? {
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS) else { return nil }
+        if text.contains("latitude_deg") { return nil }
+        if filename.lowercased().hasSuffix("sima") || text.contains("A01,") {
+            for raw in text.split(whereSeparator: \.isNewline) {
+                let fields = split(String(raw))
+                guard fields.first == "A01", fields.count >= 5,
+                      let north = Double(fields[3]), let east = Double(fields[4]) else { continue }
+                return (north, east)
+            }
+            return nil
+        }
+        let rows = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+        guard let header = rows.first else { return nil }
+        let columns = split(header)
+        let index = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, $0) })
+        guard let northIndex = index["北"], let eastIndex = index["東"] else { return nil }
+        for row in rows.dropFirst() {
+            let fields = split(row)
+            guard northIndex < fields.count, eastIndex < fields.count,
+                  let north = Double(fields[northIndex]), let east = Double(fields[eastIndex]) else { continue }
+            return (north, east)
+        }
+        return nil
+    }
+
     public static func parseSIMA(_ text: String, zone: Int) -> [CoordinateBookEntry] {
         text.split(whereSeparator: \.isNewline).compactMap { raw in
             let fields = split(String(raw))
@@ -66,7 +93,7 @@ public enum CoordinateExchange {
                 name: name,
                 latitudeDegrees: geo.latitudeDegrees,
                 longitudeDegrees: geo.longitudeDegrees,
-                ellipsoidalHeightMeters: Double(fields[5]),
+                ellipsoidalHeightMeters: nil,
                 horizontalAccuracyMeters: 0,
                 verticalAccuracyMeters: nil,
                 satelliteCount: nil,
@@ -168,7 +195,7 @@ public struct BasicStakeoutGuide: Equatable, Sendable {
         if let heightMeters {
             height = String(format: " 高 %+.2fm", heightMeters)
         } else {
-            height = " 高 —"
+            height = " 高さは未確認"
         }
         let quality: String
         switch solution {
@@ -186,7 +213,33 @@ public struct BasicStakeoutGuide: Equatable, Sendable {
 }
 
 public enum BasicStakeout {
-    public static func guide(from position: GeodeticPosition, to target: CoordinateBookEntry, zone: Int) -> BasicStakeoutGuide? {
+    public static func guide(
+        from position: GeodeticPosition,
+        to target: CoordinateBookEntry,
+        zone: Int,
+        targetEasting: Double? = nil,
+        targetNorthing: Double? = nil
+    ) -> BasicStakeoutGuide? {
+        let height = position.ellipsoidalHeightMeters.flatMap { current in
+            target.ellipsoidalHeightMeters.map { current - $0 }
+        }
+        if let targetEasting, let targetNorthing, targetEasting.isFinite, targetNorthing.isFinite,
+           let here = PlaneRectangular.forward(
+            latitudeDegrees: position.latitudeDegrees,
+            longitudeDegrees: position.longitudeDegrees,
+            zone: zone
+           ) {
+            let north = targetNorthing - here.northingMeters
+            let east = targetEasting - here.eastingMeters
+            return BasicStakeoutGuide(
+                distanceMeters: (north * north + east * east).squareRoot(),
+                azimuthDegrees: azimuth(north: north, east: east),
+                northMeters: north,
+                eastMeters: east,
+                heightMeters: height,
+                solution: position.fixQuality
+            )
+        }
         guard let inverse = GRS80Geodesic.inverse(
             latitude1: position.latitudeDegrees,
             longitude1: position.longitudeDegrees,
@@ -202,9 +255,6 @@ public enum BasicStakeout {
             longitudeDegrees: target.longitudeDegrees,
             zone: zone
         ) else { return nil }
-        let height = position.ellipsoidalHeightMeters.flatMap { current in
-            target.ellipsoidalHeightMeters.map { current - $0 }
-        }
         return BasicStakeoutGuide(
             distanceMeters: inverse.distanceMeters,
             azimuthDegrees: inverse.azimuthDegrees,
@@ -213,6 +263,14 @@ public enum BasicStakeout {
             heightMeters: height,
             solution: position.fixQuality
         )
+    }
+
+    /// 北を0°、東を90°。平面の差から出す。測地の逆計算は使わない。
+    private static func azimuth(north: Double, east: Double) -> Double {
+        guard north != 0 || east != 0 else { return 0 }
+        var degrees = atan2(east, north) * 180 / .pi
+        if degrees < 0 { degrees += 360 }
+        return degrees
     }
 }
 
