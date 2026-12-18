@@ -83,6 +83,9 @@ final class DrawingSession: ObservableObject {
     private var referenceStamp: (latitude: Double, longitude: Double)?
     private var loadGeneration = 0
     private var mapGeneration = 0
+    /// 図面タップのスナップ。新しいタップが来たら、古い結果は捨てる。
+    private var drawingTapTask: Task<Void, Never>?
+    private var drawingTapGeneration = 0
     /// 点名合わせのあと、図面の XY を公共座標へ写す。無いあいだは現場座標を地図に載せない。
     private var heldAlignment: Similarity2D?
     /// 保存した配置を使っているあいだは、変換を計算し直さない。
@@ -1005,32 +1008,57 @@ final class DrawingSession: ObservableObject {
     }
 
     func cancelPick() {
+        cancelDrawingTap()
         pick = .idle
         pending = nil
     }
 
     func takeDrawingTap(_ point: PlanarPoint, tolerance: Double) {
         guard let document else { return }
-        guard let hit = DrawingSnap.nearest(in: document, to: point, tolerance: tolerance) else {
-            message = "交点・端点・点の近くをタップしてください。"
-            return
+        cancelDrawingTap()
+        let generation = drawingTapGeneration
+        let zone = zone
+        let axis = axis
+        let transform = activeTransform
+        let composesAxis = activeComposesAxis
+        let fromLatitude = reference?.latitude
+        let fromLongitude = reference?.longitude
+        let mode = pick
+        let fileName = fileName
+        drawingTapTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let hit = DrawingSnap.nearest(in: document, to: point, tolerance: tolerance)
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.drawingTapGeneration == generation else { return }
+                guard self.fileName == fileName else { return }
+                guard let hit else {
+                    self.message = "交点・端点・点の近くをタップしてください。"
+                    return
+                }
+                if mode == .drawingVertex {
+                    self.pending = hit.point
+                    self.pick = .idle
+                    self.message = "対応する場所を、地図・現在地・座標簿から選んでください。"
+                    return
+                }
+                self.inspection = DrawingPlacement.inspect(
+                    point: hit.point,
+                    zone: zone,
+                    axis: axis,
+                    transform: transform,
+                    fromLatitude: fromLatitude,
+                    fromLongitude: fromLongitude,
+                    composesAxis: composesAxis,
+                    snapLabel: hit.kind.label
+                )
+            }
         }
-        if pick == .drawingVertex {
-            pending = hit.point
-            pick = .idle
-            message = "対応する場所を、地図・現在地・座標簿から選んでください。"
-            return
-        }
-        inspection = DrawingPlacement.inspect(
-            point: hit.point,
-            zone: zone,
-            axis: axis,
-            transform: activeTransform,
-            fromLatitude: reference?.latitude,
-            fromLongitude: reference?.longitude,
-            composesAxis: activeComposesAxis,
-            snapLabel: hit.kind.label
-        )
+    }
+
+    private func cancelDrawingTap() {
+        drawingTapGeneration += 1
+        drawingTapTask?.cancel()
+        drawingTapTask = nil
     }
 
     func setStationInterval(_ text: String) {

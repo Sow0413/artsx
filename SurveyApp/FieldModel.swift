@@ -343,6 +343,9 @@ final class FieldModel: ObservableObject {
     private var readTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     private var benchmarkTask: Task<Void, Never>?
+    /// 地図タップのスナップ。新しいタップが来たら、古い結果は捨てる。
+    private var mapSnapTask: Task<Void, Never>?
+    private var mapSnapGeneration = 0
     private var visibleBounds: GeoBounds?
     private var visibleZoom: Int?
     private var campaignPoint: ControlPoint?
@@ -2864,6 +2867,7 @@ final class FieldModel: ObservableObject {
     }
 
     func dismissMapTarget() {
+        cancelMapSnap()
         cadStaking = false
         cadPick = nil
         basicTarget = nil
@@ -2873,12 +2877,39 @@ final class FieldModel: ObservableObject {
         stakePlane = nil
     }
 
+    /// 図面の頂点へ寄せる。図面全体の交点総当たりはしない。
     func snapDrawingVertex() {
         guard let coordinate = drawing.mapPaths.first?.coordinates.first else { return }
-        handleMapTap(latitude: coordinate.latitudeDegrees, longitude: coordinate.longitudeDegrees, free: false, forced: true)
+        let latitude = coordinate.latitudeDegrees
+        let longitude = coordinate.longitudeDegrees
+        let zone = trustedZone ?? drawing.zone
+        guard let projected = PlaneRectangular.forward(
+            latitudeDegrees: latitude,
+            longitudeDegrees: longitude,
+            zone: zone
+        ) else { return }
+        cancelMapSnap()
+        if let document = drawing.document,
+           let local = DrawingPlacement.toDrawing(
+            easting: projected.eastingMeters,
+            northing: projected.northingMeters,
+            axis: drawing.axis,
+            transform: drawing.activeTransform,
+            composesAxis: drawing.activeComposesAxis
+           ),
+           let hit = DrawingSnap.nearestVertex(in: document, to: local) {
+            finishDrawingSnap(hit, document: document, zone: zone)
+            return
+        }
+        let ground = SnapTolerance.groundMeters(
+            longitudeDelta: viewport.longitudeDelta,
+            latitudeDegrees: latitude,
+            screenWidthPoints: 390
+        )
+        _ = snapControlPoint(latitude: latitude, longitude: longitude, ground: ground, zone: zone)
     }
 
-    func handleMapTap(latitude: Double, longitude: Double, free: Bool, forced: Bool = false, mapWidth: Double = 390) {
+    func handleMapTap(latitude: Double, longitude: Double, free: Bool, mapWidth: Double = 390) {
         let zone = trustedZone ?? drawing.zone
         guard let projected = PlaneRectangular.forward(
             latitudeDegrees: latitude,
@@ -2901,58 +2932,22 @@ final class FieldModel: ObservableObject {
                ) {
                 let fileScale = drawing.activeTransform.map { abs($0.scale) } ?? document.metersPerUnit
                 let reach = SnapTolerance.drawingUnits(
-                    groundMeters: forced ? 1_000_000 : ground,
+                    groundMeters: ground,
                     metersPerFileUnit: fileScale
                 )
-                if let hit = DrawingSnap.nearest(in: document, to: local, tolerance: reach) {
-                    let plane = DrawingPlacement.toPlane(
-                        hit.point,
-                        axis: drawing.axis,
-                        transform: drawing.activeTransform,
-                        composesAxis: drawing.activeComposesAxis
-                    )
-                    guard let geo = PlaneRectangular.inverse(
-                        northingMeters: plane.northing,
-                        eastingMeters: plane.easting,
-                        zone: zone
-                    ) else { return }
-                    let named = label(near: hit.point, in: document).flatMap { StakeTargetNames.isName($0) ? $0 : nil }
-                    cadPick = CadPick(
-                        name: named ?? "図面の点",
-                        latitude: geo.latitudeDegrees,
-                        longitude: geo.longitudeDegrees,
-                        snapKind: hit.kind.label,
-                        eastingMeters: plane.easting,
-                        northingMeters: plane.northing,
-                        zone: zone
-                    )
-                    return
-                }
+                scheduleMapSnap(
+                    document: document,
+                    local: local,
+                    reach: reach,
+                    zone: zone,
+                    latitude: latitude,
+                    longitude: longitude,
+                    ground: ground,
+                    revision: drawing.mapRevision
+                )
+                return
             }
-            if let point = controlPoints.min(by: { lhs, rhs in
-                hypot(lhs.latitudeDegrees - latitude, lhs.longitudeDegrees - longitude)
-                    < hypot(rhs.latitudeDegrees - latitude, rhs.longitudeDegrees - longitude)
-            }) {
-                let north = (point.latitudeDegrees - latitude) * 111_320
-                let east = (point.longitudeDegrees - longitude) * 111_320 * max(0.2, abs(cos(latitude * .pi / 180)))
-                if (north * north + east * east).squareRoot() <= ground {
-                    let held = PlaneRectangular.forward(
-                        latitudeDegrees: point.latitudeDegrees,
-                        longitudeDegrees: point.longitudeDegrees,
-                        zone: zone
-                    )
-                    cadPick = CadPick(
-                        name: point.name,
-                        latitude: point.latitudeDegrees,
-                        longitude: point.longitudeDegrees,
-                        snapKind: "点",
-                        eastingMeters: held?.eastingMeters,
-                        northingMeters: held?.northingMeters,
-                        zone: zone
-                    )
-                    return
-                }
-            }
+            if snapControlPoint(latitude: latitude, longitude: longitude, ground: ground, zone: zone) { return }
         }
         guard free else { return }
         cadPick = CadPick(
@@ -2963,6 +2958,89 @@ final class FieldModel: ObservableObject {
             northingMeters: projected.northingMeters,
             zone: zone
         )
+    }
+
+    /// 連続タップは世代だけ残す。計算は裏で行い、結果はメインで書く。
+    private func scheduleMapSnap(
+        document: DrawingDocument,
+        local: PlanarPoint,
+        reach: Double,
+        zone: Int,
+        latitude: Double,
+        longitude: Double,
+        ground: Double,
+        revision: Int
+    ) {
+        cancelMapSnap()
+        let generation = mapSnapGeneration
+        mapSnapTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let hit = DrawingSnap.nearest(in: document, to: local, tolerance: reach)
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.mapSnapGeneration == generation else { return }
+                guard self.drawing.mapRevision == revision else { return }
+                if let hit {
+                    self.finishDrawingSnap(hit, document: document, zone: zone)
+                    return
+                }
+                _ = self.snapControlPoint(latitude: latitude, longitude: longitude, ground: ground, zone: zone)
+            }
+        }
+    }
+
+    private func cancelMapSnap() {
+        mapSnapGeneration += 1
+        mapSnapTask?.cancel()
+        mapSnapTask = nil
+    }
+
+    private func finishDrawingSnap(_ hit: DrawingSnapHit, document: DrawingDocument, zone: Int) {
+        let plane = DrawingPlacement.toPlane(
+            hit.point,
+            axis: drawing.axis,
+            transform: drawing.activeTransform,
+            composesAxis: drawing.activeComposesAxis
+        )
+        guard let geo = PlaneRectangular.inverse(
+            northingMeters: plane.northing,
+            eastingMeters: plane.easting,
+            zone: zone
+        ) else { return }
+        let named = label(near: hit.point, in: document).flatMap { StakeTargetNames.isName($0) ? $0 : nil }
+        cadPick = CadPick(
+            name: named ?? "図面の点",
+            latitude: geo.latitudeDegrees,
+            longitude: geo.longitudeDegrees,
+            snapKind: hit.kind.label,
+            eastingMeters: plane.easting,
+            northingMeters: plane.northing,
+            zone: zone
+        )
+    }
+
+    private func snapControlPoint(latitude: Double, longitude: Double, ground: Double, zone: Int) -> Bool {
+        guard let point = controlPoints.min(by: { lhs, rhs in
+            hypot(lhs.latitudeDegrees - latitude, lhs.longitudeDegrees - longitude)
+                < hypot(rhs.latitudeDegrees - latitude, rhs.longitudeDegrees - longitude)
+        }) else { return false }
+        let north = (point.latitudeDegrees - latitude) * 111_320
+        let east = (point.longitudeDegrees - longitude) * 111_320 * max(0.2, abs(cos(latitude * .pi / 180)))
+        guard (north * north + east * east).squareRoot() <= ground else { return false }
+        let held = PlaneRectangular.forward(
+            latitudeDegrees: point.latitudeDegrees,
+            longitudeDegrees: point.longitudeDegrees,
+            zone: zone
+        )
+        cadPick = CadPick(
+            name: point.name,
+            latitude: point.latitudeDegrees,
+            longitude: point.longitudeDegrees,
+            snapKind: "点",
+            eastingMeters: held?.eastingMeters,
+            northingMeters: held?.northingMeters,
+            zone: zone
+        )
+        return true
     }
 
     func stakeCadPick() {

@@ -50,6 +50,10 @@ public struct DrawingSnapHit: Sendable, Equatable {
 }
 
 public enum DrawingSnap {
+    /// 交点の総当たりは、タップとの距離が近い曲線だけ、この本数まで。
+    /// 索引の並びで先に切ると、後から入る長い線の交点が落ちる。
+    private static let crossingCandidateCap = 64
+
     /// タップ位置から、見えている図形の端点・点・交点・中心・線上。上位が半径内にあれば線上は出さない。
     public static func nearest(in document: DrawingDocument, to point: PlanarPoint, tolerance: Double) -> DrawingSnapHit? {
         guard tolerance > 0, tolerance.isFinite else { return nil }
@@ -57,33 +61,63 @@ public enum DrawingSnap {
         let query = DrawingBounds(minX: point.x, minY: point.y, maxX: point.x, maxY: point.y).padded(tolerance)
         let ids = document.index.entityIDs(in: query)
         var candidates: [DrawingSnapHit] = []
-        var near: [(entity: Int, feature: Curve)] = []
+        var near: [NearCurve] = []
         for id in ids {
+            if Task.isCancelled { return nil }
             guard document.entities.indices.contains(id), visible.contains(document.entities[id].layer) else { continue }
             let entity = document.entities[id]
             switch entity.primitive {
             case let .point(vertex):
                 consider(vertex, as: .point, near: point, tolerance: tolerance, into: &candidates)
             case let .line(start, end):
-                consider(start, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
-                consider(end, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
-                let segment = Segment2D(start: start, end: end)
-                if let foot = foot(on: segment, from: point) {
-                    consider(foot, as: .onLine, near: point, tolerance: tolerance, into: &candidates)
+                if query.contains(start) {
+                    consider(start, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
                 }
-                if distance(to: segment, from: point) <= tolerance {
-                    near.append((id, .segment(segment)))
+                if query.contains(end) {
+                    consider(end, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
                 }
+                considerSegment(
+                    Segment2D(start: start, end: end),
+                    entity: id,
+                    near: point,
+                    tolerance: tolerance,
+                    search: query,
+                    candidates: &candidates,
+                    curves: &near
+                )
             case let .polyline(vertices, closed, _):
+                var step = 0
                 for vertex in vertices {
-                    consider(vertex, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
-                }
-                for segment in edges(vertices, closed: closed) {
-                    if let foot = foot(on: segment, from: point) {
-                        consider(foot, as: .onLine, near: point, tolerance: tolerance, into: &candidates)
+                    step += 1
+                    if step.isMultiple(of: 48), Task.isCancelled { return nil }
+                    if query.contains(vertex) {
+                        consider(vertex, as: .endpoint, near: point, tolerance: tolerance, into: &candidates)
                     }
-                    if distance(to: segment, from: point) <= tolerance {
-                        near.append((id, .segment(segment)))
+                }
+                if vertices.count >= 2 {
+                    for index in 1..<vertices.count {
+                        step += 1
+                        if step.isMultiple(of: 48), Task.isCancelled { return nil }
+                        considerSegment(
+                            Segment2D(start: vertices[index - 1], end: vertices[index]),
+                            entity: id,
+                            near: point,
+                            tolerance: tolerance,
+                            search: query,
+                            candidates: &candidates,
+                            curves: &near
+                        )
+                    }
+                    if closed, let first = vertices.first, let last = vertices.last, first.distance(to: last) > 1e-9 {
+                        considerSegment(
+                            Segment2D(start: last, end: first),
+                            entity: id,
+                            near: point,
+                            tolerance: tolerance,
+                            search: query,
+                            candidates: &candidates,
+                            curves: &near
+                        )
                     }
                 }
             case let .arc(center, radius, start, end, _):
@@ -95,26 +129,33 @@ public enum DrawingSnap {
                 if let onArc = nearest(onArcCenter: center, radius: radius, start: start, end: end, to: point) {
                     consider(onArc, as: .onLine, near: point, tolerance: tolerance, into: &candidates)
                 }
-                if distance(toArcCenter: center, radius: radius, start: start, end: end, from: point) <= tolerance {
-                    near.append((id, .arc(center: center, radius: radius, start: start, end: end)))
+                let gap = distance(toArcCenter: center, radius: radius, start: start, end: end, from: point)
+                if gap <= tolerance {
+                    near.append(NearCurve(
+                        entity: id,
+                        feature: .arc(center: center, radius: radius, start: start, end: end),
+                        distance: gap
+                    ))
                 }
             case let .circle(center, radius):
                 consider(center, as: .center, near: point, tolerance: tolerance, into: &candidates)
                 if let onCircle = nearest(onCircleCenter: center, radius: radius, to: point) {
                     consider(onCircle, as: .onLine, near: point, tolerance: tolerance, into: &candidates)
                 }
-                if distance(toCircleCenter: center, radius: radius, from: point) <= tolerance {
-                    near.append((id, .circle(center: center, radius: radius)))
+                let gap = distance(toCircleCenter: center, radius: radius, from: point)
+                if gap <= tolerance {
+                    near.append(NearCurve(entity: id, feature: .circle(center: center, radius: radius), distance: gap))
                 }
             case .text:
                 break
             }
         }
-        let limit = near.count
-        if limit > 1 {
-            for left in 0..<limit {
-                for right in (left + 1)..<limit where near[left].entity != near[right].entity {
-                    for hit in intersections(near[left].feature, near[right].feature) {
+        let chosen = cappedForCrossing(near)
+        if chosen.count > 1 {
+            for left in 0..<chosen.count {
+                if Task.isCancelled { return nil }
+                for right in (left + 1)..<chosen.count where chosen[left].entity != chosen[right].entity {
+                    for hit in intersections(chosen[left].feature, chosen[right].feature) {
                         consider(hit, as: .intersection, near: point, tolerance: tolerance, into: &candidates)
                     }
                 }
@@ -130,10 +171,136 @@ public enum DrawingSnap {
         }
     }
 
+    /// 交点を計算せず、見える端点・点・中心のうちいちばん近いもの。索引の範囲を広げて探す。
+    public static func nearestVertex(in document: DrawingDocument, to point: PlanarPoint) -> DrawingSnapHit? {
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        let visible = Set(document.layers.filter(\.isVisible).map(\.name))
+        let span = max(document.bounds.width, document.bounds.height)
+        guard span.isFinite, span > 0 else {
+            return closestVertex(in: document, to: point, radius: .infinity, visible: visible)
+        }
+        var radius = max(span / 512, 1e-6)
+        let limit = max(span * 2, radius)
+        while radius <= limit {
+            if Task.isCancelled { return nil }
+            if let hit = closestVertex(in: document, to: point, radius: radius, visible: visible) {
+                return hit
+            }
+            let next = radius * 2
+            if next <= radius { break }
+            radius = next
+        }
+        return closestVertex(in: document, to: point, radius: .infinity, visible: visible)
+    }
+
+    private struct NearCurve {
+        var entity: Int
+        var feature: Curve
+        var distance: Double
+    }
+
     private enum Curve {
         case segment(Segment2D)
         case circle(center: PlanarPoint, radius: Double)
         case arc(center: PlanarPoint, radius: Double, start: Double, end: Double)
+    }
+
+    private static func cappedForCrossing(_ near: [NearCurve]) -> [NearCurve] {
+        guard near.count > crossingCandidateCap else { return near }
+        return Array(near.sorted { $0.distance < $1.distance }.prefix(crossingCandidateCap))
+    }
+
+    private static func considerSegment(
+        _ segment: Segment2D,
+        entity: Int,
+        near point: PlanarPoint,
+        tolerance: Double,
+        search: DrawingBounds,
+        candidates: inout [DrawingSnapHit],
+        curves: inout [NearCurve]
+    ) {
+        if segmentMisses(segment, search: search) { return }
+        let gap = distance(to: segment, from: point)
+        guard gap <= tolerance else { return }
+        if let foot = foot(on: segment, from: point) {
+            consider(foot, as: .onLine, near: point, tolerance: tolerance, into: &candidates)
+        }
+        curves.append(NearCurve(entity: entity, feature: .segment(segment), distance: gap))
+    }
+
+    private static func segmentMisses(_ segment: Segment2D, search: DrawingBounds) -> Bool {
+        let minX = min(segment.start.x, segment.end.x)
+        let maxX = max(segment.start.x, segment.end.x)
+        let minY = min(segment.start.y, segment.end.y)
+        let maxY = max(segment.start.y, segment.end.y)
+        return minX > search.maxX || maxX < search.minX || minY > search.maxY || maxY < search.minY
+    }
+
+    private static func closestVertex(
+        in document: DrawingDocument,
+        to point: PlanarPoint,
+        radius: Double,
+        visible: Set<String>
+    ) -> DrawingSnapHit? {
+        let unbounded = !radius.isFinite
+        let query: DrawingBounds
+        if unbounded {
+            query = document.bounds.isEmpty
+                ? DrawingBounds(minX: point.x - 1, minY: point.y - 1, maxX: point.x + 1, maxY: point.y + 1)
+                : document.bounds.padded(max(document.bounds.width, document.bounds.height, 1))
+        } else {
+            query = DrawingBounds(minX: point.x, minY: point.y, maxX: point.x, maxY: point.y).padded(radius)
+        }
+        var best: DrawingSnapHit?
+        for id in document.index.entityIDs(in: query) {
+            if Task.isCancelled { return nil }
+            guard document.entities.indices.contains(id), visible.contains(document.entities[id].layer) else { continue }
+            switch document.entities[id].primitive {
+            case let .point(vertex):
+                offer(vertex, as: .point, near: point, radius: radius, best: &best)
+            case let .line(start, end):
+                offer(start, as: .endpoint, near: point, radius: radius, best: &best)
+                offer(end, as: .endpoint, near: point, radius: radius, best: &best)
+            case let .polyline(vertices, _, _):
+                for vertex in vertices {
+                    offer(vertex, as: .endpoint, near: point, radius: radius, best: &best)
+                }
+            case let .arc(center, arcRadius, start, end, _):
+                offer(center, as: .center, near: point, radius: radius, best: &best)
+                offer(polar(center: center, radius: arcRadius, degrees: start), as: .endpoint, near: point, radius: radius, best: &best)
+                offer(polar(center: center, radius: arcRadius, degrees: end), as: .endpoint, near: point, radius: radius, best: &best)
+            case let .circle(center, _):
+                offer(center, as: .center, near: point, radius: radius, best: &best)
+            case .text:
+                break
+            }
+        }
+        return best
+    }
+
+    private static func offer(
+        _ vertex: PlanarPoint,
+        as kind: SnapKind,
+        near point: PlanarPoint,
+        radius: Double,
+        best: inout DrawingSnapHit?
+    ) {
+        if radius.isFinite {
+            if abs(vertex.x - point.x) > radius || abs(vertex.y - point.y) > radius { return }
+        }
+        let distance = vertex.distance(to: point)
+        guard !radius.isFinite || distance <= radius else { return }
+        guard let current = best else {
+            best = DrawingSnapHit(kind: kind, point: vertex, distance: distance)
+            return
+        }
+        if abs(distance - current.distance) <= 1e-3 {
+            if rank(kind) < rank(current.kind) {
+                best = DrawingSnapHit(kind: kind, point: vertex, distance: distance)
+            }
+        } else if distance < current.distance {
+            best = DrawingSnapHit(kind: kind, point: vertex, distance: distance)
+        }
     }
 
     private static func rank(_ kind: SnapKind) -> Int {
@@ -157,18 +324,6 @@ public enum DrawingSnap {
         if distance <= tolerance {
             candidates.append(DrawingSnapHit(kind: kind, point: vertex, distance: distance))
         }
-    }
-
-    private static func edges(_ vertices: [PlanarPoint], closed: Bool) -> [Segment2D] {
-        guard vertices.count >= 2 else { return [] }
-        var segments: [Segment2D] = []
-        for index in 1..<vertices.count {
-            segments.append(Segment2D(start: vertices[index - 1], end: vertices[index]))
-        }
-        if closed, let first = vertices.first, let last = vertices.last, first.distance(to: last) > 1e-9 {
-            segments.append(Segment2D(start: last, end: first))
-        }
-        return segments
     }
 
     /// 端点そのものは端点候補に任せる。線の途中だけを返す。
