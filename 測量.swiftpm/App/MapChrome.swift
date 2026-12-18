@@ -149,12 +149,21 @@ struct AccuracyBadgeView: View {
     }
 }
 
+private struct TabHitStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
+            .contentShape(Rectangle())
+    }
+}
+
 struct SurveyTabBar: View {
     @Binding var selection: FieldTab
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(FieldTab.bar) { tab in
+                let selected = selection == tab
                 Button {
                     selection = tab
                 } label: {
@@ -165,15 +174,20 @@ struct SurveyTabBar: View {
                             .font(SurveyType(11, .bold))
                     }
                     .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
-                    .foregroundStyle(selection == tab ? SurveyColor.text : SurveyColor.muted)
+                    .foregroundStyle(selected ? SurveyColor.text : SurveyColor.muted)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TabHitStyle())
                 .accessibilityLabel(tab.title)
                 .accessibilityIdentifier("tab-\(tab.rawValue)")
-                .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityRemoveTraits(selected ? [] : .isSelected)
             }
         }
-        .background(SurveyColor.mapGlass)
+        .contentShape(Rectangle())
+        .background {
+            SurveyColor.mapGlass.ignoresSafeArea(edges: .bottom)
+        }
         .overlay(alignment: .top) {
             Rectangle().fill(SurveyColor.mapGlassStroke).frame(height: SurveyColor.mapStrokeWidth)
         }

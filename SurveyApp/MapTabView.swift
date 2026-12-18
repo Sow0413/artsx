@@ -15,25 +15,25 @@ struct MapTabView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let top = max(geo.safeAreaInsets.top, 54)
-            let bottom = max(geo.safeAreaInsets.bottom, 21)
-            let controlsLimit = min(controlsHeight, max(96, geo.size.height * 0.28))
+            let controlsLimit = min(controlsHeight, max(96, geo.size.height * 0.32))
             ZStack {
                 SurveyMapView(field: field)
+                    .ignoresSafeArea()
                 safetyRims
                 VStack(spacing: 6) {
                     topChrome
-                        .padding(.top, top + 4)
+                        .padding(.top, 4)
                     Spacer(minLength: 0)
                         .allowsHitTesting(false)
                     bottomChrome(limit: controlsLimit)
-                    SurveyTabBar(selection: $field.tab)
-                        .padding(.bottom, max(bottom, 6))
                 }
             }
-            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // タブはセーフエリアの中に置く。地図の ignoresSafeArea と重ねると、
+            // 見た目の位置とタップ位置がずれて「測る」が選ばれない。
+            SurveyTabBar(selection: $field.tab)
+        }
         .sheet(isPresented: $field.showsIncidentStats) {
             IncidentStatsSheet(field: field)
         }
