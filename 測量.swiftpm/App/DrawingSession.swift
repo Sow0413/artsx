@@ -1519,6 +1519,12 @@ final class DrawingSession: ObservableObject {
         heldAlignment = nil
     }
 
+    /// 図面が宣言した系を、現場の確定した系を書き換えずに地図の札へ出す。
+    func showUncommittedZone(_ number: Int) {
+        guard PlaneRectangular.zone(number) != nil else { return }
+        zone = number
+    }
+
     /// 人が選んでいない、残った系。meta の EPSG は上書きできる。
     func noteLeftoverZone(_ number: Int) {
         guard PlaneRectangular.zone(number) != nil else { return }

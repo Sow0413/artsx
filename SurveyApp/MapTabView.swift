@@ -597,7 +597,7 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("site-readout")
             }
-            if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty {
+            if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
                 Text("\(field.drawing.zone)系")
                     .font(SurveyType(18, .heavy))
                     .foregroundStyle(SurveyColor.text)

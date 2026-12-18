@@ -3769,13 +3769,22 @@ final class FieldModel: ObservableObject {
             sheetMessage = "\(fileName) は図面として読めません。PDF、画像、DXF、SFC を選んでください。"
             return
         }
+        let sidecarWasAttached = sidecar != nil
         let meta = (sidecar ?? heldSidecarData).flatMap(DrawingSidecar.load)
         if kind == "dxf" || kind == "sfc" {
             sheetMessage = "図面を読んでいます。"
             DispatchQueue.global(qos: .userInitiated).async {
                 let parsed = Result { try DrawingImport.load(data, fileName: fileName) }
                 DispatchQueue.main.async {
-                    self.finishDrawingSheet(parsed, data: data, fileName: fileName, kind: kind, meta: meta, books: books)
+                    self.finishDrawingSheet(
+                        parsed,
+                        data: data,
+                        fileName: fileName,
+                        kind: kind,
+                        meta: meta,
+                        books: books,
+                        sidecarWasAttached: sidecarWasAttached
+                    )
                 }
             }
             return
@@ -3900,7 +3909,8 @@ final class FieldModel: ObservableObject {
         fileName: String,
         kind: String,
         meta: DrawingSidecar?,
-        books: [(Data, String)]
+        books: [(Data, String)],
+        sidecarWasAttached: Bool = false
     ) {
         switch parsed {
         case let .failure(error):
@@ -3953,16 +3963,23 @@ final class FieldModel: ObservableObject {
             stageForPlacement(
                 PendingDrawingSheet(data: data, fileName: fileName, document: document, kind: kind, axis: axis, books: books),
                 zone: zone,
-                source: source
+                source: source,
+                sidecarWasAttached: sidecarWasAttached
             )
         }
     }
 
-    private func stageForPlacement(_ pending: PendingDrawingSheet, zone: Int, source: ZoneSource = .automatic) {
+    private func stageForPlacement(
+        _ pending: PendingDrawingSheet,
+        zone: Int,
+        source: ZoneSource = .automatic,
+        sidecarWasAttached: Bool = false
+    ) {
         var pending = pending
         pending.declaredZone = zone
         pending.declaredSource = source
         pendingSheet = pending
+        let siteZone = drawing.zone
         applyExplicitZone(zone, source: source)
         let decision = SheetZoneGate.place(
             siteZone: drawing.zone,
@@ -3977,6 +3994,9 @@ final class FieldModel: ObservableObject {
             sheetUsesCoordinates = true
             sheetZoneChoices = []
             drawing.concealUnplacedSheet()
+            if sidecarWasAttached, zone != siteZone {
+                drawing.showUncommittedZone(zone)
+            }
             if let notice = decision.notice {
                 drawing.presentZoneConflict(notice)
                 sheetMessage = notice
