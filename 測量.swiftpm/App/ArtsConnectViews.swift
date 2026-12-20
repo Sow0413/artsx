@@ -576,6 +576,8 @@ struct ArtsQRReadSheet: View {
         account.adopt()
         guard r.ok else {
             message = ArtsAccount.message(r)
+            // 押し直しても変わらない断り（立場・期限・使用済み）は、ボタンを下げて答えだけ見せる。
+            if ArtsAccount.isFinalRefusal(r) { done = true }
             return
         }
         done = true

@@ -399,6 +399,13 @@ public final class ArtsAccount: @unchecked Sendable {
         public static let enrollPickup = "artsx.enroll_pickup"
     }
 
+    /// 押し直しても結果の変わらない断りか（立場が足りない・期限切れ・使用済みなど）。通信の失敗や混雑は含めない。
+    public static func isFinalRefusal(_ r: ServerReply) -> Bool {
+        guard !r.ok else { return false }
+        return ["not_ops", "not_advance_ipad", "not_surveyor", "expired", "used", "scan_first_or_used", "unknown",
+                "not_personal_device", "not_allowed", "not_admin", "same_device", "account_mismatch"].contains(r.error)
+    }
+
     /// サーバーの理由の文字を、利用者に見せる一言へ（Android と同じ文言）。分からない物は理由の文字だけ。
     public static func message(_ r: ServerReply) -> String {
         switch r.error {
@@ -407,7 +414,7 @@ public final class ArtsAccount: @unchecked Sendable {
         case "used", "scan_first_or_used": return "この QR はもう使われています。"
         case "unknown": return "この QR は使えません。"
         case "not_personal_device": return "この端末は本人の端末として登録されていません。"
-        case "not_ops": return "管理コンソールに入れるのはアーツの運営だけです。"
+        case "not_ops": return "この端末はまだ管理者の端末として登録されていません。PC でパスワードを使って管理コンソールに入り、「管理者端末を登録」の QR をこの端末で読んでから、もう一度ログインの QR を読んでください。"
         case "not_advance_ipad", "not_surveyor": return "この承認はアドバンス契約の測量士だけができます。"
         case "device_limit": return "この契約の端末の数が上限です。"
         case "seat_in_use_by_other_device": return "この購入は別の端末で使われています。「この端末へ移す」で移せます。"

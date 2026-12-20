@@ -227,4 +227,13 @@ final class ArtsQRTests: XCTestCase {
         XCTAssertEqual(ArtsQR.classify("\(ArtsServer.production)/t/abc?x=1"), .unknown)
         XCTAssertEqual(ArtsQR.classify("\(ArtsServer.production).evil.example/t/abcDEF123_-x"), .unknown)
     }
+
+    func testFinalRefusalHidesRetry() {
+        XCTAssertTrue(ArtsAccount.isFinalRefusal(ServerReply(code: 403, body: ["error": "not_ops"])))
+        XCTAssertTrue(ArtsAccount.isFinalRefusal(ServerReply(code: 410, body: ["error": "expired"])))
+        XCTAssertFalse(ArtsAccount.isFinalRefusal(ServerReply(code: 0, body: ["error": "offline"])))
+        XCTAssertFalse(ArtsAccount.isFinalRefusal(ServerReply(code: 503, body: ["error": "gw_down"])))
+        XCTAssertFalse(ArtsAccount.isFinalRefusal(ServerReply(code: 200, body: [:])))
+        XCTAssertTrue(ArtsAccount.message(ServerReply(code: 403, body: ["error": "not_ops"])).contains("管理者端末を登録"))
+    }
 }
