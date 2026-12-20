@@ -24,6 +24,8 @@ struct RTKSettingsView: View {
     @State private var showsNote = false
     /// 手入力の欄は「詳しい設定」に畳む（ID が入っていれば畳んだまま）。
     @State private var showsDetail = false
+    @EnvironmentObject private var billing: BillingController
+    @State private var showsPaywall = false
 
     var body: some View {
         NavigationStack {
@@ -140,6 +142,9 @@ struct RTKSettingsView: View {
                 }
             }
             .onAppear(perform: loadSettings)
+            .sheet(isPresented: $showsPaywall) {
+                PaywallView()
+            }
             .alert("RTK", isPresented: $showsNote) {
                 Button("閉じる", role: .cancel) {}
             } message: {
@@ -231,6 +236,11 @@ struct RTKSettingsView: View {
     }
 
     private func connect() {
+        // 補正（NTRIP・RTK）は有料。席が無ければ購入画面へ（画面そのものは誰でも開ける）。
+        guard billing.gate.allows(.ntripRTK) else {
+            showsPaywall = true
+            return
+        }
         let port = UInt16(portText) ?? 2101
         let typed = password.isEmpty ? RTKKeychain.load(user: user) : password
         password = typed

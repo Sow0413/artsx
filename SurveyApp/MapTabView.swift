@@ -135,7 +135,8 @@ struct MapTabView: View {
                     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                     if let session = field.rtkSession {
                         RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                            openPaid(.ntripRTK) { field.openRTK() }
+                            // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う（2026-12-21）。
+                            field.openRTK()
                         }
                     }
                     #endif

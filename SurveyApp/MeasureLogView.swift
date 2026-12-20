@@ -227,11 +227,8 @@ struct MeasureLogView: View {
                 #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                 if let session = field.rtkSession {
                     RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                        if billing.gate.allows(.ntripRTK) {
-                            field.openRTK()
-                        } else {
-                            showsPaywall = true
-                        }
+                        // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う。
+                        field.openRTK()
                     }
                 }
                 #endif
