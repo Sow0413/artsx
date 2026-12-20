@@ -35,6 +35,7 @@ struct MeasureLogView: View {
                 if !SurveyBuild.basicMode {
                 Text("データ")
                     .font(SurveyType(28, .heavy))
+                ArtsQRReadButton()
                 }
                 if !SurveyBuild.basicMode {
                 Button {
