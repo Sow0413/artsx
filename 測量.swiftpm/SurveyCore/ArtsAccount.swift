@@ -66,8 +66,12 @@ public struct ArtsTicket: Codable, Equatable, Sendable {
 
     /// 有料機能を開けておける期限（席の期限と、最後に確かめてから 7 日の早い方）。開けない時は nil。
     public var openUntil: Date? {
-        guard unlocked, seatOk, let until = ArtsTime.parse(seatUntil), let checked = ArtsTime.parse(checkedAt) else { return nil }
-        return min(until, checked.addingTimeInterval(TimeInterval(Self.offlineDays * 86_400)))
+        guard unlocked, let checked = ArtsTime.parse(checkedAt) else { return nil }
+        let offline = checked.addingTimeInterval(TimeInterval(Self.offlineDays * 86_400))
+        // 社内（サーバーが付けた制限解除）は席の配布を待たずに開ける。期限は最後に確かめてから 7 日（2026-12-21）。
+        if exempt, seatUntil == nil || !seatOk { return offline }
+        guard seatOk, let until = ArtsTime.parse(seatUntil) else { return nil }
+        return min(until, offline)
     }
 
     /// 時計を確かめた時より 10 分以上戻した端末は開けない（時計を戻して圏外の 7 日を延ばさせない）。

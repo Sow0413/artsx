@@ -236,4 +236,20 @@ final class ArtsQRTests: XCTestCase {
         XCTAssertFalse(ArtsAccount.isFinalRefusal(ServerReply(code: 200, body: [:])))
         XCTAssertTrue(ArtsAccount.message(ServerReply(code: 403, body: ["error": "not_ops"])).contains("管理者端末を登録"))
     }
+
+    func testExemptOpensWithoutSeat() {
+        let now = Date()
+        let t = ArtsTicket.fromEntitlement([
+            "tier": "advance", "unlocked": true, "role": "admin",
+            "exemption": ["active": true], "checked_at": ArtsTime.format(now),
+        ], now: now)
+        XCTAssertEqual(t.standing, .admin)
+        XCTAssertEqual(t.plan(at: now), .advance)
+        XCTAssertNil(t.plan(at: now.addingTimeInterval(8 * 86_400)))
+        let locked = ArtsTicket.fromEntitlement(["tier": "advance", "unlocked": false, "exemption": ["active": true],
+                                                 "checked_at": ArtsTime.format(now)], now: now)
+        XCTAssertNil(locked.plan(at: now))
+        let noSeat = ArtsTicket.fromEntitlement(["tier": "advance", "unlocked": true, "checked_at": ArtsTime.format(now)], now: now)
+        XCTAssertNil(noSeat.plan(at: now))
+    }
 }
