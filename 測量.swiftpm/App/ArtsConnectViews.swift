@@ -35,6 +35,17 @@ struct ArtsRoleSections: View {
                 }
                 .accessibilityIdentifier("role-band-subscribe")
             }
+            if let me = account.account.identity {
+                // 問い合わせ用の番号（会員番号＝契約者番号・端末番号）。長押しで写せる。
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("会員番号 \(me.tenantId.isEmpty ? "—" : me.tenantId)")
+                    Text("端末番号 \(me.deviceId)")
+                }
+                .font(SurveyType(14, .heavy))
+                .foregroundStyle(SurveyColor.muted)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("role-member-number")
+            }
             if !account.lastMessage.isEmpty {
                 Text(account.lastMessage)
                     .font(SurveyType(13, .semibold))
