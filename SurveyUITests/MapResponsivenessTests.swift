@@ -921,11 +921,22 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertNotEqual(app.staticTexts["map-zone"].label, "5系")
     }
 
+    /// 測点名の一覧は「名前を見る」を押した時だけ出る。閉じていれば開いてから返す。
+    private func siteReadout() -> XCUIElement {
+        let readout = app.staticTexts["site-readout"]
+        if readout.exists { return readout }
+        let toggle = app.buttons["site-readout-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12), "測点名を見るボタンが無い")
+        toggle.tap()
+        XCTAssertTrue(readout.waitForExistence(timeout: 5), "測点名の一覧が開かない")
+        return readout
+    }
+
     func testFarObservedPointWithSite() {
         launchScene("far")
         let mark = app.descendants(matching: .any)["survey-mark-遠方点"]
         XCTAssertTrue(mark.waitForExistence(timeout: 12), "50kmより遠い観測点が出ない")
-        let readout = app.staticTexts["site-readout"]
+        let readout = siteReadout()
         XCTAssertTrue(readout.label.contains("遠方"))
         XCTAssertTrue(readout.label.contains("遠方点"))
         shot("a-far-observed")
@@ -937,13 +948,11 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが無い")
         if !map.isSelected { map.tap() }
         XCTAssertTrue(map.isSelected, "地図タブが前に出ていない")
-        let readout = app.staticTexts["site-readout"]
-        XCTAssertTrue(readout.waitForExistence(timeout: 12), "地図の現場表示が無い")
         let near = app.descendants(matching: .any)["survey-mark-近点"]
         XCTAssertTrue(near.waitForExistence(timeout: 12), "近い点が出ない")
         let far = app.descendants(matching: .any)["survey-mark-遠点"]
         XCTAssertFalse(far.waitForExistence(timeout: 2), "現場が無いのに50kmの外が出ている")
-        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("現場なし"))
+        XCTAssertTrue(siteReadout().label.contains("現場なし"), "地図の現場表示が無い")
         shot("b-no-site")
     }
 
@@ -965,7 +974,7 @@ final class MapResponsivenessTests: XCTestCase {
         let name = app.staticTexts["site-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 12))
         XCTAssertEqual(name.label, "七系現場")
-        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
+        XCTAssertTrue(siteReadout().label.contains("七の点"))
         app.buttons["tab-measure"].tap()
         app.buttons["tab-map"].tap()
         let next = app.buttons["next-site"]
@@ -975,7 +984,7 @@ final class MapResponsivenessTests: XCTestCase {
             waitUntil { app.staticTexts["site-name"].label == "九系現場" },
             "現場Bに切り替わらない。今は \(app.staticTexts["site-name"].label)"
         )
-        let after = app.staticTexts["site-readout"].label
+        let after = siteReadout().label
         XCTAssertTrue(after.contains("九の点"))
         XCTAssertFalse(after.contains("七の点"))
         let zone = app.staticTexts["map-zone"]

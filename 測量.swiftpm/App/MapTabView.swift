@@ -16,6 +16,8 @@ struct MapTabView: View {
     @Binding var showsDrawingImport: Bool
     var onOpenCommandTower: (() -> Void)? = nil
     @State private var chromeHeight: CGFloat = 0
+    /// 地図の測点名の一覧は押した時だけ開く（常に出すと地図を隠す。2026-12-21 captain）。
+    @State private var showsSiteNames = false
     @State private var showsPaywall = false
 
     var body: some View {
@@ -563,7 +565,6 @@ struct MapTabView: View {
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                AttributionLabel()
                 Spacer(minLength: 8)
                 RecenterButton(following: field.followUser) {
                     field.recenter()
@@ -604,15 +605,21 @@ struct MapTabView: View {
                     }
                     .font(SurveyType(15, .heavy))
                 }
-                Text(field.drawing.placementReadout ?? "配置なし")
-                    .font(SurveyType(14, .heavy))
-                    .accessibilityIdentifier("placement-readout")
-                Text(field.siteReadout)
-                    .font(SurveyType(13, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("site-readout")
+                if let placement = field.drawing.placementReadout {
+                    Text(placement)
+                        .font(SurveyType(14, .heavy))
+                        .accessibilityIdentifier("placement-readout")
+                }
+                if showsSiteNames {
+                    Text(field.siteReadout)
+                        .font(SurveyType(13, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .lineLimit(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(6)
+                        .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityIdentifier("site-readout")
+                }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
                 Text("\(field.drawing.zone)系")
@@ -622,12 +629,20 @@ struct MapTabView: View {
                     .accessibilityIdentifier("map-zone")
             }
             if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
-                Text("測点 \(field.mapMarks().count)")
-                    .font(SurveyType(18, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("survey-points")
+                HStack(spacing: 10) {
+                    Text("測点 \(field.mapMarks().count)")
+                        .font(SurveyType(18, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .accessibilityIdentifier("survey-points")
+                    Button(showsSiteNames ? "名前を隠す" : "名前を見る") { showsSiteNames.toggle() }
+                        .font(SurveyType(14, .heavy))
+                        .accessibilityIdentifier("site-readout-toggle")
+                    Spacer(minLength: 0)
+                }
             }
+            // 出典は現在地の枠のすぐ上に右寄せ（2026-12-21 captain）。
+            AttributionLabel()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 12)
     }
