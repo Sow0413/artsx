@@ -123,8 +123,17 @@ final class ArtsAccountModel: ObservableObject {
         registered = account.identity != nil
         guard registered else { return }
         if account.enrollWaiting { _ = await account.enrollPickup() }
-        let r = await account.refreshTicket()
-        if !r.ok, r.code != 0 { lastMessage = ArtsAccount.message(r) }
+        var r = await account.refreshTicket()
+        // サーバーの一時的な失敗（5xx）は1回だけ取り直す。
+        if (500..<600).contains(r.code) {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            r = await account.refreshTicket()
+        }
+        if r.ok {
+            lastMessage = ""
+        } else if r.code != 0 {
+            lastMessage = ArtsAccount.message(r)
+        }
         adopt()
     }
 
