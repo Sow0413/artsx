@@ -80,7 +80,8 @@ public enum AccuracyPolicy {
         now: Date = Date(),
         operatingStage: PositionStage? = nil,
         stageNotice: String = "",
-        demoteForStageDrop: Bool = false
+        demoteForStageDrop: Bool = false,
+        builtinGNSSName: String = "iPhone GPS"
     ) -> AccuracyBadgeModel {
         switch reading.availability {
         case .denied:
@@ -116,7 +117,7 @@ public enum AccuracyPolicy {
             } else if !stageNotice.isEmpty {
                 guidance = [stageNotice, guidance].filter { !$0.isEmpty }.joined(separator: " ")
             }
-            let text = "\(position.solutionLabel)　\(detail(for: position))"
+            let text = "\(position.solutionLabel)　\(detail(for: position, builtinGNSSName: builtinGNSSName))"
             let stage = operatingStage ?? position.stage
             let accessibility = [
                 work.shortTitle,
@@ -179,13 +180,13 @@ public enum AccuracyPolicy {
         )
     }
 
-    private static func detail(for position: GeodeticPosition) -> String {
+    private static func detail(for position: GeodeticPosition, builtinGNSSName: String) -> String {
         let magnitude = AccuracyFormat.label(
             meters: position.horizontalAccuracyMeters,
             approximate: !position.isTrustedRTKFix
         )
         if position.receiver == .iphoneGPS {
-            return "iPhone GPS \(magnitude)"
+            return "\(builtinGNSSName) \(magnitude)"
         }
         if position.stage == .hybrid, position.fixQuality != .rtkFix {
             return "併用 \(magnitude)"

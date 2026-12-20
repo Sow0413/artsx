@@ -1,6 +1,9 @@
 import Combine
 import Foundation
 import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct CadPick: Equatable {
     var name: String
@@ -1097,7 +1100,8 @@ final class FieldModel: ObservableObject {
             now: Date(),
             operatingStage: stageTransition.stage,
             stageNotice: stageTransition.notice,
-            demoteForStageDrop: stageTransition.steppedDown
+            demoteForStageDrop: stageTransition.steppedDown,
+            builtinGNSSName: BuiltinGNSSCopy.deviceName
         )
     }
 

@@ -34,6 +34,12 @@ jobs:
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
           swift test
+      - name: Test ArtsAdvance
+        run: |
+          set -euo pipefail
+          . "$HOME/.local/share/swiftly/env.sh"
+          cd ArtsAdvance
+          swift test
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -53,6 +59,12 @@ jobs:
           set -euo pipefail
           cd SurveyCore
           swift test
+      - name: Test ArtsAdvance
+        run: |
+          set -euo pipefail
+          cd ArtsAdvance
+          swift test
+          swift build --target ArtsAdvanceUI
       - name: Generate the Xcode project
         run: |
           set -euo pipefail
@@ -193,7 +205,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid}" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests \
+            -only-testing:SurveyUITests/MapResponsivenessTests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -217,6 +229,185 @@ jobs:
           path: |
             build/ui-screenshots/
             build/ui/SurveyUI.xcresult
+          if-no-files-found: warn
+
+  ipad-ui:
+    name: iPad UI (simulator)
+    runs-on: macos-26
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          xcode_app="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode_app"
+          echo "selected ${xcode_app}"
+          xcodebuild -version
+          echo "iOS SDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
+      - name: Generate the Xcode project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate
+      - name: Choose iPad simulators
+        id: sims
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee /tmp/ipad-sims.txt
+          import json, re, subprocess, sys
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
+          data = json.loads(raw)
+          rows = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS-26" not in runtime and "iOS" not in runtime:
+                  continue
+              match = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              ver = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+              for device in devices:
+                  if device.get("isAvailable", True):
+                      rows.append((ver, device["name"], device["udid"]))
+
+          def best(preds):
+              scored = []
+              for ver, name, udid in rows:
+                  for index, pred in enumerate(preds):
+                      if pred(name):
+                          scored.append(((ver[0], ver[1], -index), name, udid))
+                          break
+              scored.sort(reverse=True)
+              return scored[0] if scored else None
+
+          large = best([
+              lambda n: "iPad Pro 13-inch" in n,
+              lambda n: "13-inch" in n and "iPad" in n,
+              lambda n: "12.9-inch" in n and "iPad" in n,
+          ])
+          small = best([
+              lambda n: "iPad Air 11-inch" in n or "iPad Air (11-inch)" in n,
+              lambda n: "iPad Pro 11-inch" in n or "iPad Pro (11-inch)" in n,
+              lambda n: "iPad (10th generation)" in n,
+              lambda n: "11-inch" in n and "iPad" in n,
+          ])
+          if not large or not small:
+              print("No matching iPad simulators.", file=sys.stderr)
+              for ver, name, udid in rows:
+                  if "iPad" in name:
+                      print(f"{name}  {ver}  {udid}", file=sys.stderr)
+              sys.exit(1)
+          print(f"large_name={large[1]}")
+          print(f"large_id={large[2]}")
+          print(f"small_name={small[1]}")
+          print(f"small_id={small[2]}")
+          PY
+          {
+            echo "large_name=$(grep '^large_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
+            echo "large_id=$(grep '^large_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
+            echo "small_name=$(grep '^small_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
+            echo "small_id=$(grep '^small_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build for the iPad simulator
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Survey.xcodeproj \
+            -scheme SurveyApp \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.large_id }}" \
+            -derivedDataPath "$PWD/build/ipad" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            build-for-testing
+      - name: Screenshot field and command tower
+        run: |
+          set -euo pipefail
+          app="$(find "$PWD/build/ipad" -path '*iphonesimulator*' -name 'Survey.app' -type d | head -1)"
+          test -n "$app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          mkdir -p "$PWD/build/ipad-screenshots"
+          capture() {
+            local label="$1" udid="$2"
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl privacy "$udid" grant location "$bundle" || true
+            xcrun simctl location "$udid" set 35.1156,136.9021
+            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk
+            sleep 8
+            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-field-portrait.png"
+            xcrun simctl terminate "$udid" "$bundle" || true
+            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerPreview
+            sleep 8
+            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-tower-portrait.png"
+            xcrun simctl terminate "$udid" "$bundle" || true
+          }
+          capture large "${{ steps.sims.outputs.large_id }}"
+          capture small "${{ steps.sims.outputs.small_id }}"
+      - name: Command tower layout tests
+        id: uitest
+        run: |
+          set -uo pipefail
+          status=0
+          run_one() {
+            local label="$1" udid="$2"
+            echo "::group::UI tests on ${label}"
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcodebuild test \
+              -project Survey.xcodeproj \
+              -scheme SurveyApp \
+              -destination "platform=iOS Simulator,id=${udid}" \
+              -derivedDataPath "$PWD/build/ipad" \
+              -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
+              -only-testing:SurveyUITests/CommandTowerLayoutTests \
+              -parallel-testing-enabled NO \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="-" \
+              test-without-building || status=1
+            echo "::endgroup::"
+          }
+          run_one large "${{ steps.sims.outputs.large_id }}"
+          run_one small "${{ steps.sims.outputs.small_id }}"
+          exit "$status"
+      - name: Export screenshots
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/build/ipad-screenshots/uitest"
+          export_one() {
+            local label="$1"
+            local bundle="build/ipad-results-${label}.xcresult"
+            mkdir -p "build/ipad-screenshots/${label}"
+            if [ ! -d "$bundle" ]; then
+              echo "missing $bundle"
+              return
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "build/ipad-screenshots/${label}" \
+              || xcrun xcresulttool export attachments --path "$bundle" --outputPath "build/ipad-screenshots/${label}" \
+              || true
+            find "build/ipad-screenshots/${label}" -iname '*.png' -print
+          }
+          export_one large
+          export_one small
+          {
+            echo "### iPad screenshots"
+            echo ""
+            echo "- Large: ${{ steps.sims.outputs.large_name }}"
+            echo "- Small: ${{ steps.sims.outputs.small_name }}"
+            echo ""
+            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Layout tests also attach portrait and landscape shots."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload iPad screenshots and xcresult
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-ui
+          path: |
+            build/ipad-screenshots/
+            build/ipad-results-large.xcresult
+            build/ipad-results-small.xcresult
           if-no-files-found: warn
 
   testflight:

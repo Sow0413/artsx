@@ -1,0 +1,229 @@
+// 本物の地図・図面を差し込む前の仮の画。印は合成の平面に置き、画面いっぱいに広げる。
+#if canImport(SwiftUI)
+import SwiftUI
+import ArtsAdvance
+
+public struct MarksPreviewCanvas: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.commandPlotInsets) private var plotInsets
+    @State private var mode = MapMode.map
+    @State private var rtkNote = false
+
+    public init(store: AdvanceStore) { self.store = store }
+
+    public var body: some View {
+        let _ = vm.track()
+        // GeometryReader を根にすると HStack の中で幅 0 になり、試験から見えなくなる。
+        ground
+            .overlay {
+                GeometryReader { geo in
+                    let spots = Self.layout(store: store, in: geo.size, insets: plotInsets)
+                    ZStack(alignment: .topLeading) {
+                        backdrop(geo.size)
+                        ForEach(spots) { spot in
+                            marker(spot).position(spot.point)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .overlay(alignment: .top) { hud }
+                    .overlay(alignment: .bottomLeading) { legend }
+                    .overlay(alignment: .top) { rtkNoteView }
+                }
+            }
+            .commandHiddenNavigationBar()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("advance-map")
+            .accessibilityLabel("地図")
+    }
+
+    private var ground: Color {
+        switch mode {
+        case .map:
+            return scheme == .dark
+                ? Color(red: 0.16, green: 0.20, blue: 0.17)
+                : Color(red: 0.80, green: 0.86, blue: 0.78)
+        case .drawing:
+            return scheme == .dark ? Color(red: 0.12, green: 0.13, blue: 0.14) : Color(red: 0.96, green: 0.96, blue: 0.94)
+        }
+    }
+
+    private func backdrop(_ size: CGSize) -> some View {
+        Canvas { ctx, canvasSize in
+            let step: CGFloat = 36
+            var x: CGFloat = 0
+            let ink = (scheme == .dark ? Color.white : Color.black).opacity(mode == .map ? 0.06 : 0.08)
+            while x <= canvasSize.width {
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: canvasSize.height))
+                ctx.stroke(path, with: .color(ink), lineWidth: 1)
+                x += step
+            }
+            var y: CGFloat = 0
+            while y <= canvasSize.height {
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: canvasSize.width, y: y))
+                ctx.stroke(path, with: .color(ink), lineWidth: 1)
+                y += step
+            }
+            if mode == .map {
+                var road = Path()
+                road.move(to: CGPoint(x: 0, y: canvasSize.height * 0.62))
+                road.addLine(to: CGPoint(x: canvasSize.width, y: canvasSize.height * 0.48))
+                ctx.stroke(road, with: .color(Color.white.opacity(scheme == .dark ? 0.08 : 0.35)), lineWidth: 10)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var hud: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                GSIAttributionLabel()
+                Spacer(minLength: 8)
+                RTKEntryButton { rtkNote = true }
+            }
+            HStack(spacing: 6) {
+                modeButton(.map)
+                modeButton(.drawing)
+                Text(statusText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(.horizontal, RTKControlMetrics.horizontalPadding)
+                    .padding(.vertical, RTKControlMetrics.verticalPadding)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityIdentifier("map-status")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+    }
+
+    private var statusText: String {
+        let points = store.planMarks.count
+        let rovers = store.roverMarks.count
+        return "\(points)点 · \(rovers)台"
+    }
+
+    private func modeButton(_ next: MapMode) -> some View {
+        Button { mode = next } label: {
+            Text(next.rawValue).rtkControlChrome(prominent: mode == next)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(next == .map ? "map-mode-map" : "map-mode-drawing")
+        .accessibilityAddTraits(mode == next ? .isSelected : [])
+    }
+
+    @ViewBuilder private var rtkNoteView: some View {
+        if rtkNote {
+            Text("RTK 設定は本体の画面です（プレビュー）")
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.top, 64)
+                .onTapGesture { rtkNote = false }
+                .accessibilityIdentifier("rtk-note")
+        }
+    }
+
+    private var legend: some View {
+        Text("● 済み   ◇ 残り")
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(.primary.opacity(0.65))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(8)
+            .accessibilityIdentifier("map-legend")
+    }
+
+    @ViewBuilder private func marker(_ spot: PlotSpot) -> some View {
+        switch spot.kind {
+        case .rover(let no, let tone, let heading):
+            HStack(spacing: 3) {
+                Image(systemName: "location.north.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tone.color)
+                    .rotationEffect(.degrees(heading ?? 0))
+                Text(no)
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(.ultraThinMaterial, in: Capsule())
+            .opacity(tone == .gray ? 0.55 : 0.92)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("rover-mark-\(no)")
+        case .plan(let name, let shape, let colorIndex):
+            HStack(spacing: 2) {
+                Text(shape.rawValue)
+                    .font(.system(size: 9))
+                    .foregroundStyle(RoverPalette.color(colorIndex))
+                Text(name)
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(.primary.opacity(0.82))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(.ultraThinMaterial, in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("point-mark-\(name)")
+        }
+    }
+
+    private enum MapMode: String { case map = "地図", drawing = "図面" }
+
+    private struct PlotSpot: Identifiable {
+        enum Kind {
+            case rover(String, BoardTone, Double?)
+            case plan(String, PlanMark.Shape, Int?)
+        }
+        var id: String
+        var point: CGPoint
+        var kind: Kind
+    }
+
+    /// 計画点（平面）と子機（仮の緯度経度）を同じ合成平面に載せ、余白を小さくして画面いっぱいに置く。
+    private static func layout(store: AdvanceStore, in size: CGSize, insets: CommandPlotInsets) -> [PlotSpot] {
+        struct Sample { var id: String; var northing: Double; var easting: Double; var kind: PlotSpot.Kind }
+        var samples: [Sample] = []
+        for mark in store.planMarks {
+            guard let n = mark.northing, let e = mark.easting else { continue }
+            samples.append(Sample(id: "p-\(mark.id)", northing: n, easting: e, kind: .plan(mark.name, mark.shape, mark.colorIndex)))
+        }
+        for rover in store.roverMarks {
+            let m = PreviewMapProjection.meters(latitude: rover.latitude, longitude: rover.longitude)
+            samples.append(Sample(id: "r-\(rover.id)", northing: m.northing, easting: m.easting,
+                                  kind: .rover(rover.roverNo, rover.tone, rover.heading)))
+        }
+        guard !samples.isEmpty else { return [] }
+        let ns = samples.map(\.northing), es = samples.map(\.easting)
+        let n0 = ns.min() ?? 0, n1 = ns.max() ?? 1, e0 = es.min() ?? 0, e1 = es.max() ?? 1
+        // 印だけ HUD と凡例を避ける。背景の地図は端まで塗ってある。
+        let top: CGFloat = 72
+        let bottom: CGFloat = 28
+        let side: CGFloat = 12
+        let leading = max(side, CGFloat(insets.leading))
+        let trailing = max(side, CGFloat(insets.trailing))
+        let plot = CGRect(x: leading, y: top, width: max(size.width - leading - trailing, 1), height: max(size.height - top - bottom, 1))
+        let spanE = max(e1 - e0, 1), spanN = max(n1 - n0, 1)
+        let scale = min(plot.width / spanE, plot.height / spanN)
+        let usedW = spanE * scale, usedH = spanN * scale
+        let originX = plot.minX + (plot.width - usedW) / 2
+        let originY = plot.minY + (plot.height - usedH) / 2
+        return samples.map { sample in
+            let x = originX + (sample.easting - e0) * scale
+            let y = originY + usedH - (sample.northing - n0) * scale
+            return PlotSpot(id: sample.id, point: CGPoint(x: x, y: y), kind: sample.kind)
+        }
+    }
+}
+#endif

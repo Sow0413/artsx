@@ -300,6 +300,15 @@ final class EntitlementTests: XCTestCase {
         XCTAssertEqual(PaidFeature.commander.rawValue, "commander")
     }
 
+    func testCommandTowerOpensForAdvanceStoreKitWhenTicketsAreNotReady() {
+        XCTAssertTrue(CommandTowerAccess.allows(enforced: false, ticketAllowsCommander: false, storePlan: nil))
+        XCTAssertTrue(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: true, storePlan: nil))
+        XCTAssertTrue(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: .advance))
+        XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: .standard))
+        XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: .free))
+        XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: nil))
+    }
+
     private func sample(
         ver: Int = 1,
         status: TicketStatus = .active,

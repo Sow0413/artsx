@@ -14,6 +14,7 @@ struct MapTabView: View {
     @ObservedObject var appearance: SurveyAppearance
     @EnvironmentObject private var billing: BillingController
     @Binding var showsDrawingImport: Bool
+    var onOpenCommandTower: (() -> Void)? = nil
     @State private var chromeHeight: CGFloat = 0
     @State private var showsPaywall = false
 
@@ -193,6 +194,21 @@ struct MapTabView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("theme-toggle")
                         .accessibilityLabel(appearance.label)
+                    }
+                    if UIDevice.current.userInterfaceIdiom == .pad, let onOpenCommandTower {
+                        Button("司令塔", action: onOpenCommandTower)
+                            .font(SurveyType(14, .heavy))
+                            .foregroundStyle(SurveyColor.text)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(SurveyColor.card)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .accessibilityIdentifier("command-tower-entry")
+                            .accessibilityLabel("司令塔")
                     }
                     Spacer()
                     if !SurveyBuild.basicMode {

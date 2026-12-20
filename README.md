@@ -248,6 +248,10 @@ Variable `BUNDLE_ID` と `MARKETING_VERSION` は任意。空なら `jp.oshiro.su
 
 iPad の Playgrounds 用 ID `jp.captain.survey.playground` は、この配信 ID とは別のまま。
 
+## iPad の司令塔
+
+Universal の `com.artshome.artsx` に、Advance の iPad 司令塔を入れてある。iPhone の現場画面は変えない。iPad の地図に「司令塔」を出し、現場の画面へ戻れる。開ける条件は既存の `enforced` と、権利票の指揮、または StoreKit 2 の `artsx_advance`。Standard と Advance は同じサブスクリプショングループのまま。合成の現場だけを同梱し、実在の座標や接続先は入れない。
+
 ## 次のスライス
 
 - 図面: SFC の寸法・楕円・ハッチング・記号はまだ描かない。背景の照合は通信が要る。JGD2024 の元期補正は、出すときだけ。

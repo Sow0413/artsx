@@ -1,5 +1,27 @@
 import SwiftUI
 import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// 内蔵 GNSS の画面上の呼び名。iPad では iPhone と出さない。
+enum BuiltinGNSSCopy {
+    static var deviceName: String {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad GPS" : "iPhone GPS"
+        #else
+        "iPhone GPS"
+        #endif
+    }
+
+    static var settingsDeviceName: String {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #else
+        "iPhone"
+        #endif
+    }
+}
 
 /// 地図の上に載せる操作の最小サイズ。RTK ボタンが基準で、これより縮めない。
 enum MapChromeMetrics {
@@ -309,11 +331,11 @@ struct LocationPanel: View {
     private var emptyDetail: String {
         switch reading.availability {
         case .denied:
-            return "iPhone の設定で、このアプリの位置情報を許可すると現在地が出ます。"
+            return "\(BuiltinGNSSCopy.settingsDeviceName) の設定で、このアプリの位置情報を許可すると現在地が出ます。"
         case .unavailable:
             return "空の見える場所でもう一度待ってください。"
         case .waiting, .available:
-            return "iPhone GPS の段階0です。数mの下見に使います。"
+            return "\(BuiltinGNSSCopy.deviceName) の段階0です。数mの下見に使います。"
         }
     }
 }
