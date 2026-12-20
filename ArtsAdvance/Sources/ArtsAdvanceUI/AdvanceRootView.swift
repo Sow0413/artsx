@@ -38,11 +38,15 @@ public struct AdvanceRootView: View {
                         floatingPanel(width: CGFloat(plan.sidebarIdeal)) {
                             SidebarView(store: vm.store)
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("advance-sidebar")
                     }
                     Spacer(minLength: 0)
                     floatingPanel(width: CGFloat(plan.detailIdeal)) {
                         DetailView(store: vm.store)
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("advance-detail")
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 58)
@@ -64,6 +68,7 @@ public struct AdvanceRootView: View {
         .environmentObject(vm)
         .onAppear { vm.start() }
         .onDisappear { vm.stop() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(vm.store.board == nil ? "advance-loading" : "advance-ready")
     }
 

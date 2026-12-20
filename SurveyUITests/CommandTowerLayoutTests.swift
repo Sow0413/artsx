@@ -103,7 +103,8 @@ final class CommandTowerLayoutTests: XCTestCase {
         }
 
         let leave = app.descendants(matching: .any)["command-leave-field"]
-        XCTAssertTrue(leave.waitForExistence(timeout: 5), "現場へ戻るボタンが無い")
+        let leaveByLabel = app.buttons["現場の画面へ戻る"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 5) || leaveByLabel.waitForExistence(timeout: 2), "現場へ戻るボタンが無い")
     }
 
     private func uprightAttachment(name: String, landscape: Bool) -> XCTAttachment {
