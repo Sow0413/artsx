@@ -6,6 +6,9 @@ on:
       - 'claude/yt-*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   footage:
     runs-on: macos-26
@@ -86,3 +89,16 @@ jobs:
             out/*.png
             out/*.mp4
           if-no-files-found: warn
+      - name: Push the footage to a files-only branch
+        if: always()
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          cp out/*.png out/*.mp4 "$tmp/" 2>/dev/null || true
+          cd "$tmp"
+          git init -q -b yt21-files
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "YouTube 2-1 iOS simulator footage (run ${GITHUB_RUN_ID})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" yt21-files:claude/yt-2-1-footage-files
