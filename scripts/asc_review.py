@@ -109,6 +109,37 @@ def status():
         print("review notes:", (rd[1]["data"]["attributes"].get("notes") or "")[:400])
 
 
+MARKETING_URL = "https://x.arts-db.com/"
+SUPPORT_URL = "https://www.arts-db.com/blank-4"
+
+
+def set_urls(vid: str):
+    locs = must("GET", f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")
+    for loc in locs["data"]:
+        a = loc["attributes"]
+        print("localization", a.get("locale"), "marketing", a.get("marketingUrl"), "support", a.get("supportUrl"))
+        code, j = call("PATCH", f"/v1/appStoreVersionLocalizations/{loc['id']}",
+                       {"data": {"type": "appStoreVersionLocalizations", "id": loc["id"],
+                                 "attributes": {"marketingUrl": MARKETING_URL, "supportUrl": SUPPORT_URL}}})
+        print("  set urls", a.get("locale"), code, json.dumps(j.get("errors", ""), ensure_ascii=False)[:600])
+
+
+def submit_subscriptions(aid: str):
+    groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
+    for sub in groups.get("included", []):
+        if sub["type"] == "subscriptions" and sub["attributes"].get("state") in ("READY_TO_SUBMIT",):
+            code, j = call("POST", "/v1/subscriptionSubmissions", {"data": {"type": "subscriptionSubmissions",
+                           "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sub["id"]}}}}})
+            print("subscription submit", sub["attributes"].get("productId"), code,
+                  json.dumps(j.get("errors", ""), ensure_ascii=False)[:800])
+
+
+def urls():
+    aid = app_id()
+    vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=1")
+    set_urls(vs["data"][0]["id"])
+
+
 def submit(build_number: str, notes_file: str):
     aid = app_id()
     notes = open(notes_file, encoding="utf-8").read().strip()
@@ -116,6 +147,19 @@ def submit(build_number: str, notes_file: str):
     version = vs["data"][0]
     vid = version["id"]
     print("version", vid, version["attributes"].get("versionString"), version["attributes"].get("appStoreState"))
+
+    # 0) 審査待ちの提出があれば一度取り下げる（URL などを直すため）。
+    subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+    for x in subs["data"]:
+        if x["attributes"].get("state") in ("WAITING_FOR_REVIEW", "READY_FOR_REVIEW"):
+            code, j = call("PATCH", f"/v1/reviewSubmissions/{x['id']}",
+                           {"data": {"type": "reviewSubmissions", "id": x["id"], "attributes": {"canceled": True}}})
+            print("withdraw", x["id"], x["attributes"].get("state"), code, json.dumps(j.get("errors", ""), ensure_ascii=False)[:600])
+    for _ in range(40):
+        cur = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+        if not [x for x in cur["data"] if x["attributes"].get("state") == "CANCELING"]:
+            break
+        time.sleep(10)
 
     # 1) 止まっている審査（UNRESOLVED_ISSUES）は、あとでそのまま出し直す。
     subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
@@ -135,6 +179,8 @@ def submit(build_number: str, notes_file: str):
              {"data": {"type": "builds", "id": build["id"], "attributes": {"usesNonExemptEncryption": False}}})
     must("PATCH", f"/v1/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": build["id"]}})
     print("build attached", build_number)
+
+    set_urls(vid)
 
     # 3) 審査メモ（価格の確認）を入れる。
     code, rd = call("GET", f"/v1/appStoreVersions/{vid}/appStoreReviewDetail")
@@ -168,6 +214,7 @@ def submit(build_number: str, notes_file: str):
         sub = must("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
                                                              "relationships": {"app": {"data": {"type": "apps", "id": aid}}}}})
         sid = sub["data"]["id"]
+        submit_subscriptions(aid)
         must("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
             "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
             "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
@@ -180,5 +227,7 @@ def submit(build_number: str, notes_file: str):
 if __name__ == "__main__":
     if sys.argv[1] == "status":
         status()
+    elif sys.argv[1] == "urls":
+        urls()
     elif sys.argv[1] == "submit":
         submit(sys.argv[2], sys.argv[3])

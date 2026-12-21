@@ -571,6 +571,8 @@ jobs:
           pip install --quiet pyjwt cryptography
           if [ "${ASC_ACTION}" = "submit" ]; then
             python3 scripts/asc_review.py submit "${ASC_BUILD}" scripts/asc_review_notes.txt
+          elif [ "${ASC_ACTION}" = "urls" ]; then
+            python3 scripts/asc_review.py urls
           else
             python3 scripts/asc_review.py status
           fi
