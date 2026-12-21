@@ -41,8 +41,19 @@ def call(method, path, body=None):
             return e.code, {}
 
 
+import atexit
+LOG = []
+
+
 def note(msg):
-    print("::notice::" + str(msg).replace("\n", " ")[:900])
+    LOG.append(str(msg).replace("\n", " ")[:700])
+    print(LOG[-1])
+    sys.stdout.flush()
+
+
+@atexit.register
+def _flush():
+    print("::notice::" + " || ".join(LOG))
     sys.stdout.flush()
 
 
@@ -92,53 +103,66 @@ if os.environ.get("MODE") == "probe2":
     sys.exit(0)
 
 if os.environ.get("MODE") == "fixsubmit":
-    # captain 2026-12-21「ちゃんと申請しろよ」: 初めての定期購入2つが審査に入っていなかった（READY_TO_SUBMIT のまま）。
-    # 版の審査をいったん取り下げ、2商品を審査に出し、版を同じビルドで出し直す。Apple の通知の宛先も本番の課金の口へ。
-    for d in subs:
-        if d["attributes"].get("state") == "WAITING_FOR_REVIEW":
-            st, r = call("PATCH", f"/v1/reviewSubmissions/{d['id']}",
-                         {"data": {"type": "reviewSubmissions", "id": d["id"], "attributes": {"canceled": True}}})
-            note(f"cancel {d['id']} http {st} state={((r.get('data') or {}).get('attributes') or {}).get('state')} {errors(r)}")
-    for _ in range(24):
-        time.sleep(5)
+    # captain 2026-12-21「ちゃんと申請しろよ」「やってよ、ちゃんと」: 定期購入2つを版と一緒に審査へ。
+    # 前回: 取り下げは通り、空の申請ができ、定期購入は「版が無い」で断られて止まった。順番を直して最後までやる。
+    try:
+        v11 = next((d for d in versions if d["attributes"].get("versionString") == "1.1"), None)
+        if not v11:
+            raise SystemExit("1.1 が見つからない")
+        for d in subs:
+            if d["attributes"].get("state") == "WAITING_FOR_REVIEW":
+                st, r = call("PATCH", f"/v1/reviewSubmissions/{d['id']}",
+                             {"data": {"type": "reviewSubmissions", "id": d["id"], "attributes": {"canceled": True}}})
+                note(f"cancel {d['id']} http {st} {errors(r)}")
+        state = None
+        for _ in range(60):
+            st, vv = call("GET", f"/v1/appStoreVersions/{v11['id']}")
+            state = ((vv.get("data") or {}).get("attributes") or {}).get("appStoreState")
+            if state in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"):
+                break
+            time.sleep(10)
+        note(f"version state before={state}")
         st, s2 = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=10")
-        if not any(x["attributes"].get("state") in ("WAITING_FOR_REVIEW", "CANCELING") for x in s2.get("data", [])):
-            break
-    st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
-    for inc in groups.get("included", []):
-        if inc.get("type") == "subscriptions" and inc["attributes"].get("state") == "READY_TO_SUBMIT":
-            st, r = call("POST", "/v1/subscriptionSubmissions", {"data": {"type": "subscriptionSubmissions",
-                         "relationships": {"subscription": {"data": {"type": "subscriptions", "id": inc["id"]}}}}})
-            note(f"subscription submit {inc['attributes'].get('productId')} http {st} {errors(r)}")
-    st, s2 = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=10")
-    ready = [x for x in s2.get("data", []) if x["attributes"].get("state") == "READY_FOR_REVIEW"]
-    if ready:
-        sid = ready[0]["id"]
-    else:
-        st, r = call("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
-                     "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}})
-        sid = (r.get("data") or {}).get("id")
-        note(f"new submission http {st} id={sid} {errors(r)}")
-    st, items = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=20")
-    if not items.get("data"):
-        st, r = call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
-                     "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
-                     "appStoreVersion": {"data": {"type": "appStoreVersions", "id": v11["id"]}}}}})
-        note(f"add version item http {st} {errors(r)}")
-    st, r = call("PATCH", f"/v1/reviewSubmissions/{sid}",
-                 {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
-    note(f"submit {sid} http {st} state={((r.get('data') or {}).get('attributes') or {}).get('state')} {errors(r)}")
-    hook = "https://ik1-424-44363.vs.sakura.ne.jp/api/billing/apple/webhook"
-    st, r = call("PATCH", f"/v1/apps/{APP}", {"data": {"type": "apps", "id": APP, "attributes": {
-                 "subscriptionStatusUrl": hook, "subscriptionStatusUrlForSandbox": hook, "subscriptionStatusUrlVersion": "V2"}}})
-    note(f"notification url http {st} {errors(r)}")
+        ready = [x for x in s2.get("data", []) if x["attributes"].get("state") == "READY_FOR_REVIEW"]
+        if ready:
+            sid = ready[0]["id"]
+        else:
+            st, r = call("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
+                         "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}})
+            sid = (r.get("data") or {}).get("id")
+            note(f"new submission http {st} {errors(r)}")
+        note(f"submission {sid}")
+        st, items = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=20")
+        if not items.get("data"):
+            st, r = call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
+                         "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
+                         "appStoreVersion": {"data": {"type": "appStoreVersions", "id": v11["id"]}}}}})
+            note(f"add version http {st} {errors(r)}")
+        st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
+        for inc in groups.get("included", []):
+            if inc.get("type") == "subscriptions" and inc["attributes"].get("state") == "READY_TO_SUBMIT":
+                st, r = call("POST", "/v1/subscriptionSubmissions", {"data": {"type": "subscriptionSubmissions",
+                             "relationships": {"subscription": {"data": {"type": "subscriptions", "id": inc["id"]}}}}})
+                note(f"sub {inc['attributes'].get('productId')} http {st} {errors(r)}")
+        st, r = call("PATCH", f"/v1/reviewSubmissions/{sid}",
+                     {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
+        note(f"submit http {st} state={((r.get('data') or {}).get('attributes') or {}).get('state')} {errors(r)}")
+        hook = "https://ik1-424-44363.vs.sakura.ne.jp/api/billing/apple/webhook"
+        st, r = call("PATCH", f"/v1/apps/{APP}", {"data": {"type": "apps", "id": APP, "attributes": {
+                     "subscriptionStatusUrl": hook, "subscriptionStatusUrlForSandbox": hook, "subscriptionStatusUrlVersion": "V2"}}})
+        note(f"notification url http {st} {errors(r)}")
+    except Exception as ex:  # 途中で落ちても何が起きたかを残す
+        note(f"exception {type(ex).__name__}: {ex}")
     time.sleep(5)
-    st, v = call("GET", f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=3")
-    for d in v.get("data", []):
-        note(f"after: version {d['attributes'].get('versionString')} state={d['attributes'].get('appStoreState')}")
+    st, vv = call("GET", f"/v1/appStoreVersions/{v11['id']}")
+    note(f"after version 1.1 state={((vv.get('data') or {}).get('attributes') or {}).get('appStoreState')}")
     st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
     for inc in groups.get("included", []):
-        note(f"after: subscription {inc['attributes'].get('productId')} state={inc['attributes'].get('state')}")
+        note(f"after {inc['attributes'].get('productId')} state={inc['attributes'].get('state')}")
+    st, s2 = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=10")
+    for x in s2.get("data", []):
+        if x["attributes"].get("state") != "COMPLETE":
+            note(f"after submission {x['id']} state={x['attributes'].get('state')}")
     sys.exit(0)
 
 if os.environ.get("MODE") != "submit":
