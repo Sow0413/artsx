@@ -377,8 +377,12 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building || status=1
+              test-without-building 2>&1 | tee "build/ipad-${label}.log"
+            [ "${PIPESTATUS[0]}" = 0 ] || status=1
             echo "::endgroup::"
+            # ログはリポジトリ管理者しか読めないので、落ちた理由を注記に出す。
+            grep -E "error: |Test Case .* failed|Failing tests:|Assertion|Multiple matching" "build/ipad-${label}.log" \
+              | head -12 | sed -e "s/^/::error title=iPad ${label}::/" || true
           }
           run_one large "${{ steps.sims.outputs.large_id }}"
           run_one small "${{ steps.sims.outputs.small_id }}"
