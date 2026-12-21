@@ -166,8 +166,9 @@ public final class ChildGuideStore {
         do {
             let reply = try await child.postResultNow(o)
             lastVerdict = reply
-            message = reply.verdict == "pass" ? "合格です" : "不合格です（\(reply.reasons.joined(separator: "・"))）。測り直してください"
             await loadAssignment(site: site)
+            // 取り直しで消えないよう、合否は割り振りを取った後に出す。
+            message = reply.verdict == "pass" ? "合格です" : "不合格です（\(reply.reasons.joined(separator: "・"))）。測り直してください"
             return true
         } catch let e as GatewayError where e.isRetryable {
             do { try await child.submitResult(o); message = "圏外のため貯めました。電波が戻ったら送ります"; return true }
