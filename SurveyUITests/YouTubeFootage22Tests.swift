@@ -61,10 +61,17 @@ final class YouTubeFootage22Tests: XCTestCase {
         if password.exists {
             password.tap()
             hold(1)
-            password.typeText("demo1234")
+            password.typeText("demo1234\n")
             hold(1)
         }
         app.navigationBars["RTK"].tap()
+        if app.keyboards.firstMatch.exists {
+            for label in ["完了", "Done", "Return", "改行", "return"] where app.keyboards.buttons[label].exists {
+                app.keyboards.buttons[label].tap()
+                break
+            }
+        }
+        if app.keyboards.firstMatch.exists { app.swipeDown() }
         hold(2)
         shot("yt22-03-id-password")
         hold(1)
