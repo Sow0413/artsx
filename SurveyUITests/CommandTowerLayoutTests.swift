@@ -7,6 +7,11 @@ final class CommandTowerLayoutTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// アプリが動いているうちに縦へ戻す（次の試験が横のまま始まらないように）。
+    override func tearDownWithError() throws {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testPortrait() throws {
         try exercise(.portrait, name: "portrait")
     }
@@ -24,7 +29,7 @@ final class CommandTowerLayoutTests: XCTestCase {
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ]
-        XCUIDevice.shared.orientation = orientation
+        // 向きは起動してから変える。アプリが前に無い時に向きを変えると、シミュレーターが確認を返さず止まる。
         app.launch()
         XCUIDevice.shared.orientation = orientation
 
