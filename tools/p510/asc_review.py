@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""App Store の審査（captain 2026-12-21「なんとかしろよ、これ」「お前がやれ」）。
+1. 版・審査の状態を読む。
+2. 審査メモ（App Review Information の Notes）に、Apple の値段の確認（ガイドライン 3.0）への答えを入れる。
+3. 「問題がある項目」で止まった審査（UNRESOLVED_ISSUES）を、同じビルドのまま出し直す。
+結果は GitHub の注記（::notice::）に出す。鍵の中身は出さない。"""
+import base64, json, os, sys, time, urllib.error, urllib.request
+
+import jwt  # PyJWT
+
+APP = "6825094424"
+API = "https://api.appstoreconnect.apple.com"
+SUPPORT = "https://www.arts-db.com/blank-4"
+MARKETING = "https://x.arts-db.com/"
+ANSWER = ("Price confirmation (Guideline 3.0): Yes, the prices are correct and intended. "
+          "ARTSX スタンダード is ¥2,980 per month in Japan (US$19.99) and ARTSX アドバンス is ¥7,980 per month "
+          "in Japan (US$49.99). Both are auto-renewable subscriptions in the same group with a 14-day free trial.")
+
+
+def token():
+    key = os.environ["ASC_KEY_P8"]
+    key = key.replace("\\n", "\n") if "BEGIN PRIVATE KEY" in key else base64.b64decode("".join(key.split())).decode()
+    now = int(time.time())
+    return jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+                      key, algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+
+
+TOK = token()
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body else None,
+                                 headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def note(msg):
+    print("::notice::" + str(msg).replace("\n", " ")[:900])
+    sys.stdout.flush()
+
+
+def errors(r):
+    return json.dumps([{k: x.get(k) for k in ("code", "title", "detail")} for x in r.get("errors", [])], ensure_ascii=False)[:500]
+
+
+# 1. 状態
+st, v = call("GET", f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=5")
+versions = v.get("data", []) if st == 200 else []
+if st != 200:
+    note(f"versions http {st} {errors(v)}")
+for d in versions:
+    a = d["attributes"]
+    _, b = call("GET", f"/v1/appStoreVersions/{d['id']}/build")
+    bv = ((b.get("data") or {}).get("attributes") or {}).get("version")
+    note(f"version {a.get('versionString')} state={a.get('appStoreState')} build={bv} id={d['id']}")
+
+st, s = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=10")
+subs = s.get("data", []) if st == 200 else []
+if st != 200:
+    note(f"submissions http {st} {errors(s)}")
+for d in subs:
+    a = d["attributes"]
+    note(f"submission {d['id']} state={a.get('state')} submitted={a.get('submittedDate')}")
+
+if os.environ.get("MODE") != "submit":
+    sys.exit(0)
+
+# 2. 審査メモに値段の確認の答え
+v11 = next((d for d in versions if d["attributes"].get("versionString") == "1.1"), None)
+if v11:
+    st, rd = call("GET", f"/v1/appStoreVersions/{v11['id']}/appStoreReviewDetail")
+    if st == 200 and rd.get("data"):
+        notes = rd["data"]["attributes"].get("notes") or ""
+        if "Price confirmation" not in notes:
+            new = (ANSWER + "\n\n" + notes).strip()[:4000]
+            st2, r2 = call("PATCH", f"/v1/appStoreReviewDetails/{rd['data']['id']}",
+                           {"data": {"type": "appStoreReviewDetails", "id": rd["data"]["id"], "attributes": {"notes": new}}})
+            note(f"review notes http {st2} {errors(r2)}")
+        else:
+            note("review notes: already has the price confirmation")
+    else:
+        note(f"review detail http {st} {errors(rd)}")
+
+# 2b. サポート URL・マーケティング URL（captain 2026-12-21「マーケティング URL は x.arts-db.com」）
+if v11:
+    st, locs = call("GET", f"/v1/appStoreVersions/{v11['id']}/appStoreVersionLocalizations")
+    for loc in locs.get("data", []) if st == 200 else []:
+        a = loc["attributes"]
+        st3, r3 = call("PATCH", f"/v1/appStoreVersionLocalizations/{loc['id']}", {"data": {
+            "type": "appStoreVersionLocalizations", "id": loc["id"],
+            "attributes": {"supportUrl": SUPPORT, "marketingUrl": MARKETING}}})
+        note(f"urls {a.get('locale')} was support={a.get('supportUrl')} marketing={a.get('marketingUrl')} -> http {st3} {errors(r3)}")
+    if st != 200:
+        note(f"localizations http {st} {errors(locs)}")
+
+# 3. 止まった審査を同じビルドで出し直す
+target = [d for d in subs if d["attributes"].get("state") == "UNRESOLVED_ISSUES"]
+if not target:
+    note("submit: UNRESOLVED_ISSUES の審査が無いので出し直しはしない")
+for d in target[:1]:
+    st, r = call("PATCH", f"/v1/reviewSubmissions/{d['id']}",
+                 {"data": {"type": "reviewSubmissions", "id": d["id"], "attributes": {"submitted": True}}})
+    note(f"resubmit {d['id']} http {st} state={((r.get('data') or {}).get('attributes') or {}).get('state')} {errors(r)}")

@@ -1,0 +1,19 @@
+name: ASC review (p510)
+# captain 2026-12-21「なんとかしろよ、これ」「お前がやれ」: 止まった App Store の審査（3.0 値段の確認）を出し直し、サポート・マーケティング URL を直す。
+# この枝に送った時だけ動く。
+on:
+  push:
+    branches: [p510/asc-review]
+    paths: [tools/p510/asc_review.py, tools/p510/asc_mode, .github/workflows/asc-review.yml]
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyjwt cryptography
+      - name: App Store の審査
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: MODE="$(cat tools/p510/asc_mode)" python3 tools/p510/asc_review.py
