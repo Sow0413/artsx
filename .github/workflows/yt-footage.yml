@@ -63,14 +63,14 @@ jobs:
           set -uo pipefail
           udid="${{ steps.sim.outputs.udid }}"
           mkdir -p out
-          xcrun simctl io "$udid" recordVideo --codec h264 --force out/yt21-ios.mp4 &
+          xcrun simctl io "$udid" recordVideo --codec h264 --force out/yt22-ios.mp4 &
           rec=$!
           sleep 3
           xcodebuild -project Survey.xcodeproj -scheme SurveyApp \
             -destination "platform=iOS Simulator,id=${udid}" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/out/footage.xcresult" \
-            -only-testing:SurveyUITests/YouTubeFootageTests \
+            -only-testing:SurveyUITests/YouTubeFootage22Tests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="-" \
             test-without-building
@@ -78,13 +78,13 @@ jobs:
           sleep 2
           kill -INT "$rec" || true
           wait "$rec" || true
-          find "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data" -path '*/survey-ui-shots/yt21-*.png' -exec cp {} out/ \; || true
+          find "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data" -path '*/survey-ui-shots/yt22-*.png' -exec cp {} out/ \; || true
           ls -l out
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: yt21-ios
+          name: yt22-ios
           path: |
             out/*.png
             out/*.mp4
@@ -101,4 +101,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -qm "YouTube 2-1 iOS simulator footage (run ${GITHUB_RUN_ID})"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" yt21-files:claude/yt-2-1-footage-files
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" yt21-files:claude/yt-2-2-footage-files

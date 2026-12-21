@@ -161,6 +161,12 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
 
     /// ViDoc につなぎ、必要なら NTRIP 補正も始める。password は Keychain から。
     public func connectRTK(settings: RTKSettings, password: String) {
+        #if DEBUG
+        if Self.demoMode {
+            runDemo(corrections: settings.correctionsEnabled)
+            return
+        }
+        #endif
         iphone.stop()
         setMain {
             self.mode = .rtk
@@ -207,7 +213,84 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         }
     }
 
-    public func disconnectRTK() { useiPhone() }
+    public func disconnectRTK() {
+        #if DEBUG
+        demoTimer?.invalidate(); demoTimer = nil
+        #endif
+        useiPhone()
+    }
+
+    #if DEBUG
+    // 紹介映像の撮影専用（`-uitestRTKDemo`）。受信機と補正の流れを模擬で見せる。配布物には入らない。
+    static var demoMode: Bool { ProcessInfo.processInfo.arguments.contains("-uitestRTKDemo") }
+    private var demoTimer: Timer?
+    private var demoStart = Date()
+
+    private func runDemo(corrections: Bool) {
+        iphone.stop()
+        gate.sync { activeID = nil }
+        demoStart = Date()
+        mode = .rtk
+        deviceConnected = false
+        fix = .none
+        horizontalAccuracyMeters = nil
+        vidocLine = "探索中"
+        ntripLine = corrections ? "認証中" : "未接続"
+        message = "ViDoc を探しています"
+        demoTimer?.invalidate()
+        demoTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.demoTick(corrections: corrections)
+        }
+    }
+
+    private func demoTick(corrections: Bool) {
+        let t = Date().timeIntervalSince(demoStart)
+        guard t >= 3 else { return }
+        let quality: FixQuality
+        let accuracy: Double
+        let sats = 14 + Int(t) % 3
+        if !corrections || t < 9 {
+            quality = .standalone; accuracy = 1.2 + Double(Int(t) % 3) * 0.1
+        } else if t < 18 {
+            quality = .float; accuracy = max(0.08, 0.45 - (t - 9) * 0.04)
+        } else {
+            quality = .rtkFix; accuracy = 0.012 + Double(Int(t) % 2) * 0.002
+        }
+        deviceConnected = true
+        satelliteCount = sats
+        fix = quality
+        horizontalAccuracyMeters = accuracy
+        let name: String
+        switch quality {
+        case .rtkFix: name = "FIX"
+        case .float: name = "FLOAT"
+        default: name = "単独"
+        }
+        vidocLine = "NMEA 受信中 衛星\(sats) \(name)"
+        if corrections, t >= 6 {
+            ntripConnected = true
+            ntripLine = "補正受信中 1.2 KB/s"
+            correctionAgeSeconds = 1
+        }
+        let position = GeodeticPosition(
+            latitudeDegrees: 35.185600 + sin(t) * accuracy * 0.000002,
+            longitudeDegrees: 136.899600 + cos(t) * accuracy * 0.000002,
+            ellipsoidalHeightMeters: 52.31,
+            horizontalAccuracyMeters: accuracy,
+            verticalAccuracyMeters: accuracy * 1.6,
+            timestamp: Date(),
+            stage: .rtk,
+            fixQuality: quality,
+            receiver: .rtk,
+            satelliteCount: sats,
+            hdop: 0.8,
+            correctionAgeSeconds: quality == .standalone ? nil : 1,
+            correctionSource: quality == .standalone ? nil : "RRSGD2024"
+        )
+        let reading = PositionReading(position: position, availability: .available)
+        continuation.yield(reading)
+    }
+    #endif
 
     // MARK: 内部
     private func listen(_ source: any PositionSource) {

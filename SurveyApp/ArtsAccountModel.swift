@@ -102,7 +102,13 @@ final class ArtsAccountModel: ObservableObject {
         gate?.applySeat(ticket)
     }
 
-    var role: ArtsRole { ticket?.standing ?? .free }
+    var role: ArtsRole {
+        #if DEBUG
+        // 紹介映像の撮影専用。席のある画面で撮る。
+        if ProcessInfo.processInfo.arguments.contains("-uitestRTKDemo") { return .standard }
+        #endif
+        return ticket?.standing ?? .free
+    }
 
     var deviceName: String {
         UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
