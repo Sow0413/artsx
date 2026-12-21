@@ -28,15 +28,15 @@ final class CommandTowerLayoutTests: XCTestCase {
         app.launch()
         XCUIDevice.shared.orientation = orientation
 
-        let ready = app.descendants(matching: .any)["advance-ready"]
+        let ready = app.descendants(matching: .any)["advance-ready"].firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 25), "合成の現場が開かない")
         let landscape = name == "landscape"
         add(uprightAttachment(name: "\(name)-opened", landscape: landscape))
 
-        let map = app.descendants(matching: .any)["advance-map"]
-        let rtk = app.descendants(matching: .any)["rtk-entry"]
-        let gsi = app.descendants(matching: .any)["gsi-attribution"]
-        let detail = app.descendants(matching: .any)["advance-detail"]
+        let map = app.descendants(matching: .any)["advance-map"].firstMatch
+        let rtk = app.descendants(matching: .any)["rtk-entry"].firstMatch
+        let gsi = app.descendants(matching: .any)["gsi-attribution"].firstMatch
+        let detail = app.descendants(matching: .any)["advance-detail"].firstMatch
         XCTAssertTrue(rtk.waitForExistence(timeout: 15), "RTK ボタンが出ない")
         XCTAssertTrue(gsi.waitForExistence(timeout: 10), "出典が出ない")
         XCTAssertTrue(detail.waitForExistence(timeout: 8), "詳しい所が出ない")
@@ -65,20 +65,20 @@ final class CommandTowerLayoutTests: XCTestCase {
         add(uprightAttachment(name: "\(safe)-\(name)", landscape: landscape))
 
         XCTAssertLessThan(gsi.frame.height, rtk.frame.height, "出典の文字が RTK ボタン以上に大きい")
-        let legend = app.descendants(matching: .any)["map-legend"]
+        let legend = app.descendants(matching: .any)["map-legend"].firstMatch
         XCTAssertTrue(legend.waitForExistence(timeout: 5))
         XCTAssertLessThan(legend.frame.height, rtk.frame.height, "凡例が RTK ボタンより大きい")
-        let mode = app.descendants(matching: .any)["map-mode-map"]
+        let mode = app.descendants(matching: .any)["map-mode-map"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
         XCTAssertEqual(mode.frame.height, rtk.frame.height, accuracy: 3, "地図の切替が RTK ボタンと違う高さ")
         XCTAssertGreaterThan(rtk.frame.width, 32, "RTK ボタンが潰れている")
         XCTAssertLessThan(rtk.frame.width, 96, "RTK ボタンが基準より大きい")
         XCTAssertLessThanOrEqual(rtk.frame.height, 46, "RTK ボタンが基準より高い")
 
-        XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].waitForExistence(timeout: 5))
-        let r03 = app.descendants(matching: .any)["rover-mark-R03"]
+        XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].firstMatch.waitForExistence(timeout: 5))
+        let r03 = app.descendants(matching: .any)["rover-mark-R03"].firstMatch
         XCTAssertTrue(r03.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].firstMatch.waitForExistence(timeout: 5))
         if detail.frame.width > 40 {
             XCTAssertFalse(r03.frame.intersects(detail.frame), "R03 の印が詳しい所と重なっている")
             XCTAssertLessThanOrEqual(r03.frame.maxX, detail.frame.minX + 1, "R03 の印が詳しい所の下に入っている")
@@ -86,7 +86,7 @@ final class CommandTowerLayoutTests: XCTestCase {
 
         let review = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "FLOAT"))
         XCTAssertTrue(review.firstMatch.waitForExistence(timeout: 5), "採否の列が出ていない")
-        let hint = app.descendants(matching: .any)["review-reason-hint"]
+        let hint = app.descendants(matching: .any)["review-reason-hint"].firstMatch
         if hint.waitForExistence(timeout: 3), detail.exists {
             XCTAssertGreaterThanOrEqual(hint.frame.minX, detail.frame.minX - 1, "理由文の左が切れている")
             XCTAssertLessThanOrEqual(hint.frame.maxX, detail.frame.maxX + 1, "理由文の右端が切れている")
@@ -102,7 +102,7 @@ final class CommandTowerLayoutTests: XCTestCase {
             XCTAssertFalse(join.isHittable, "縦置きで左が畳んでいない")
         }
 
-        let leave = app.descendants(matching: .any)["command-leave-field"]
+        let leave = app.descendants(matching: .any)["command-leave-field"].firstMatch
         let leaveByLabel = app.buttons["現場の画面へ戻る"]
         XCTAssertTrue(leave.waitForExistence(timeout: 5) || leaveByLabel.waitForExistence(timeout: 2), "現場へ戻るボタンが無い")
     }
