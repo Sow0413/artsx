@@ -24,6 +24,25 @@ enum ConfirmCue {
     }
 }
 
+/// 観測の拍子。FIX のあいだ「ピッ」、満ちたら「ポーン」、途中で切れたら低い音。音だけで振動はしない（captain 12/21）。
+/// 音は消音スイッチに従う。実機の音色は未確認。
+enum ObservationBeatCue {
+    static func play(_ event: ObservationBeatEvent) {
+        #if !SURVEY_PLAYGROUND
+        switch event {
+        case .tick:
+            AudioServicesPlaySystemSound(1103)
+        case .done:
+            AudioServicesPlaySystemSound(1114)
+        case .lost:
+            AudioServicesPlaySystemSound(1053)
+        }
+        #else
+        _ = event
+        #endif
+    }
+}
+
 /// 鉛直から ±1° に入ったとき、一度だけ振動する。実機は未確認。
 enum LevelCue {
     static func play() {
