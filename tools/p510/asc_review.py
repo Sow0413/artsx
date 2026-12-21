@@ -102,6 +102,34 @@ if os.environ.get("MODE") == "probe2":
                 note(f"items http {st} {errors(items)}")
     sys.exit(0)
 
+if os.environ.get("MODE") == "subs2":
+    # 版 1.1 は審査待ちに入った（880e52d5）。定期購入2つだけ追いかけて出す。取り下げはしない。
+    try:
+        st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
+        for g in groups.get("data", []):
+            st, r = call("POST", "/v1/subscriptionGroupSubmissions", {"data": {"type": "subscriptionGroupSubmissions",
+                         "relationships": {"subscriptionGroup": {"data": {"type": "subscriptionGroups", "id": g["id"]}}}}})
+            note(f"group submit {g['attributes'].get('referenceName')} http {st} {errors(r)}")
+        for inc in groups.get("included", []):
+            if inc.get("type") == "subscriptions" and inc["attributes"].get("state") == "READY_TO_SUBMIT":
+                st, r = call("POST", "/v1/subscriptionSubmissions", {"data": {"type": "subscriptionSubmissions",
+                             "relationships": {"subscription": {"data": {"type": "subscriptions", "id": inc["id"]}}}}})
+                note(f"sub {inc['attributes'].get('productId')} http {st} {errors(r)}")
+        hook = "https://ik1-424-44363.vs.sakura.ne.jp/api/billing/apple/webhook"
+        for attrs in ({"subscriptionStatusUrl": hook, "subscriptionStatusUrlForSandbox": hook},
+                      {"subscriptionStatusUrlVersion": "V2"}):
+            st, r = call("PATCH", f"/v1/apps/{APP}", {"data": {"type": "apps", "id": APP, "attributes": attrs}})
+            note(f"notification {list(attrs)} http {st} {errors(r)}")
+        st, app = call("GET", f"/v1/apps/{APP}?fields[apps]=subscriptionStatusUrl,subscriptionStatusUrlForSandbox,subscriptionStatusUrlVersion")
+        note(f"app {json.dumps((app.get('data') or {}).get('attributes'), ensure_ascii=False)}")
+    except Exception as ex:
+        note(f"exception {type(ex).__name__}: {ex}")
+    time.sleep(5)
+    st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
+    for inc in groups.get("included", []):
+        note(f"after {inc['attributes'].get('productId')} state={inc['attributes'].get('state')}")
+    sys.exit(0)
+
 if os.environ.get("MODE") == "fixsubmit":
     # captain 2026-12-21「ちゃんと申請しろよ」「やってよ、ちゃんと」: 定期購入2つを版と一緒に審査へ。
     # 前回: 取り下げは通り、空の申請ができ、定期購入は「版が無い」で断られて止まった。順番を直して最後までやる。
