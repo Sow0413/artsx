@@ -66,6 +66,8 @@ public enum AdvanceStoreError: Error, Equatable, Sendable {
     case notActive
     case assignmentNotLoaded
     case packMismatch(String)
+    case noRovers
+    case nothingToSplit
     public var message: String {
         switch self {
         case .noSite: return "現場が開かれていません"
@@ -84,6 +86,8 @@ public enum AdvanceStoreError: Error, Equatable, Sendable {
         case .notActive: return "今は使えません"
         case .assignmentNotLoaded: return "今の割り振りを先に読み込んでください"
         case .packMismatch(let p): return "\(p) は今の現場パックの版で測った観測ではありません（採用できません）"
+        case .noRovers: return "参加している子機がいません"
+        case .nothingToSplit: return "割り振っていない残りの点がありません"
         }
     }
 }

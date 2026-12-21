@@ -13,6 +13,8 @@ public final class AssignmentStore {
 
     /// 点のキー → 画面の点名。
     public private(set) var pointNames: [String: String] = [:]
+    /// 点のキー → 計画の点（座標で均等割りに使う）。
+    public private(set) var planPoints: [String: PlannedPoint] = [:]
     /// 参加中の R番号（ボードから）。
     public private(set) var rovers: Set<String> = []
     /// 下書き（点のキー → R番号）。
@@ -37,6 +39,7 @@ public final class AssignmentStore {
 
     public func setPlan(_ plan: [PlannedPoint]) {
         pointNames = Dictionary(plan.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        planPoints = Dictionary(plan.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         draft = draft.filter { pointNames[$0.key] != nil }; changed()
     }
     public func update(board: BoardState) { rovers = Set(board.rovers.map(\.roverNo)); boardVersion = board.assignVersion; changed() }
@@ -78,7 +81,63 @@ public final class AssignmentStore {
         for k in try checkPoints(points) { draft[k] = r }
         message = nil; changed()
     }
+    /// 参加中の R番号（R01, R02 … の順）。画面の選択肢に使う。
+    public var roverList: [String] { rovers.sorted { PointName.areInIncreasingOrder($0, $1) } }
+
+    /// まだ誰にも付いていない点（済みの点は除く）を、参加中の子機へ均等に割り振る。
+    /// 点は座標の広がりが大きい方の軸で並べ、続いた塊ごとに1台へ渡す（各子機の受け持ちが地図上でまとまる）。
+    /// 今の受け持ちが少ない子機ほど多めに渡し、全体の点数がそろうようにする。座標の無い点は最後に回す。
+    /// 下書きを変えるだけ。子機へ送るのは「保存」。戻り値は割り振った点の数。
+    @discardableResult
+    public func splitEvenly(excluding done: Set<String> = []) throws -> Int {
+        let roverOrder = roverList
+        guard !roverOrder.isEmpty else { throw AdvanceStoreError.noRovers }
+        let doneKeys = Set(done.map(PointName.key))
+        let free = pointNames.keys.filter { draft[$0] == nil && !doneKeys.contains($0) }
+        guard !free.isEmpty else { throw AdvanceStoreError.nothingToSplit }
+
+        let located = free.compactMap { k -> (String, Double, Double)? in
+            guard let p = planPoints[k], let n = p.northing, let e = p.easting else { return nil }
+            return (k, n, e)
+        }
+        let unlocated = free.filter { k in !located.contains { $0.0 == k } }
+            .sorted { PointName.areInIncreasingOrder(pointNames[$0] ?? $0, pointNames[$1] ?? $1) }
+        let ns = located.map(\.1), es = located.map(\.2)
+        let spreadN = (ns.max() ?? 0) - (ns.min() ?? 0), spreadE = (es.max() ?? 0) - (es.min() ?? 0)
+        let ordered = located.sorted { a, b in
+            spreadE >= spreadN ? (a.2, a.1) < (b.2, b.1) : (a.1, a.2) < (b.1, b.2)
+        }.map(\.0) + unlocated
+
+        // 受け持ちの目標：(今の受け持ち合計 + 新しい点) を台数で割り、今の分を引いた数を渡す。
+        let current = Dictionary(uniqueKeysWithValues: roverOrder.map { r in (r, draft.values.filter { $0 == r }.count) })
+        let total = current.values.reduce(0, +) + ordered.count
+        var quota: [String: Int] = [:]
+        for (i, r) in roverOrder.enumerated() {
+            let target = total / roverOrder.count + (i < total % roverOrder.count ? 1 : 0)
+            quota[r] = max(0, target - (current[r] ?? 0))
+        }
+        // 目標の合計が足りない（今の受け持ちが偏っている）時は、少ない子機から順に足す。
+        var short = ordered.count - quota.values.reduce(0, +)
+        while short > 0 {
+            for r in roverOrder.sorted(by: { (current[$0] ?? 0) + (quota[$0] ?? 0) < (current[$1] ?? 0) + (quota[$1] ?? 0) }) where short > 0 {
+                quota[r, default: 0] += 1; short -= 1
+            }
+        }
+        var excess = quota.values.reduce(0, +) - ordered.count
+        while excess > 0 {
+            for r in roverOrder.reversed() where excess > 0 && (quota[r] ?? 0) > 0 { quota[r]! -= 1; excess -= 1 }
+        }
+        var index = 0
+        for r in roverOrder {
+            for _ in 0..<(quota[r] ?? 0) where index < ordered.count { draft[ordered[index]] = r; index += 1 }
+        }
+        message = nil; changed()
+        return index
+    }
+
     public func unassign(_ points: [String]) { for p in points { draft[PointName.key(p)] = nil }; changed() }
+    /// 画面の操作で起きた誤りを、割り振りの欄に出す。
+    public func report(_ error: Error) { message = advanceMessage(error); changed() }
     public func discardDraft() { draft = saved; message = nil; changed() }
 
     /// 送る形（R番号 → 点名の列）。1つの点が2台に入っていれば投げる（送らない）。
