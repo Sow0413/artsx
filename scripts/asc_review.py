@@ -71,28 +71,36 @@ def app_id() -> str:
     return j["data"][0]["id"]
 
 
+def soft(method, path, body=None):
+    code, j = call(method, path, body)
+    if code >= 300:
+        print(f"?? {method} {path} -> {code} {json.dumps(j.get('errors', j), ensure_ascii=False)[:600]}")
+        return {"data": [], "included": []}
+    return j
+
+
 def status():
     aid = app_id()
     print("app", aid)
-    vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=5&include=build")
+    vs = soft("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=5&include=build")
     builds = {b["id"]: b["attributes"].get("version") for b in vs.get("included", []) if b["type"] == "builds"}
     for v in vs["data"]:
         a = v["attributes"]
         rel = v["relationships"].get("build", {}).get("data")
         print("version", v["id"], a.get("versionString"), a.get("appStoreState"), a.get("appVersionState"),
               "build", builds.get(rel["id"]) if rel else None)
-    subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+    subs = soft("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
     for s in subs["data"]:
         a = s["attributes"]
         print("submission", s["id"], a.get("state"), a.get("submittedDate"))
-        items = must("GET", f"/v1/reviewSubmissions/{s['id']}/items?include=appStoreVersion,subscription")
+        items = soft("GET", f"/v1/reviewSubmissions/{s['id']}/items?include=appStoreVersion")
         for it in items["data"]:
             print("   item", it["id"], json.dumps(it.get("attributes"), ensure_ascii=False))
-    groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
+    groups = soft("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
     for s in groups.get("included", []):
         if s["type"] == "subscriptions":
             print("subscription", s["id"], s["attributes"].get("productId"), s["attributes"].get("state"))
-    bs = must("GET", f"/v1/builds?filter[app]={aid}&sort=-uploadedDate&limit=5")
+    bs = soft("GET", f"/v1/builds?filter[app]={aid}&sort=-uploadedDate&limit=5")
     for b in bs["data"]:
         a = b["attributes"]
         print("build", b["id"], a.get("version"), a.get("processingState"), "encryption", a.get("usesNonExemptEncryption"))
