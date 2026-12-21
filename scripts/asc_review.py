@@ -134,6 +134,29 @@ def submit_subscriptions(aid: str):
                   json.dumps(j.get("errors", ""), ensure_ascii=False)[:800])
 
 
+def subs():
+    aid = app_id()
+    groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
+    for g in groups["data"]:
+        print("group", g["id"], json.dumps(g["attributes"], ensure_ascii=False))
+        code, j = call("POST", "/v1/subscriptionGroupSubmissions", {"data": {"type": "subscriptionGroupSubmissions",
+                       "relationships": {"subscriptionGroup": {"data": {"type": "subscriptionGroups", "id": g["id"]}}}}})
+        print("group submit", code, json.dumps(j.get("errors", j.get("data", "")), ensure_ascii=False)[:800])
+    for sub in groups.get("included", []):
+        if sub["type"] != "subscriptions":
+            continue
+        print("sub", sub["id"], json.dumps(sub["attributes"], ensure_ascii=False)[:400])
+        for rel in ("subscriptionLocalizations", "prices?limit=3", "appStoreReviewScreenshot"):
+            code, j = call("GET", f"/v1/subscriptions/{sub['id']}/{rel}")
+            d = j.get("data")
+            print("  ", rel, code, (len(d) if isinstance(d, list) else bool(d)), json.dumps(j.get("errors", ""), ensure_ascii=False)[:300])
+    submit_subscriptions(aid)
+    g2 = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
+    for sub in g2.get("included", []):
+        if sub["type"] == "subscriptions":
+            print("after", sub["attributes"].get("productId"), sub["attributes"].get("state"))
+
+
 def urls():
     aid = app_id()
     vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=1")
@@ -227,6 +250,8 @@ def submit(build_number: str, notes_file: str):
 if __name__ == "__main__":
     if sys.argv[1] == "status":
         status()
+    elif sys.argv[1] == "subs":
+        subs()
     elif sys.argv[1] == "urls":
         urls()
     elif sys.argv[1] == "submit":
