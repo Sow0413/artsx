@@ -24,20 +24,17 @@ enum ConfirmCue {
     }
 }
 
-/// 観測の拍子。FIX のあいだ「ピッ」、満ちたら「ポーン」と長めの振動、途中で切れたら低い音。
-/// 音は消音スイッチに従い（マナーモードでは鳴らない）、振動は常に出す。実機の音色は未確認。
+/// 観測の拍子。FIX のあいだ「ピッ」、満ちたら「ポーン」、途中で切れたら低い音。音だけで振動はしない（captain 12/21）。
+/// 音は消音スイッチに従う。実機の音色は未確認。
 enum ObservationBeatCue {
     static func play(_ event: ObservationBeatEvent) {
         #if !SURVEY_PLAYGROUND
         switch event {
         case .tick:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             AudioServicesPlaySystemSound(1103)
         case .done:
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
             AudioServicesPlaySystemSound(1114)
         case .lost:
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
             AudioServicesPlaySystemSound(1053)
         }
         #else
