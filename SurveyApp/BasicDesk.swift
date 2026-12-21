@@ -34,6 +34,7 @@ struct BasicDesk: View {
                         .lineLimit(1)
                         .accessibilityIdentifier("purpose-home")
                     ArtsQRReadButton()
+                    ChildGuideButton(field: field)
                     if field.drawing.project != nil, stagedCount == 0 {
                         guideButton(
                             title: "地図で記録",

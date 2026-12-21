@@ -597,7 +597,9 @@ struct ArtsQRReadSheet: View {
         case .enroll: message = "申し込みました。QR を出した端末で承認されるのを待っています。"
         case .recover: message = "申し出ました。管理者の承認を待っています。"
         case .transfer: message = "この端末へ移しました。"
-        case .join: message = "参加を申し込みました。司令塔の承認を待っています。"
+        case .join:
+            UserDefaults.standard.set(true, forKey: ChildGuideModel.joinedKey)
+            message = "参加を申し込みました。司令塔の承認を待っています。「データ」の「現場グループ（子機）」から誘導の画面を開けます。"
         default: break
         }
     }

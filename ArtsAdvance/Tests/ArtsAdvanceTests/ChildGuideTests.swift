@@ -1,0 +1,135 @@
+import XCTest
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import ArtsAdvance
+
+/// iPhone 子機の誘導：承認 → パック → 割り振り → 観測の送信、と音の知らせ。
+@MainActor
+final class ChildGuideTests: XCTestCase {
+    final class Srv: @unchecked Sendable {
+        let lock = NSLock()
+        var approved = false
+        var items: [[String: Any]] = [["pid": "P1", "state": "assigned", "attempt": 0, "assignment_id": "A-1"],
+                                      ["pid": "P2", "state": "assigned", "attempt": 0, "assignment_id": "A-2"]]
+        var verdict = "pass"
+        let manifest = FieldQATests.manifestJSON()
+        func handle(_ m: String, _ p: String, _ b: [String: Any]?) -> (Int, Any) {
+            lock.lock(); defer { lock.unlock() }
+            switch (m, p) {
+            case ("GET", "/v1/me"):
+                return approved ? (200, ["mode": "child", "site_id": "S-1", "site_no": "123456", "rover_no": "R02", "crs": "JGD2011/6"] as [String: Any])
+                                : (200, ["mode": "standalone"] as [String: Any])
+            case ("GET", "/v1/sites/S-1/manifest"): return (200, ["version": 3, "manifest_json": manifest.0, "manifest_sha256": manifest.1] as [String: Any])
+            case ("GET", "/v1/sites/S-1/assignment"):
+                return (200, ["rover_no": "R02", "version": 4, "pack_version": 3, "crs": "JGD2011/6", "items": items] as [String: Any])
+            case ("POST", "/v1/sites/S-1/results"):
+                if verdict == "pass" { items = items.map { var x = $0; if x["pid"] as? String == b?["point_id"] as? String { x["state"] = "passed" }; return x } }
+                else { items = items.map { var x = $0; if x["pid"] as? String == b?["point_id"] as? String { x["attempt"] = 1 }; return x } }
+                return (200, ["verdict": verdict, "reasons": verdict == "pass" ? [String]() : ["h_acc"], "state": verdict == "pass" ? "passed" : "assigned",
+                              "pack_version": 3, "stage": "final"] as [String: Any])
+            default: return (200, ["ok": true] as [String: Any])
+            }
+        }
+    }
+
+    func make(_ srv: Srv) -> (ChildGuideStore, () -> [ChildGuideStore.Cue]) {
+        StubServer.set(srv.handle)
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let c = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c1", token: { "t" }), session: URLSession(configuration: cfg))
+        let s = ChildGuideStore(child: Child(client: c))
+        var cues: [ChildGuideStore.Cue] = []
+        s.onCue = { cues.append($0) }
+        return (s, { cues })
+    }
+
+    func obs(_ id: String, pid: String) -> CommonObservation {
+        CommonObservation(obsID: id, siteID: "S-1", pointID: pid, packVersion: 3, workClass: "stakeout",
+                          observedAt: Date(timeIntervalSince1970: 1_800_000_000), durationS: 20, solution: "fix",
+                          fixRatio: 1, pdop: 1.5, sats: 15, hAccM: 0.01, vAccM: 0.008)
+    }
+
+    func testWaitsForApprovalThenGuides() async {
+        let srv = Srv(); let (s, cues) = make(srv)
+        await s.refresh()
+        XCTAssertEqual(s.phase, .waitingApproval, "承認前は誘導しない")
+        XCTAssertEqual(StubServer.count("GET", "/v1/sites/S-1/manifest"), 0)
+        srv.lock.lock(); srv.approved = true; srv.lock.unlock()
+        await s.refresh()
+        XCTAssertEqual(s.phase, .guiding)
+        XCTAssertEqual(s.roverNo, "R02"); XCTAssertEqual(s.siteNo, "123456")
+        XCTAssertEqual(s.rows.map(\.name), ["No.1", "No.2"], "点名は現場パックから")
+        XCTAssertEqual(s.target?.pid, "P1")
+        XCTAssertEqual(cues(), [.newPoint("No.1")], "初回は新しい点の音を1回だけ")
+        XCTAssertEqual(StubServer.count("POST", "/v1/sites/S-1/manifest/ack"), 1, "ack が通ってから割り振りを取る")
+    }
+
+    func testPassMovesToNextAndFailAsksResurvey() async {
+        let srv = Srv(); srv.approved = true
+        let (s, cues) = make(srv)
+        await s.refresh()
+        let ok = await s.submit(obs("o1", pid: "P1"))
+        XCTAssertTrue(ok); XCTAssertEqual(s.message, "合格です")
+        XCTAssertEqual(s.target?.pid, "P2", "合格したら次の点へ")
+        srv.lock.lock(); srv.verdict = "fail"; srv.lock.unlock()
+        _ = await s.submit(obs("o2", pid: "P2"))
+        XCTAssertTrue(s.message?.hasPrefix("不合格です") ?? false)
+        XCTAssertTrue(cues().contains(.resurvey("No.2")), "不合格で測り直しの音")
+        XCTAssertTrue(s.rows.first { $0.pid == "P2" }?.needsResurvey ?? false)
+    }
+
+    func testDiffCues() {
+        func row(_ p: String, _ st: String = "assigned", _ a: Int = 0) -> ChildGuideStore.Row {
+            .init(pid: p, name: p, state: st, attempt: a, n: nil, e: nil, lat: nil, lon: nil, workClass: "stakeout")
+        }
+        let old = [row("P1"), row("P2")]
+        XCTAssertEqual(ChildGuideStore.diff(old: old, new: [row("P1"), row("P3")]), [.newPoint("P3"), .pointRemoved("P2")])
+        XCTAssertEqual(ChildGuideStore.diff(old: old, new: [row("P1", "passed"), row("P2")]), [], "合格で外れても音は出さない")
+        XCTAssertEqual(ChildGuideStore.diff(old: old, new: [row("P1", "assigned", 1), row("P2")]), [.resurvey("P1")])
+    }
+
+    func testFixLostWarningOnceAfter30Seconds() async {
+        let srv = Srv(); srv.approved = true
+        let (s, cues) = make(srv)
+        await s.refresh()
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        s.noteFix(false, at: t)
+        s.noteFix(false, at: t.addingTimeInterval(29))
+        XCTAssertFalse(cues().contains(.fixLostWarning))
+        s.noteFix(false, at: t.addingTimeInterval(30))
+        s.noteFix(false, at: t.addingTimeInterval(45))
+        XCTAssertEqual(cues().filter { $0 == .fixLostWarning }.count, 1, "警告は1回だけ")
+        s.noteFix(true, at: t.addingTimeInterval(50))
+        s.noteFix(false, at: t.addingTimeInterval(51))
+        s.noteFix(false, at: t.addingTimeInterval(81))
+        XCTAssertEqual(cues().filter { $0 == .fixLostWarning }.count, 2, "FIX が戻ってからまた切れたら、もう一度")
+    }
+
+    func testRefusedWithoutSeat() async {
+        StubServer.set { _, _, _ in (403, ["error": "no_seat"]) }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let c = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c1", token: { "t" }), session: URLSession(configuration: cfg))
+        let s = ChildGuideStore(child: Child(client: c))
+        await s.refresh()
+        XCTAssertEqual(s.phase, .refused("この端末にスタンダードの席がありません"))
+    }
+
+    func testRequiredSecondsUsesCriteria() async {
+        let srv = Srv(); srv.approved = true
+        let (s, _) = make(srv)
+        await s.refresh()
+        let row = s.rows[0]
+        let want = s.manifest?.criteria.classes["stakeout"]?.minDurationS ?? 10
+        XCTAssertEqual(s.requiredSeconds(for: row), want)
+    }
+
+    /// 業務口は base の道（/field）の後ろにつなぐ。relativeTo だと /field が消えていた。
+    func testGatewayKeepsBasePath() {
+        for base in ["https://x.invalid/field", "https://x.invalid/field/"] {
+            let c = GatewayClient(config: GatewayConfig(baseURL: URL(string: base)!, deviceID: "d", token: { "t" }))
+            XCTAssertEqual(c.makeRequest("GET", "/v1/me").url?.absoluteString, "https://x.invalid/field/v1/me")
+            XCTAssertEqual(c.makeRequest("GET", "v1/me").url?.absoluteString, "https://x.invalid/field/v1/me")
+        }
+    }
+}

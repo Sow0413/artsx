@@ -42,7 +42,11 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     func makeRequest(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) -> URLRequest {
-        var r = URLRequest(url: URL(string: path, relativeTo: config.baseURL)!)
+        // 業務口は base の後ろ（例 https://…/field）。"/v1/…" を relativeTo で付けると base の道（/field）が消えるので、つないで作る。
+        var base = config.baseURL.absoluteString
+        while base.hasSuffix("/") { base.removeLast() }
+        let joined = path.hasPrefix("/") ? base + path : base + "/" + path
+        var r = URLRequest(url: URL(string: joined)!)
         r.httpMethod = method
         r.setValue("Device \(config.deviceID) \(config.token())", forHTTPHeaderField: "Authorization")
         if let s = surveyorToken { r.setValue(s, forHTTPHeaderField: "X-Arts-Surveyor") }

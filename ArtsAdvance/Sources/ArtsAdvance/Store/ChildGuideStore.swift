@@ -1,0 +1,203 @@
+import Foundation
+
+/// 子機（iPhone）の誘導。Android の AdvanceChildModel と同じ順で業務口を呼ぶ。
+/// 承認を確かめる（/v1/me）→ 現場パック（目録・ファイル・ack）→ 割り振り → 誘導・観測 → 結果の送信。
+/// 画面は持たない。音は `onCue` で画面へ知らせる（振動はしない。captain 12/21）。
+@MainActor
+public final class ChildGuideStore {
+    public enum Phase: Equatable, Sendable {
+        /// まだ確かめていない
+        case idle
+        /// 参加を申し込んだが、司令塔の承認がまだ
+        case waitingApproval
+        /// 現場パックを受け取っている
+        case loadingPack
+        /// 誘導できる（版が一致している）
+        case guiding
+        /// 使えない（席が無い・鍵が止められた等）。理由つき
+        case refused(String)
+    }
+
+    /// 音で知らせる出来事。
+    public enum Cue: Equatable, Sendable {
+        /// 新しい点が割り振られた
+        case newPoint(String)
+        /// 自分の点が外された（別の子機へ移った）
+        case pointRemoved(String)
+        /// 不合格で測り直しが要る
+        case resurvey(String)
+        /// FIX が切れたまま続いている（再割当の前の警告）
+        case fixLostWarning
+    }
+
+    /// 1つの担当点（画面の一覧の行）。
+    public struct Row: Equatable, Sendable, Identifiable {
+        public let pid: String
+        public let name: String
+        public let state: String
+        public let attempt: Int
+        public let n: Double?, e: Double?, lat: Double?, lon: Double?
+        public let workClass: String
+        public var id: String { pid }
+        public var isDone: Bool { ChildGuideStore.doneStates.contains(state) }
+        public var needsResurvey: Bool { !isDone && (attempt > 0 || ChildGuideStore.resurveyStates.contains(state)) }
+    }
+
+    /// 済みとみなす状態（サーバの最終判定で合格・採用）。
+    nonisolated public static let doneStates: Set<String> = ["passed", "adopted", "done", "accepted"]
+    /// 測り直しの状態。
+    nonisolated public static let resurveyStates: Set<String> = ["failed", "resurvey", "rejected", "needs_resurvey"]
+    /// FIX 切れの警告までの秒（再割当の 60 秒の手前）。
+    nonisolated public static let fixLostWarnSeconds: TimeInterval = 30
+
+    public let child: Child
+    public var onChange: (() -> Void)?
+    public var onCue: ((Cue) -> Void)?
+
+    public private(set) var phase: Phase = .idle
+    public private(set) var siteID: String?
+    public private(set) var siteNo: String?
+    public private(set) var roverNo: String?
+    public private(set) var rows: [Row] = []
+    public private(set) var message: String?
+    public private(set) var lastVerdict: ResultReply?
+    public private(set) var busy = false
+    /// いま向かっている点（人が選ぶ。選んでいなければ残りの先頭）。
+    public private(set) var selectedPID: String?
+
+    private var fixLostSince: Date?
+    private var fixWarned = false
+
+    public init(child: Child) { self.child = child }
+
+    public var manifest: PackManifest? { siteID.flatMap { child.manifest(site: $0) } }
+    public var remaining: [Row] { rows.filter { !$0.isDone } }
+    public var target: Row? {
+        if let p = selectedPID, let r = rows.first(where: { $0.pid == p && !$0.isDone }) { return r }
+        return remaining.first
+    }
+    public func select(_ pid: String?) { selectedPID = pid; changed() }
+
+    /// 必要な観測秒（パックの判定基準、測り直しの条件があればそちら）。無ければ既定。
+    public func requiredSeconds(for row: Row, fallback: TimeInterval = 10) -> TimeInterval {
+        var s = manifest?.criteria.classes[row.workClass]?.minDurationS ?? fallback
+        if let site = siteID, let c = child.conditions(site: site, pid: row.pid), let m = c.minDurationS { s = max(s, m) }
+        return s
+    }
+
+    /// 承認・パック・割り振りを順に確かめる。画面を開いた時と「取り直す」で呼ぶ。
+    public func refresh() async {
+        guard !busy else { return }
+        busy = true; changed(); defer { busy = false; changed() }
+        let me: [String: Any]
+        do { me = try await child.me() } catch let e as GatewayError {
+            switch e {
+            case .unauthorized: phase = .refused("この端末の鍵が無いか止められています")
+            case .forbidden(let why): phase = .refused(why == "no_seat" ? "この端末にスタンダードの席がありません" : "今は使えません")
+            default: message = "つながりません。電波の届く所で取り直してください"
+            }
+            return
+        } catch { message = "つながりません"; return }
+        guard case .child(let sid, let sno, let rno) = ModePolicy.decide(me: me, error: nil, idiom: .phone) else {
+            phase = .waitingApproval; message = nil; return
+        }
+        siteID = sid; siteNo = sno; roverNo = rno
+        if !child.canGuide(site: sid) || child.needsManifestRefresh(site: sid) {
+            phase = .loadingPack; changed()
+            do { _ = try await child.fetchPackVerified(site: sid) } catch GatewayError.conflict(let why) where why == "stale_pack" {
+                do { _ = try await child.fetchPackVerified(site: sid) } catch { message = "現場パックを受け取れません"; return }
+            } catch { message = "現場パックを受け取れません"; return }
+        }
+        await loadAssignment(site: sid)
+        phase = child.canGuide(site: sid) ? .guiding : .loadingPack
+    }
+
+    /// 割り振りを取り直し、前と比べて音を出す。
+    public func loadAssignment(site: String) async {
+        do {
+            let r = try await child.assignmentItems(site: site)
+            roverNo = r.rover.isEmpty ? roverNo : r.rover
+            let next = r.items.map { it -> Row in
+                let p = manifest?.point(it.pid)
+                return Row(pid: it.pid, name: p?.name ?? it.pid, state: it.state, attempt: it.attempt,
+                           n: p?.n, e: p?.e, lat: p?.lat, lon: p?.lon, workClass: p?.workClass ?? "")
+            }
+            for cue in Self.diff(old: rows, new: next) { onCue?(cue) }
+            rows = next
+            if let p = selectedPID, !rows.contains(where: { $0.pid == p }) { selectedPID = nil }
+            message = nil
+            if child.needsManifestRefresh(site: site) {
+                // 新しい版が出た。誘導を止めて取り直す。
+                phase = .loadingPack; changed()
+                if (try? await child.fetchPackVerified(site: site)) != nil { phase = .guiding }
+            }
+        } catch { message = "割り振りを取れません" }
+    }
+
+    /// 前の一覧と比べて、知らせる出来事を出す（初回は新しい点の音を1回だけ）。
+    nonisolated public static func diff(old: [Row], new: [Row]) -> [Cue] {
+        let before = Dictionary(old.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        let after = Dictionary(new.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [Cue] = []
+        if old.isEmpty { if let first = new.first(where: { !$0.isDone }) { out.append(.newPoint(first.name)) }; return out }
+        for r in new where before[r.pid] == nil && !r.isDone { out.append(.newPoint(r.name)) }
+        for r in old where after[r.pid] == nil && !r.isDone { out.append(.pointRemoved(r.name)) }
+        for r in new {
+            guard let b = before[r.pid], !r.isDone else { continue }
+            if r.attempt > b.attempt || (r.needsResurvey && !b.needsResurvey) { out.append(.resurvey(r.name)) }
+        }
+        return out
+    }
+
+    /// 測位が来るたびに呼ぶ。FIX が 30 秒切れたら一度だけ警告する（誘導中だけ）。
+    public func noteFix(_ fix: Bool, at now: Date) {
+        guard phase == .guiding else { fixLostSince = nil; fixWarned = false; return }
+        if fix { fixLostSince = nil; fixWarned = false; return }
+        let since = fixLostSince ?? now
+        fixLostSince = since
+        if !fixWarned, now.timeIntervalSince(since) >= Self.fixLostWarnSeconds { fixWarned = true; onCue?(.fixLostWarning) }
+    }
+
+    /// 観測を送る。つながっていれば合否を受け取り、圏外なら貯める（電波が戻ったら flushQueue）。
+    @discardableResult
+    public func submit(_ o: CommonObservation) async -> Bool {
+        guard let site = siteID else { return false }
+        busy = true; changed(); defer { busy = false; changed() }
+        do {
+            let reply = try await child.postResultNow(o)
+            lastVerdict = reply
+            message = reply.verdict == "pass" ? "合格です" : "不合格です（\(reply.reasons.joined(separator: "・"))）。測り直してください"
+            await loadAssignment(site: site)
+            return true
+        } catch let e as GatewayError where e.isRetryable {
+            do { try await child.submitResult(o); message = "圏外のため貯めました。電波が戻ったら送ります"; return true }
+            catch { message = Self.refusalText(error); return false }
+        } catch {
+            message = Self.refusalText(error); return false
+        }
+    }
+
+    /// 貯めた観測を送り出す（画面を開いた時・取り直す時に呼ぶ）。
+    public func flushQueue() async -> Int { await child.queue.flush(child.client).sent }
+
+    /// 子機の状態をサーバへ（位置・解・補正の状態と、向かっている点）。
+    public func sendStatus(lat: Double, lon: Double, fix: String, hacc: Double, correctionSource: String, correctionAge: Double, battery: Int) async {
+        guard let site = siteID, phase == .guiding else { return }
+        _ = try? await child.sendStatus(site: site, lat: lat, lon: lon, fix: fix, hacc: hacc, correctionSource: correctionSource,
+                                        correctionAge: correctionAge, battery: battery, point: target?.pid)
+    }
+
+    nonisolated static func refusalText(_ e: Error) -> String {
+        switch e as? Child.SubmitRefusal {
+        case .notGuiding?: return "現場パックの版が合っていません。取り直してください"
+        case .wrongVersion?: return "古い版で測った観測です。取り直してから測ってください"
+        case .unknownPoint?: return "現場パックに無い点です"
+        case .notAssigned?: return "この点はもう自分の担当ではありません"
+        case .tooEarly?: return "測り直しは少し時間をおいてからです"
+        case .tooShort?: return "観測の時間が足りません"
+        case nil: return "送れませんでした"
+        }
+    }
+
+    private func changed() { onChange?() }
+}
