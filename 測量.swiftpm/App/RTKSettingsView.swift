@@ -22,10 +22,16 @@ struct RTKSettingsView: View {
     @State private var user = ""
     @State private var password = ""
     @State private var showsNote = false
+    /// 手入力の欄は「詳しい設定」に畳む（ID が入っていれば畳んだまま）。
+    @State private var showsDetail = false
+    @EnvironmentObject private var billing: BillingController
+    @State private var showsPaywall = false
 
     var body: some View {
         NavigationStack {
             Form {
+                ArtsRoleSections()
+
                 Section {
                     Text(statusLine)
                         .font(SurveyType(20, .heavy))
@@ -38,6 +44,22 @@ struct RTKSettingsView: View {
                 }
 
                 Section {
+                    if session.mode == .rtk {
+                        Button(role: .destructive) {
+                            session.disconnectRTK()
+                        } label: {
+                            Text("切断").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
+                        }
+                    } else {
+                        Button(action: connect) {
+                            Text("接続").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
+                        }
+                        .disabled(enabled && (user.isEmpty || password.isEmpty))
+                    }
+                }
+
+                Section {
+                    DisclosureGroup("詳しい設定", isExpanded: $showsDetail) {
                     Toggle("補正", isOn: $enabled)
                         .font(SurveyType(16, .heavy))
                     field("接続先", text: $host)
@@ -93,24 +115,13 @@ struct RTKSettingsView: View {
                         Label("測地系", systemImage: "info.circle")
                             .font(SurveyType(16, .heavy))
                     }
+                    }
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("rtk-detail")
                 } header: {
                     Text("NTRIP")
                 }
 
-                Section {
-                    if session.mode == .rtk {
-                        Button(role: .destructive) {
-                            session.disconnectRTK()
-                        } label: {
-                            Text("切断").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
-                        }
-                    } else {
-                        Button(action: connect) {
-                            Text("接続").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
-                        }
-                        .disabled(enabled && (user.isEmpty || password.isEmpty))
-                    }
-                }
 
                 if !session.ntripLine.isEmpty, session.ntripLine != "未接続", session.ntripLine != "認証中", !session.ntripLine.hasPrefix("補正受信中"), !session.ntripLine.hasPrefix("NTRIP 接続") {
                     Section {
@@ -131,6 +142,9 @@ struct RTKSettingsView: View {
                 }
             }
             .onAppear(perform: loadSettings)
+            .sheet(isPresented: $showsPaywall) {
+                PaywallView()
+            }
             .alert("RTK", isPresented: $showsNote) {
                 Button("閉じる", role: .cancel) {}
             } message: {
@@ -218,9 +232,15 @@ struct RTKSettingsView: View {
         }
         user = stored.user
         if password.isEmpty { password = RTKKeychain.load(user: stored.user) }
+        showsDetail = user.isEmpty || password.isEmpty
     }
 
     private func connect() {
+        // 補正（NTRIP・RTK）は有料。席が無ければ購入画面へ（画面そのものは誰でも開ける）。
+        guard billing.gate.allows(.ntripRTK) else {
+            showsPaywall = true
+            return
+        }
         let port = UInt16(portText) ?? 2101
         let typed = password.isEmpty ? RTKKeychain.load(user: user) : password
         password = typed
