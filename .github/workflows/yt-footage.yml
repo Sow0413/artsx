@@ -1,0 +1,88 @@
+name: YouTube footage (simulator)
+
+on:
+  push:
+    branches:
+      - 'claude/yt-*'
+  workflow_dispatch:
+
+jobs:
+  footage:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          xcode_app="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode_app"
+          xcodebuild -version
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Prepare a Japanese iPhone simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[(v["name"],v["udid"]) for k,vs in d.items() if "iOS-26" in k for v in vs]
+          for p in ("iPhone 17","iPhone 16"):
+              for n,u in c:
+                  if n==p: print(u); sys.exit()
+          for n,u in c:
+              if n.startswith("iPhone"): print(u); sys.exit()
+          ')"
+          echo "udid=${udid}" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" defaults write "Apple Global Domain" AppleLanguages -array ja-JP
+          xcrun simctl spawn "$udid" defaults write "Apple Global Domain" AppleLocale -string ja_JP
+          xcrun simctl shutdown "$udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularMode active --cellularBars 4 --wifiBars 3
+          # 名古屋城付近（公開の場所）
+          xcrun simctl location "$udid" set 35.1856,136.8996
+      - name: Build for testing
+        run: |
+          set -euo pipefail
+          xcodebuild -project Survey.xcodeproj -scheme SurveyApp \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$PWD/build/ui" -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="-" \
+            build-for-testing
+      - name: Record and run the footage test
+        run: |
+          set -uo pipefail
+          udid="${{ steps.sim.outputs.udid }}"
+          mkdir -p out
+          xcrun simctl io "$udid" recordVideo --codec h264 --force out/yt21-ios.mp4 &
+          rec=$!
+          sleep 3
+          xcodebuild -project Survey.xcodeproj -scheme SurveyApp \
+            -destination "platform=iOS Simulator,id=${udid}" \
+            -derivedDataPath "$PWD/build/ui" \
+            -resultBundlePath "$PWD/out/footage.xcresult" \
+            -only-testing:SurveyUITests/YouTubeFootageTests \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="-" \
+            test-without-building
+          status=$?
+          sleep 2
+          kill -INT "$rec" || true
+          wait "$rec" || true
+          find "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data" -path '*/survey-ui-shots/yt21-*.png' -exec cp {} out/ \; || true
+          ls -l out
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: yt21-ios
+          path: |
+            out/*.png
+            out/*.mp4
+          if-no-files-found: warn
