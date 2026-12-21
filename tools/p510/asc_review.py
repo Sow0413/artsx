@@ -69,6 +69,28 @@ for d in subs:
     a = d["attributes"]
     note(f"submission {d['id']} state={a.get('state')} submitted={a.get('submittedDate')}")
 
+if os.environ.get("MODE") == "probe2":
+    st, app = call("GET", f"/v1/apps/{APP}?fields[apps]=bundleId,subscriptionStatusUrl,subscriptionStatusUrlForSandbox,subscriptionStatusUrlVersion")
+    note(f"app http {st} {json.dumps((app.get('data') or {}).get('attributes'), ensure_ascii=False)} {errors(app)}")
+    st, groups = call("GET", f"/v1/apps/{APP}/subscriptionGroups?include=subscriptions&limit=10")
+    if st != 200:
+        note(f"groups http {st} {errors(groups)}")
+    for g in groups.get("data", []):
+        note(f"group {g['attributes'].get('referenceName')} id={g['id']}")
+    for inc in groups.get("included", []):
+        a = inc.get("attributes", {})
+        note(f"subscription {a.get('productId')} name={a.get('name')} state={a.get('state')} period={a.get('subscriptionPeriod')} id={inc['id']}")
+    for d in subs:
+        if d["attributes"].get("state") in ("WAITING_FOR_REVIEW", "IN_REVIEW", "READY_FOR_REVIEW"):
+            st, items = call("GET", f"/v1/reviewSubmissions/{d['id']}/items?limit=20")
+            for it in items.get("data", []):
+                rel = it.get("relationships", {})
+                kinds = [k for k, v in rel.items() if (v.get("data") if isinstance(v, dict) else None)]
+                note(f"item {it['id']} state={it['attributes'].get('state')} kinds={kinds}")
+            if st != 200:
+                note(f"items http {st} {errors(items)}")
+    sys.exit(0)
+
 if os.environ.get("MODE") != "submit":
     sys.exit(0)
 
