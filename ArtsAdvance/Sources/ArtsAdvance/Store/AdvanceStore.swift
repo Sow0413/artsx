@@ -120,6 +120,13 @@ public final class AdvanceStore {
         if await requests.remove(deviceID: dev, roverNo: t.roverNo) { selectRover(nil); schedule.fetchSoon() }
     }
     public func saveAssignment() async { if await assignment.save() { schedule.fetchSoon() }; changed() }
+    /// 残りの点（済みでなく、まだ誰にも付いていない点）を参加中の子機へ均等に割り振る。下書きだけ変え、送るのは保存。
+    @discardableResult
+    public func splitRemaining() -> Int {
+        let done = Set(points.progress.rows.filter(\.isDone).map(\.point.name))
+        do { let n = try assignment.splitEvenly(excluding: done); changed(); return n }
+        catch { assignment.report(error); changed(); return 0 }
+    }
     /// 閉じる前の文（未決の数）。
     public var closeWarning: String? { site.closeWarning(unreviewed: review.pendingCount) }
     public func closeSite(confirmed: Bool) async -> Bool {

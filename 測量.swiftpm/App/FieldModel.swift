@@ -254,6 +254,8 @@ final class FieldModel: ObservableObject {
     private var pendingReading: PositionReading?
     private var announcedEyeLevel = false
     private var epochWatch = EpochWatch()
+    /// 準拠モードで FIX が必要な秒数に満ちるまでの拍子（ピッ…ポーン）。
+    private var observationBeat = ObservationBeat(requiredSeconds: PrecisionGate.minimumFixSeconds)
 
     let tiles: TileStore
     let packDirectory: URL
@@ -4925,6 +4927,15 @@ final class FieldModel: ObservableObject {
             let transition = StageLadder.step(held: stageTransition.stage, reported: position)
             stageTransition = transition
             epochWatch.observe(position)
+            if instrument.complianceEnabled {
+                let fix = position.fixQuality == .rtkFix
+                let seconds = fix ? epochWatch.duration(at: position.timestamp) : nil
+                if let event = observationBeat.update(fix: fix, fixSeconds: seconds) {
+                    ObservationBeatCue.play(event)
+                }
+            } else {
+                observationBeat.reset()
+            }
             let began = controlFix.fixBeganAt
             let wasRestarted = controlFix.restarted
             controlFix.observe(position, at: position.timestamp)
