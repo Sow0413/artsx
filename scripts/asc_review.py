@@ -186,6 +186,9 @@ def submit(build_number: str, notes_file: str):
             break
         time.sleep(10)
 
+    # 0.5) 版が編集できる状態で、初めての定期購入を先に提出へ入れる。
+    submit_subscriptions(aid)
+
     # 1) 止まっている審査（UNRESOLVED_ISSUES）は、あとでそのまま出し直す。
     subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
     stuck = [x for x in subs["data"] if x["attributes"].get("state") == "UNRESOLVED_ISSUES"]
