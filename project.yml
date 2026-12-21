@@ -15,6 +15,8 @@ settings:
 packages:
   SurveyCore:
     path: SurveyCore
+  ArtsAdvance:
+    path: ArtsAdvance
 targets:
   SurveyApp:
     type: application
@@ -26,6 +28,10 @@ targets:
     dependencies:
       - package: SurveyCore
         product: SurveyCore
+      - package: ArtsAdvance
+        product: ArtsAdvance
+      - package: ArtsAdvance
+        product: ArtsAdvanceUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: jp.oshiro.survey

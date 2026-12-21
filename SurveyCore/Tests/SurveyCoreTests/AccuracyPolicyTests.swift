@@ -76,6 +76,14 @@ final class AccuracyPolicyTests: XCTestCase {
         XCTAssertFalse(badge.isStakeoutGrade)
     }
 
+    func testIPadBuiltinGNSSLabelUsesTheDeviceName() {
+        let reading = SimulatedPositionSource.iphonePreview().script[0]
+        let badge = AccuracyPolicy.badge(for: reading, builtinGNSSName: "iPad GPS")
+        XCTAssertEqual(badge.text, "単独　iPad GPS 約3m")
+        XCTAssertTrue(badge.accessibilityText.contains("iPad GPS 約3m"))
+        XCTAssertFalse(badge.text.contains("iPhone GPS"))
+    }
+
     func testCLASMeetsPreviewAndMissesStakeout() {
         let badge = AccuracyPolicy.badge(for: SimulatedPositionSource.clasPreview().script[0])
         XCTAssertEqual(badge.tone, .green)

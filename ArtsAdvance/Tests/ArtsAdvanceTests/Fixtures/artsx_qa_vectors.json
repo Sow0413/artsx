@@ -1,0 +1,841 @@
+{
+ "format": "artsx-qa-vectors/1",
+ "note": "Swift・Kotlin・Python で同じ答えになることを確かめる試験データ。答えは 0.1mm に丸めた値。 timing は観測の開始・終了（started_at・ended_at）から出す秒と再観測の条件の照合、window は開始〜終了のエポックから出す FIX 率・PDOP 最大。",
+ "normalize": [
+  {
+   "name": "汎用・GST の合成値そのまま",
+   "raw": {
+    "h": 0.0123,
+    "v": 0.021
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {},
+   "expect": {
+    "h_acc_m": 0.0123,
+    "v_acc_m": 0.021
+   }
+  },
+  {
+   "name": "各軸1σ（北東等しい）",
+   "raw": {
+    "h": 0.01,
+    "v": 0.015
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "h_def": "sigma_axis"
+   },
+   "expect": {
+    "h_acc_m": 0.0141,
+    "v_acc_m": 0.015
+   }
+  },
+  {
+   "name": "CEP50",
+   "raw": {
+    "h": 0.01,
+    "v": null
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "h_def": "cep50"
+   },
+   "expect": {
+    "h_acc_m": 0.012,
+    "v_acc_m": 0.0216
+   }
+  },
+  {
+   "name": "R95 と高さ95%",
+   "raw": {
+    "h": 0.03,
+    "v": 0.04
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "h_def": "r95",
+    "v_def": "p95"
+   },
+   "expect": {
+    "h_acc_m": 0.0173,
+    "v_acc_m": 0.0204
+   }
+  },
+  {
+   "name": "2DRMS",
+   "raw": {
+    "h": 0.02,
+    "v": 0.03
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "h_def": "2drms"
+   },
+   "expect": {
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.03
+   }
+  },
+  {
+   "name": "HDOP×FIX",
+   "raw": {},
+   "solution": "fix",
+   "hdop": 0.8,
+   "rule": {},
+   "expect": {
+    "h_acc_m": 0.008,
+    "v_acc_m": 0.0144
+   }
+  },
+  {
+   "name": "HDOP×FLOAT",
+   "raw": {},
+   "solution": "float",
+   "hdop": 1.2,
+   "rule": {},
+   "expect": {
+    "h_acc_m": 0.36,
+    "v_acc_m": 0.648
+   }
+  },
+  {
+   "name": "HDOP×単独（other）",
+   "raw": {},
+   "solution": "single",
+   "hdop": 1.0,
+   "rule": {},
+   "expect": {
+    "h_acc_m": 1.5,
+    "v_acc_m": 2.7
+   }
+  },
+  {
+   "name": "HDOP×dgnss（other）",
+   "raw": {},
+   "solution": "dgnss",
+   "hdop": 2.0,
+   "rule": {},
+   "expect": {
+    "h_acc_m": 3.0,
+    "v_acc_m": 5.4
+   }
+  },
+  {
+   "name": "機種の補正倍率",
+   "raw": {
+    "h": 0.01,
+    "v": 0.02
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "h_def": "cep50",
+    "h_scale": 2.0,
+    "v_scale": 1.5
+   },
+   "expect": {
+    "h_acc_m": 0.024,
+    "v_acc_m": 0.03
+   }
+  },
+  {
+   "name": "高さが無い時の倍率を機種で変える",
+   "raw": {
+    "h": 0.01
+   },
+   "solution": "fix",
+   "hdop": null,
+   "rule": {
+    "v_from_h": 2.0
+   },
+   "expect": {
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.02
+   }
+  },
+  {
+   "name": "HDOP の係数を機種で変える",
+   "raw": {},
+   "solution": "float",
+   "hdop": 1.5,
+   "rule": {
+    "hdop_uere": {
+     "fix": 0.008,
+     "float": 0.2,
+     "other": 1.0
+    }
+   },
+   "expect": {
+    "h_acc_m": 0.3,
+    "v_acc_m": 0.54
+   }
+  }
+ ],
+ "criteria": {
+  "format": "artsx-criteria/1",
+  "criteria_version": 1,
+  "classes": {
+   "stakeout": {
+    "h_m": 0.02,
+    "v_m": 0.01,
+    "solutions": [
+     "fix"
+    ],
+    "min_fix_ratio": 0.95,
+    "max_pdop": 4.0,
+    "min_duration_s": 5
+   },
+   "rough": {
+    "h_m": 0.5,
+    "v_m": 0.5,
+    "solutions": [
+     "fix",
+     "float",
+     "dgnss"
+    ]
+   },
+   "boundary": {
+    "h_m": 0.02,
+    "v_m": 0.02,
+    "solutions": [
+     "fix"
+    ],
+    "min_fix_ratio": 0.95,
+    "max_pdop": 4.0,
+    "min_duration_s": 10,
+    "min_sats": 8
+   }
+  }
+ },
+ "judge": [
+  {
+   "name": "全部満たす（測設）",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": true,
+   "expect_reasons": []
+  },
+  {
+   "name": "境目ちょうど（等しいは合格）",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 0.95,
+    "pdop": 4.0,
+    "h_acc_m": 0.02,
+    "v_acc_m": 0.01,
+    "duration_s": 5,
+    "sats": 15
+   },
+   "expect_pass": true,
+   "expect_reasons": []
+  },
+  {
+   "name": "FLOAT は測設で不合格",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "float",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "solution"
+   ]
+  },
+  {
+   "name": "FIX率が足りない",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 0.9,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "fix_ratio"
+   ]
+  },
+  {
+   "name": "PDOP が大きい",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 4.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "pdop"
+   ]
+  },
+  {
+   "name": "水平と高さが両方超える",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.021,
+    "v_acc_m": 0.011,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "h_acc",
+    "v_acc"
+   ]
+  },
+  {
+   "name": "観測時間が短い",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 4.9,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "duration"
+   ]
+  },
+  {
+   "name": "FLOAT でも概略は合格",
+   "work_class": "rough",
+   "obs": {
+    "solution": "float",
+    "fix_ratio": 0.0,
+    "pdop": 9.0,
+    "h_acc_m": 0.3,
+    "v_acc_m": 0.4,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": true,
+   "expect_reasons": []
+  },
+  {
+   "name": "PDOP が無いのに基準がある",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": null,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "missing:pdop"
+   ]
+  },
+  {
+   "name": "衛星数が少ない（境界）",
+   "work_class": "boundary",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 7
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "sats"
+   ]
+  },
+  {
+   "name": "知らない作業区分",
+   "work_class": "nosuch",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "duration_s": 10,
+    "sats": 15
+   },
+   "expect_pass": false,
+   "expect_reasons": [
+    "unknown_class"
+   ]
+  }
+ ],
+ "timing": [
+  {
+   "name": "開始・終了つき・全部満たす",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:00:00Z",
+    "ended_at": "2027-01-15T08:00:12Z",
+    "observed_at": "2027-01-15T08:00:12Z",
+    "duration_s": 12
+   },
+   "expect": {
+    "duration_s": 12,
+    "start": "2027-01-15T08:00:00Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": null
+   }
+  },
+  {
+   "name": "開始・終了つき・秒が基準未満は不合格",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:00:00Z",
+    "ended_at": "2027-01-15T08:00:04Z",
+    "observed_at": "2027-01-15T08:00:04Z",
+    "duration_s": 4
+   },
+   "expect": {
+    "duration_s": 4,
+    "start": "2027-01-15T08:00:00Z",
+    "pass": false,
+    "reasons": [
+     "duration"
+    ],
+    "refusal": null
+   }
+  },
+  {
+   "name": "時刻と duration_s が食い違えば時刻から出した秒を使う",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:00:00Z",
+    "ended_at": "2027-01-15T08:00:03Z",
+    "observed_at": "2027-01-15T08:00:03Z",
+    "duration_s": 10
+   },
+   "expect": {
+    "duration_s": 3,
+    "start": "2027-01-15T08:00:00Z",
+    "pass": false,
+    "reasons": [
+     "duration"
+    ],
+    "refusal": null
+   }
+  },
+  {
+   "name": "終了が開始より前なら秒は無い扱い",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:00:10Z",
+    "ended_at": "2027-01-15T08:00:00Z",
+    "observed_at": "2027-01-15T08:00:10Z",
+    "duration_s": 10
+   },
+   "expect": {
+    "duration_s": null,
+    "start": "2027-01-15T08:00:10Z",
+    "pass": false,
+    "reasons": [
+     "missing:duration"
+    ],
+    "refusal": null
+   }
+  },
+  {
+   "name": "開始だけで終了が無ければ duration_s を使う",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:00:00Z",
+    "observed_at": "2027-01-15T08:00:08Z",
+    "duration_s": 8
+   },
+   "expect": {
+    "duration_s": 8,
+    "start": "2027-01-15T08:00:00Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": null
+   }
+  },
+  {
+   "name": "not_before より前の開始は拒否（終了は後でも）",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:09:59Z",
+    "ended_at": "2027-01-15T08:10:30Z",
+    "observed_at": "2027-01-15T08:10:30Z",
+    "duration_s": 31
+   },
+   "conditions": {
+    "not_before": "2027-01-15T08:10:00Z",
+    "min_duration_s": 15,
+    "reposition": true
+   },
+   "expect": {
+    "duration_s": 31,
+    "start": "2027-01-15T08:09:59Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": "tooEarly"
+   }
+  },
+  {
+   "name": "not_before ちょうどの開始は受ける",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:10:00Z",
+    "ended_at": "2027-01-15T08:10:20Z",
+    "observed_at": "2027-01-15T08:10:20Z",
+    "duration_s": 20
+   },
+   "conditions": {
+    "not_before": "2027-01-15T08:10:00Z",
+    "min_duration_s": 15,
+    "reposition": true
+   },
+   "expect": {
+    "duration_s": 20,
+    "start": "2027-01-15T08:10:00Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": null
+   }
+  },
+  {
+   "name": "再観測の最小秒に足りなければ拒否",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "started_at": "2027-01-15T08:10:00Z",
+    "ended_at": "2027-01-15T08:10:12Z",
+    "observed_at": "2027-01-15T08:10:12Z",
+    "duration_s": 12
+   },
+   "conditions": {
+    "not_before": "2027-01-15T08:10:00Z",
+    "min_duration_s": 15,
+    "reposition": true
+   },
+   "expect": {
+    "duration_s": 12,
+    "start": "2027-01-15T08:10:00Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": "tooShort"
+   }
+  },
+  {
+   "name": "欄なしの古い形（observed_at と duration_s だけ）",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "observed_at": "2027-01-15T08:00:12Z",
+    "duration_s": 12
+   },
+   "expect": {
+    "duration_s": 12,
+    "start": "2027-01-15T08:00:00Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": null
+   }
+  },
+  {
+   "name": "欄なしの古い形でも not_before より前の開始は拒否",
+   "work_class": "stakeout",
+   "obs": {
+    "solution": "fix",
+    "fix_ratio": 1.0,
+    "pdop": 1.5,
+    "h_acc_m": 0.01,
+    "v_acc_m": 0.008,
+    "sats": 15,
+    "observed_at": "2027-01-15T08:10:10Z",
+    "duration_s": 20
+   },
+   "conditions": {
+    "not_before": "2027-01-15T08:10:00Z",
+    "min_duration_s": 15,
+    "reposition": true
+   },
+   "expect": {
+    "duration_s": 20,
+    "start": "2027-01-15T08:09:50Z",
+    "pass": true,
+    "reasons": [],
+    "refusal": "tooEarly"
+   }
+  }
+ ],
+ "window": [
+  {
+   "name": "全部 FIX",
+   "started_at": "2027-01-15T08:00:00Z",
+   "ended_at": "2027-01-15T08:00:04Z",
+   "epochs": [
+    {
+     "t": "2027-01-15T08:00:00Z",
+     "solution": "fix",
+     "pdop": 1.2
+    },
+    {
+     "t": "2027-01-15T08:00:01Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:02Z",
+     "solution": "fix",
+     "pdop": 1.5
+    },
+    {
+     "t": "2027-01-15T08:00:03Z",
+     "solution": "fix",
+     "pdop": 1.4
+    },
+    {
+     "t": "2027-01-15T08:00:04Z",
+     "solution": "fix",
+     "pdop": 1.2
+    }
+   ],
+   "expect": {
+    "epochs": 5,
+    "fix_ratio": 1.0,
+    "pdop_max": 1.5,
+    "duration_s": 4
+   }
+  },
+  {
+   "name": "途中で FLOAT が混じると FIX 率が下がる",
+   "started_at": "2027-01-15T08:00:00Z",
+   "ended_at": "2027-01-15T08:00:09Z",
+   "epochs": [
+    {
+     "t": "2027-01-15T08:00:00Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:01Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:02Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:03Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:04Z",
+     "solution": "float",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:05Z",
+     "solution": "float",
+     "pdop": 2.1
+    },
+    {
+     "t": "2027-01-15T08:00:06Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:07Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:08Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:09Z",
+     "solution": "fix",
+     "pdop": 1.3
+    }
+   ],
+   "expect": {
+    "epochs": 10,
+    "fix_ratio": 0.8,
+    "pdop_max": 2.1,
+    "duration_s": 9
+   }
+  },
+  {
+   "name": "開始より前・終了より後のエポックは数えない（境目は入れる）",
+   "started_at": "2027-01-15T08:00:02Z",
+   "ended_at": "2027-01-15T08:00:05Z",
+   "epochs": [
+    {
+     "t": "2027-01-15T08:00:00Z",
+     "solution": "float",
+     "pdop": 9.0
+    },
+    {
+     "t": "2027-01-15T08:00:01Z",
+     "solution": "float",
+     "pdop": 9.0
+    },
+    {
+     "t": "2027-01-15T08:00:02Z",
+     "solution": "fix",
+     "pdop": 1.1
+    },
+    {
+     "t": "2027-01-15T08:00:03Z",
+     "solution": "fix",
+     "pdop": 1.2
+    },
+    {
+     "t": "2027-01-15T08:00:04Z",
+     "solution": "fix",
+     "pdop": 1.3
+    },
+    {
+     "t": "2027-01-15T08:00:05Z",
+     "solution": "fix",
+     "pdop": 1.4
+    },
+    {
+     "t": "2027-01-15T08:00:06Z",
+     "solution": "float",
+     "pdop": 8.0
+    }
+   ],
+   "expect": {
+    "epochs": 4,
+    "fix_ratio": 1.0,
+    "pdop_max": 1.4,
+    "duration_s": 3
+   }
+  },
+  {
+   "name": "PDOP の無いエポックは最大に入れない・FIX 率は 0.1mm と同じ丸め",
+   "started_at": "2027-01-15T08:00:00Z",
+   "ended_at": "2027-01-15T08:00:02Z",
+   "epochs": [
+    {
+     "t": "2027-01-15T08:00:00Z",
+     "solution": "fix"
+    },
+    {
+     "t": "2027-01-15T08:00:01Z",
+     "solution": "float",
+     "pdop": 1.7
+    },
+    {
+     "t": "2027-01-15T08:00:02Z",
+     "solution": "single"
+    }
+   ],
+   "expect": {
+    "epochs": 3,
+    "fix_ratio": 0.3333,
+    "pdop_max": 1.7,
+    "duration_s": 2
+   }
+  },
+  {
+   "name": "エポックが無ければ FIX 率・PDOP は無い",
+   "started_at": "2027-01-15T08:00:00Z",
+   "ended_at": "2027-01-15T08:00:05Z",
+   "epochs": [],
+   "expect": {
+    "epochs": 0,
+    "fix_ratio": null,
+    "pdop_max": null,
+    "duration_s": 5
+   }
+  }
+ ]
+}

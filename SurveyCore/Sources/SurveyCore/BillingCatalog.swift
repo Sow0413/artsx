@@ -95,7 +95,7 @@ public enum EntitlementTier: String, Codable, Sendable, Equatable {
     case advance
 }
 
-/// 機能の枠。`commander` は枠だけで、指揮塔の中身はこのリポジトリに置かない。
+/// 機能の枠。`commander` は Advance の iPad 司令塔。
 public enum PaidFeature: String, Codable, CaseIterable, Sendable, Equatable, Hashable {
     case builtinGNSS = "builtin_gnss"
     case mapPositionAccuracy = "map_position_accuracy"

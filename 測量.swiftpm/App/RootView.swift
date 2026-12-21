@@ -12,6 +12,7 @@ struct RootView: View {
     @StateObject private var field: FieldModel
     @StateObject private var appearance = SurveyAppearance()
     @State private var showsDrawingImport = false
+    var onOpenCommandTower: (() -> Void)? = nil
 
     init(
         source: any PositionSource,
@@ -19,8 +20,10 @@ struct RootView: View {
         packDirectory: URL,
         controlPoints: [ControlPoint] = [],
         controlPointNotice: String? = nil,
-        siteDirectory: URL
+        siteDirectory: URL,
+        onOpenCommandTower: (() -> Void)? = nil
     ) {
+        self.onOpenCommandTower = onOpenCommandTower
         _field = StateObject(wrappedValue: FieldModel(
             source: source,
             tiles: tiles,
@@ -70,7 +73,7 @@ struct RootView: View {
                     .padding(.bottom, 6)
             }
             ZStack {
-                MapTabView(field: field, appearance: appearance, showsDrawingImport: $showsDrawingImport)
+                MapTabView(field: field, appearance: appearance, showsDrawingImport: $showsDrawingImport, onOpenCommandTower: onOpenCommandTower)
                     .opacity(field.tab == .map ? 1 : 0)
                     .allowsHitTesting(field.tab == .map)
                     .accessibilityElement(children: field.tab == .map ? .contain : .ignore)

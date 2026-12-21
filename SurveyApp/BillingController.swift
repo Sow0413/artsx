@@ -57,6 +57,15 @@ final class BillingController: ObservableObject {
         await refreshStorePlan()
     }
 
+    /// iPad 司令塔。権利票が無くても、Sandbox の Advance 購読なら開ける。
+    func allowsCommander(at now: Date = Date()) -> Bool {
+        CommandTowerAccess.allows(
+            enforced: gate.enforced,
+            ticketAllowsCommander: gate.allows(.commander, at: now),
+            storePlan: storePlan
+        )
+    }
+
     func product(for plan: SubscriptionPlan) -> Product? {
         guard let productID = plan.productID else { return nil }
         return products.first { $0.id == productID }

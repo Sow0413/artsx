@@ -1,4 +1,8 @@
 import SwiftUI
+import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @main
 struct SurveyApp: App {
@@ -7,7 +11,7 @@ struct SurveyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(
+            AppShell(
                 source: environment.source,
                 tiles: environment.tiles,
                 packDirectory: environment.packs,
@@ -16,6 +20,90 @@ struct SurveyApp: App {
                 siteDirectory: environment.site
             )
             .environmentObject(billing)
+        }
+    }
+}
+
+/// 現場アプリはそのまま。iPad だけ司令塔へ入り、Advance の権利で開く。
+struct AppShell: View {
+    @EnvironmentObject private var billing: BillingController
+    let source: any PositionSource
+    let tiles: TileStore
+    let packDirectory: URL
+    var controlPoints: [ControlPoint] = []
+    var controlPointNotice: String? = nil
+    let siteDirectory: URL
+
+    @State private var showsCommandTower = false
+    @State private var showsPaywall = false
+    @State private var checkingAccess = false
+
+    var body: some View {
+        Group {
+            #if canImport(ArtsAdvanceUI)
+            if showsCommandTower {
+                CommandTowerHost {
+                    showsCommandTower = false
+                }
+            } else {
+                fieldRoot
+            }
+            #else
+            fieldRoot
+            #endif
+        }
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
+        }
+        .task {
+            await openPreviewIfRequested()
+        }
+        .onChange(of: billing.storePlan) { _, plan in
+            if showsPaywall, plan == .advance, isPad {
+                showsPaywall = false
+                showsCommandTower = true
+            }
+        }
+    }
+
+    private var fieldRoot: some View {
+        RootView(
+            source: source,
+            tiles: tiles,
+            packDirectory: packDirectory,
+            controlPoints: controlPoints,
+            controlPointNotice: controlPointNotice,
+            siteDirectory: siteDirectory,
+            onOpenCommandTower: isPad ? { Task { await openCommandTower() } } : nil
+        )
+    }
+
+    private var isPad: Bool {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    private func openPreviewIfRequested() async {
+        #if canImport(ArtsAdvanceUI)
+        guard CommandTowerPreview.requested else { return }
+        await openCommandTower()
+        #endif
+    }
+
+    private func openCommandTower() async {
+        guard isPad, !checkingAccess else { return }
+        checkingAccess = true
+        defer { checkingAccess = false }
+        if billing.gate.enforced {
+            await billing.activate()
+        }
+        if billing.allowsCommander() {
+            showsCommandTower = true
+        } else {
+            showsPaywall = true
         }
     }
 }
