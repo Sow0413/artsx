@@ -86,10 +86,14 @@ final class CommandTowerLayoutTests: XCTestCase {
 
         let review = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "FLOAT"))
         XCTAssertTrue(review.firstMatch.waitForExistence(timeout: 5), "採否の列が出ていない")
-        let hint = app.descendants(matching: .any)["review-reason-hint"]
-        if hint.waitForExistence(timeout: 3), detail.exists {
-            XCTAssertGreaterThanOrEqual(hint.frame.minX, detail.frame.minX - 1, "理由文の左が切れている")
-            XCTAssertLessThanOrEqual(hint.frame.maxX, detail.frame.maxX + 1, "理由文の右端が切れている")
+        // 採否待ちの観測ごとに理由文が出るので、同じ印の要素は複数ある。全部が欄に収まるかを見る。
+        let hints = app.descendants(matching: .any).matching(identifier: "review-reason-hint")
+        if hints.firstMatch.waitForExistence(timeout: 3), detail.exists {
+            for index in 0..<hints.count {
+                let hint = hints.element(boundBy: index)
+                XCTAssertGreaterThanOrEqual(hint.frame.minX, detail.frame.minX - 1, "理由文の左が切れている")
+                XCTAssertLessThanOrEqual(hint.frame.maxX, detail.frame.maxX + 1, "理由文の右端が切れている")
+            }
         }
 
         let join = app.buttons["参加 QR"]
