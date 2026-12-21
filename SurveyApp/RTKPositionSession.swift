@@ -251,8 +251,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         let sats = 14 + Int(t) % 3
         if !corrections || t < 9 {
             quality = .standalone; accuracy = 1.2 + Double(Int(t) % 3) * 0.1
-        } else if t < 18 {
-            quality = .float; accuracy = max(0.08, 0.45 - (t - 9) * 0.04)
+        } else if t < 24 {
+            quality = .float; accuracy = max(0.06, 0.45 - (t - 9) * 0.03)
         } else {
             quality = .rtkFix; accuracy = 0.012 + Double(Int(t) % 2) * 0.002
         }

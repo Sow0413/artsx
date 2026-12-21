@@ -74,20 +74,19 @@ final class YouTubeFootage22Tests: XCTestCase {
         for _ in 0..<6 where !(connect.exists && connect.isHittable) { app.swipeDown() }
         hold(2)
         connect.tap()
-        hold(5)
-        shot("yt22-04-connecting")
-        hold(5)
+        for _ in 0..<4 { app.swipeDown(); hold(0.5) }
+        hold(2)
         shot("yt22-04-standalone-rtk")
-        hold(6)
+        hold(5)
         shot("yt22-04-float")
-        hold(10)
-        shot("yt22-04-fix")
-        hold(3)
+        hold(2)
         let close = app.buttons["閉じる"]
         if close.exists { close.tap() }
-        hold(6)
+        hold(3)
+        shot("yt22-04-map-float")
+        hold(10)
         shot("yt22-04-map-fix")
-        hold(4)
+        hold(5)
     }
 
     private func hold(_ seconds: TimeInterval) {
