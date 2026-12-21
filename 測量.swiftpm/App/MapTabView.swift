@@ -571,9 +571,18 @@ struct MapTabView: View {
                 }
             }
             if SurveyBuild.basicMode {
-                Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
-                    .font(SurveyType(16, .heavy))
-                    .accessibilityIdentifier("site-name")
+                HStack(spacing: 10) {
+                    Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("site-name")
+                    if !field.mapMarks().isEmpty {
+                        // 測点名の一覧は押した時だけ開く（上の現場名の横なら他の表示に隠れない）。
+                        Button(showsSiteNames ? "測点名を隠す" : "測点名を見る") { showsSiteNames.toggle() }
+                            .font(SurveyType(14, .heavy))
+                            .accessibilityIdentifier("site-readout-toggle")
+                    }
+                    Spacer(minLength: 0)
+                }
                 if !field.bookZoneChoices.isEmpty {
                     HStack {
                         ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
@@ -629,16 +638,11 @@ struct MapTabView: View {
                     .accessibilityIdentifier("map-zone")
             }
             if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
-                HStack(spacing: 10) {
-                    Text("測点 \(field.mapMarks().count)")
-                        .font(SurveyType(18, .heavy))
-                        .foregroundStyle(SurveyColor.text)
-                        .accessibilityIdentifier("survey-points")
-                    Button(showsSiteNames ? "名前を隠す" : "名前を見る") { showsSiteNames.toggle() }
-                        .font(SurveyType(14, .heavy))
-                        .accessibilityIdentifier("site-readout-toggle")
-                    Spacer(minLength: 0)
-                }
+                Text("測点 \(field.mapMarks().count)")
+                    .font(SurveyType(18, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("survey-points")
             }
             // 出典は現在地の枠のすぐ上に右寄せ（2026-12-21 captain）。
             AttributionLabel()
