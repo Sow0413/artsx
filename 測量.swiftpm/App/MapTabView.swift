@@ -565,35 +565,44 @@ struct MapTabView: View {
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
-                    // 測点名の一覧は押した時だけ開く。一番上の行に置き、下の表示が増えても隠れないようにする。
-                    Button(showsSiteNames ? "測点名を隠す" : "測点名を見る") { showsSiteNames.toggle() }
-                        .font(SurveyType(14, .heavy))
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: MapChromeMetrics.tap)
-                        .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .accessibilityIdentifier("site-readout-toggle")
-                }
                 Spacer(minLength: 8)
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
-            }
-            if SurveyBuild.basicMode, showsSiteNames {
-                Text(field.siteReadout)
-                    .font(SurveyType(13, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .lineLimit(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
-                    .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .accessibilityIdentifier("site-readout")
             }
             if SurveyBuild.basicMode {
                 HStack(spacing: 10) {
                     Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
                         .font(SurveyType(16, .heavy))
                         .accessibilityIdentifier("site-name")
+                    if !field.mapMarks().isEmpty {
+                        // 測点名の一覧は地図に出し続けず、押した時だけ別の画面で開く（2026-12-21 captain）。
+                        Button("測点名を見る") { showsSiteNames = true }
+                            .font(SurveyType(14, .heavy))
+                            .accessibilityValue(field.siteReadout)
+                            .accessibilityIdentifier("site-readout-toggle")
+                            .sheet(isPresented: $showsSiteNames) {
+                                NavigationStack {
+                                    ScrollView {
+                                        Text(field.siteReadout)
+                                            .font(SurveyType(16, .heavy))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding()
+                                            .textSelection(.enabled)
+                                            .accessibilityIdentifier("site-readout")
+                                    }
+                                    .navigationTitle("測点名")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar {
+                                        ToolbarItem(placement: .confirmationAction) {
+                                            Button("閉じる") { showsSiteNames = false }
+                                                .accessibilityIdentifier("site-readout-close")
+                                        }
+                                    }
+                                }
+                                .presentationDetents([.medium, .large])
+                            }
+                    }
                     Spacer(minLength: 0)
                 }
                 if !field.bookZoneChoices.isEmpty {
