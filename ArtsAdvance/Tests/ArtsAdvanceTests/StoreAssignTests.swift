@@ -135,3 +135,48 @@ final class StoreAssignTests: XCTestCase {
         XCTAssertNotNil(a.message)
     }
 }
+
+/// まとめ割り：残りの点を参加中の子機へ均等に。地図の上で受け持ちがまとまる。
+@MainActor
+final class StoreSplitTests: XCTestCase {
+    func make(_ srv: StoreAssignTests.Srv) async -> AdvanceStore {
+        StubServer.set(srv.handle)
+        let s = AdvanceStore(commander: StubServer.commander(), surveyor: "sv", clock: ManualClock(), plan: Synth.plan(10))
+        await s.open(siteID: "S-1")
+        return s
+    }
+
+    func testSplitsRemainingEvenlyInContiguousBlocks() async throws {
+        let srv = StoreAssignTests.Srv()
+        let s = await make(srv); let a = s.assignment
+        let n = s.splitRemaining()
+        XCTAssertEqual(n, 10)
+        XCTAssertEqual(a.points(of: "R01"), ["P1", "P2", "P3", "P4", "P5"], "北の並びで続いた塊を1台へ")
+        XCTAssertEqual(a.points(of: "R02"), ["P6", "P7", "P8", "P9", "P10"])
+        XCTAssertTrue(a.isDirty, "下書きだけ。送るのは保存")
+        XCTAssertEqual(StubServer.count("PUT", "/v1/sites/S-1/assignments"), 0)
+    }
+
+    func testKeepsExistingAndBalancesTotals() async throws {
+        let srv = StoreAssignTests.Srv(); srv.assigned = ["P1": "R01", "P2": "R01", "P3": "R01", "P4": "R01"]
+        let s = await make(srv); let a = s.assignment
+        XCTAssertEqual(s.splitRemaining(), 6)
+        XCTAssertEqual(a.points(of: "R01").count, 5, "今の受け持ちが多い子機には少なく渡す")
+        XCTAssertEqual(a.points(of: "R02").count, 5)
+        XCTAssertEqual(a.rover(of: "P1"), "R01", "既にある割り振りは動かさない")
+        let all = try a.payload().values.flatMap { $0 }
+        XCTAssertEqual(all.count, Set(all).count, "1つの点は1台だけ")
+    }
+
+    func testNothingLeftOrNoRovers() async throws {
+        let srv = StoreAssignTests.Srv(); srv.rovers = []
+        let s = await make(srv)
+        XCTAssertEqual(s.splitRemaining(), 0)
+        XCTAssertEqual(s.assignment.message, "参加している子機がいません")
+        let srv2 = StoreAssignTests.Srv()
+        let s2 = await make(srv2)
+        XCTAssertEqual(s2.splitRemaining(), 10)
+        XCTAssertEqual(s2.splitRemaining(), 0)
+        XCTAssertEqual(s2.assignment.message, "割り振っていない残りの点がありません")
+    }
+}

@@ -76,7 +76,11 @@ struct PointDetailView: View {
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
                 Section("割り振り") {
                     LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
-                    TextField("R番号", text: $target).font(.footnote)
+                    Picker("子機", selection: $target) {
+                        Text("選ぶ").tag("")
+                        ForEach(store.assignment.roverList, id: \.self) { Text($0).tag($0) }
+                    }
+                    .font(.footnote)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { pointActions(r.point.name) }
                         VStack(alignment: .leading, spacing: 6) { pointActions(r.point.name) }
@@ -95,6 +99,9 @@ struct PointDetailView: View {
         }
         CommandButton(title: "移す") {
             do { try store.assignment.move([name], to: target) } catch {}
+        }
+        CommandButton(title: "外す", isDisabled: store.assignment.rover(of: name) == nil) {
+            store.assignment.unassign([name])
         }
         CommandButton(title: "保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
             Task { await store.saveAssignment() }

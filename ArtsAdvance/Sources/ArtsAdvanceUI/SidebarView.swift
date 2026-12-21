@@ -174,6 +174,10 @@ struct BottomButtons: View {
 
     @ViewBuilder private var buttonContents: some View {
         CommandButton(title: "参加 QR") { store.show(.joinQR) }
+        CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
+        CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
+            Task { await store.saveAssignment() }
+        }
         CommandButton(title: "採否 \(store.reviewBadge)") { store.show(.reviewQueue) }
         CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
     }
