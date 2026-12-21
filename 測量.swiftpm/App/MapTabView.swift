@@ -565,22 +565,35 @@ struct MapTabView: View {
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
+                if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
+                    // 測点名の一覧は押した時だけ開く。一番上の行に置き、下の表示が増えても隠れないようにする。
+                    Button(showsSiteNames ? "測点名を隠す" : "測点名を見る") { showsSiteNames.toggle() }
+                        .font(SurveyType(14, .heavy))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: MapChromeMetrics.tap)
+                        .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityIdentifier("site-readout-toggle")
+                }
                 Spacer(minLength: 8)
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
+            }
+            if SurveyBuild.basicMode, showsSiteNames {
+                Text(field.siteReadout)
+                    .font(SurveyType(13, .heavy))
+                    .foregroundStyle(SurveyColor.text)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .accessibilityIdentifier("site-readout")
             }
             if SurveyBuild.basicMode {
                 HStack(spacing: 10) {
                     Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
                         .font(SurveyType(16, .heavy))
                         .accessibilityIdentifier("site-name")
-                    if !field.mapMarks().isEmpty {
-                        // 測点名の一覧は押した時だけ開く（上の現場名の横なら他の表示に隠れない）。
-                        Button(showsSiteNames ? "測点名を隠す" : "測点名を見る") { showsSiteNames.toggle() }
-                            .font(SurveyType(14, .heavy))
-                            .accessibilityIdentifier("site-readout-toggle")
-                    }
                     Spacer(minLength: 0)
                 }
                 if !field.bookZoneChoices.isEmpty {
@@ -618,16 +631,6 @@ struct MapTabView: View {
                     Text(placement)
                         .font(SurveyType(14, .heavy))
                         .accessibilityIdentifier("placement-readout")
-                }
-                if showsSiteNames {
-                    Text(field.siteReadout)
-                        .font(SurveyType(13, .heavy))
-                        .foregroundStyle(SurveyColor.text)
-                        .lineLimit(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(6)
-                        .background(SurveyColor.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .accessibilityIdentifier("site-readout")
                 }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
