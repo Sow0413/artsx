@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""App Store Connect の審査の状態を読む／ビルドを差し替えて審査に出す。
+
+使い方（GitHub Actions の asc-review ジョブから）:
+  ASC_ISSUER_ID / ASC_KEY_ID / ASC_KEY_P8 を環境変数で渡す。
+  python3 scripts/asc_review.py status
+  python3 scripts/asc_review.py submit <ビルド番号> <審査メモのファイル>
+
+秘密（鍵）は表示しない。表示するのは状態と ID だけ。
+"""
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import jwt
+
+API = "https://api.appstoreconnect.apple.com"
+BUNDLE_ID = os.environ.get("BUNDLE_ID") or "com.artshome.artsx"
+
+
+def key_text() -> str:
+    raw = os.environ["ASC_KEY_P8"]
+    if "BEGIN PRIVATE KEY" in raw:
+        return raw.replace("\\n", "\n")
+    return base64.b64decode("".join(raw.split())).decode()
+
+
+def token() -> str:
+    now = int(time.time())
+    return jwt.encode(
+        {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"},
+        key_text(),
+        algorithm="ES256",
+        headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"},
+    )
+
+
+def call(method: str, path: str, body=None):
+    url = path if path.startswith("http") else API + path
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Authorization", "Bearer " + token())
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            text = r.read().decode()
+            return r.status, (json.loads(text) if text else {})
+    except urllib.error.HTTPError as e:
+        text = e.read().decode()
+        try:
+            return e.code, json.loads(text)
+        except ValueError:
+            return e.code, {"raw": text[:500]}
+
+
+def must(method, path, body=None):
+    code, j = call(method, path, body)
+    if code >= 300:
+        print(f"!! {method} {path} -> {code}")
+        print(json.dumps(j.get("errors", j), ensure_ascii=False, indent=1)[:3000])
+        sys.exit(1)
+    return j
+
+
+def app_id() -> str:
+    j = must("GET", f"/v1/apps?filter[bundleId]={BUNDLE_ID}")
+    return j["data"][0]["id"]
+
+
+def status():
+    aid = app_id()
+    print("app", aid)
+    vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=5&include=build")
+    builds = {b["id"]: b["attributes"].get("version") for b in vs.get("included", []) if b["type"] == "builds"}
+    for v in vs["data"]:
+        a = v["attributes"]
+        rel = v["relationships"].get("build", {}).get("data")
+        print("version", v["id"], a.get("versionString"), a.get("appStoreState"), a.get("appVersionState"),
+              "build", builds.get(rel["id"]) if rel else None)
+    subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+    for s in subs["data"]:
+        a = s["attributes"]
+        print("submission", s["id"], a.get("state"), a.get("submittedDate"))
+        items = must("GET", f"/v1/reviewSubmissions/{s['id']}/items")
+        for it in items["data"]:
+            rels = {k: (v.get("data") or {}).get("id") for k, v in it["relationships"].items() if isinstance(v, dict) and v.get("data")}
+            print("   item", it["id"], it["attributes"].get("state"), rels)
+    groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
+    for s in groups.get("included", []):
+        if s["type"] == "subscriptions":
+            print("subscription", s["id"], s["attributes"].get("productId"), s["attributes"].get("state"))
+    bs = must("GET", f"/v1/builds?filter[app]={aid}&sort=-uploadedDate&limit=5")
+    for b in bs["data"]:
+        a = b["attributes"]
+        print("build", b["id"], a.get("version"), a.get("processingState"), "encryption", a.get("usesNonExemptEncryption"))
+    rd = call("GET", f"/v1/appStoreVersions/{vs['data'][0]['id']}/appStoreReviewDetail")
+    if rd[0] < 300 and rd[1].get("data"):
+        print("review notes:", (rd[1]["data"]["attributes"].get("notes") or "")[:400])
+
+
+def submit(build_number: str, notes_file: str):
+    aid = app_id()
+    notes = open(notes_file, encoding="utf-8").read().strip()
+    vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=5")
+    version = vs["data"][0]
+    vid = version["id"]
+    print("version", vid, version["attributes"].get("versionString"), version["attributes"].get("appStoreState"))
+
+    # 1) 止まっている審査（UNRESOLVED_ISSUES など）を取り下げる。
+    subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+    for s in subs["data"]:
+        if s["attributes"].get("state") in ("UNRESOLVED_ISSUES", "WAITING_FOR_REVIEW", "READY_FOR_REVIEW"):
+            print("cancel submission", s["id"], s["attributes"].get("state"))
+            must("PATCH", f"/v1/reviewSubmissions/{s['id']}",
+                 {"data": {"type": "reviewSubmissions", "id": s["id"], "attributes": {"canceled": True}}})
+    for _ in range(30):
+        cur = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+        busy = [s for s in cur["data"] if s["attributes"].get("state") in ("CANCELING",)]
+        if not busy:
+            break
+        time.sleep(10)
+
+    # 2) ビルドを差し替える（処理済みのものだけ）。
+    bs = must("GET", f"/v1/builds?filter[app]={aid}&filter[version]={build_number}&limit=1")
+    if not bs["data"]:
+        print("build not found", build_number)
+        sys.exit(1)
+    build = bs["data"][0]
+    if build["attributes"].get("processingState") != "VALID":
+        print("build not processed yet", build["attributes"].get("processingState"))
+        sys.exit(1)
+    if build["attributes"].get("usesNonExemptEncryption") is None:
+        must("PATCH", f"/v1/builds/{build['id']}",
+             {"data": {"type": "builds", "id": build["id"], "attributes": {"usesNonExemptEncryption": False}}})
+    must("PATCH", f"/v1/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": build["id"]}})
+    print("build attached", build_number)
+
+    # 3) 審査メモ（価格の確認）を入れる。
+    code, rd = call("GET", f"/v1/appStoreVersions/{vid}/appStoreReviewDetail")
+    if code < 300 and rd.get("data"):
+        must("PATCH", f"/v1/appStoreReviewDetails/{rd['data']['id']}",
+             {"data": {"type": "appStoreReviewDetails", "id": rd["data"]["id"], "attributes": {"notes": notes}}})
+        print("review notes updated")
+    else:
+        print("!! review detail not found; notes not set")
+        sys.exit(1)
+
+    # 4) 新しい審査を作って版を入れ、出す。
+    sub = must("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
+                                                         "relationships": {"app": {"data": {"type": "apps", "id": aid}}}}})
+    sid = sub["data"]["id"]
+    must("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
+        "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
+        "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
+    must("PATCH", f"/v1/reviewSubmissions/{sid}",
+         {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
+    print("submitted", sid)
+    status()
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "status":
+        status()
+    elif sys.argv[1] == "submit":
+        submit(sys.argv[2], sys.argv[3])
