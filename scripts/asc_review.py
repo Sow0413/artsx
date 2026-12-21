@@ -85,10 +85,9 @@ def status():
     for s in subs["data"]:
         a = s["attributes"]
         print("submission", s["id"], a.get("state"), a.get("submittedDate"))
-        items = must("GET", f"/v1/reviewSubmissions/{s['id']}/items")
+        items = must("GET", f"/v1/reviewSubmissions/{s['id']}/items?include=appStoreVersion,subscription")
         for it in items["data"]:
-            rels = {k: (v.get("data") or {}).get("id") for k, v in it["relationships"].items() if isinstance(v, dict) and v.get("data")}
-            print("   item", it["id"], it["attributes"].get("state"), rels)
+            print("   item", it["id"], json.dumps(it.get("attributes"), ensure_ascii=False))
     groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
     for s in groups.get("included", []):
         if s["type"] == "subscriptions":
@@ -110,19 +109,9 @@ def submit(build_number: str, notes_file: str):
     vid = version["id"]
     print("version", vid, version["attributes"].get("versionString"), version["attributes"].get("appStoreState"))
 
-    # 1) 止まっている審査（UNRESOLVED_ISSUES など）を取り下げる。
+    # 1) 止まっている審査（UNRESOLVED_ISSUES）は、あとでそのまま出し直す。
     subs = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
-    for s in subs["data"]:
-        if s["attributes"].get("state") in ("UNRESOLVED_ISSUES", "WAITING_FOR_REVIEW", "READY_FOR_REVIEW"):
-            print("cancel submission", s["id"], s["attributes"].get("state"))
-            must("PATCH", f"/v1/reviewSubmissions/{s['id']}",
-                 {"data": {"type": "reviewSubmissions", "id": s["id"], "attributes": {"canceled": True}}})
-    for _ in range(30):
-        cur = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
-        busy = [s for s in cur["data"] if s["attributes"].get("state") in ("CANCELING",)]
-        if not busy:
-            break
-        time.sleep(10)
+    stuck = [x for x in subs["data"] if x["attributes"].get("state") == "UNRESOLVED_ISSUES"]
 
     # 2) ビルドを差し替える（処理済みのものだけ）。
     bs = must("GET", f"/v1/builds?filter[app]={aid}&filter[version]={build_number}&limit=1")
@@ -149,15 +138,33 @@ def submit(build_number: str, notes_file: str):
         print("!! review detail not found; notes not set")
         sys.exit(1)
 
-    # 4) 新しい審査を作って版を入れ、出す。
-    sub = must("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
-                                                         "relationships": {"app": {"data": {"type": "apps", "id": aid}}}}})
-    sid = sub["data"]["id"]
-    must("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
-        "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
-        "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
-    must("PATCH", f"/v1/reviewSubmissions/{sid}",
-         {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
+    # 4) 止まっていた審査をそのまま出し直す。だめなら取り下げて新しく作る。
+    sid = None
+    for x in stuck:
+        code, j = call("PATCH", f"/v1/reviewSubmissions/{x['id']}",
+                       {"data": {"type": "reviewSubmissions", "id": x["id"], "attributes": {"submitted": True}}})
+        print("resubmit existing", x["id"], code, json.dumps(j.get("errors", ""), ensure_ascii=False)[:1500])
+        if code < 300:
+            sid = x["id"]
+            break
+    if sid is None:
+        for x in stuck:
+            code, j = call("PATCH", f"/v1/reviewSubmissions/{x['id']}",
+                           {"data": {"type": "reviewSubmissions", "id": x["id"], "attributes": {"canceled": True}}})
+            print("cancel", x["id"], code, json.dumps(j.get("errors", ""), ensure_ascii=False)[:800])
+        for _ in range(30):
+            cur = must("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
+            if not [x for x in cur["data"] if x["attributes"].get("state") == "CANCELING"]:
+                break
+            time.sleep(10)
+        sub = must("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
+                                                             "relationships": {"app": {"data": {"type": "apps", "id": aid}}}}})
+        sid = sub["data"]["id"]
+        must("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
+            "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}},
+            "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
+        must("PATCH", f"/v1/reviewSubmissions/{sid}",
+             {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"submitted": True}}})
     print("submitted", sid)
     status()
 
