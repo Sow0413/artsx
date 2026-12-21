@@ -139,6 +139,8 @@ def subs():
     groups = must("GET", f"/v1/apps/{aid}/subscriptionGroups?include=subscriptions")
     for g in groups["data"]:
         print("group", g["id"], json.dumps(g["attributes"], ensure_ascii=False))
+        code, j = call("GET", f"/v1/subscriptionGroups/{g['id']}/subscriptionLocalizations")
+        print("  group localizations", code, json.dumps([x["attributes"] for x in j.get("data", [])], ensure_ascii=False)[:500], json.dumps(j.get("errors", ""))[:300])
         code, j = call("POST", "/v1/subscriptionGroupSubmissions", {"data": {"type": "subscriptionGroupSubmissions",
                        "relationships": {"subscriptionGroup": {"data": {"type": "subscriptionGroups", "id": g["id"]}}}}})
         print("group submit", code, json.dumps(j.get("errors", j.get("data", "")), ensure_ascii=False)[:800])
