@@ -25,6 +25,7 @@ struct SidebarView: View {
         .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("advance-sidebar-content")
     }
 }
 

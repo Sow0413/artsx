@@ -35,6 +35,7 @@ struct MeasureLogView: View {
                 if !SurveyBuild.basicMode {
                 Text("データ")
                     .font(SurveyType(28, .heavy))
+                ArtsQRReadButton()
                 }
                 if !SurveyBuild.basicMode {
                 Button {
@@ -226,13 +227,8 @@ struct MeasureLogView: View {
                 #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                 if let session = field.rtkSession {
                     RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                        Task {
-                            if await billing.confirmAccess(to: .ntripRTK) {
-                                field.openRTK()
-                            } else {
-                                showsPaywall = true
-                            }
-                        }
+                        // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う。
+                        field.openRTK()
                     }
                 }
                 #endif

@@ -33,6 +33,7 @@ struct BasicDesk: View {
                         .font(SurveyType(18, .heavy))
                         .lineLimit(1)
                         .accessibilityIdentifier("purpose-home")
+                    ArtsQRReadButton()
                     if field.drawing.project != nil, stagedCount == 0 {
                         guideButton(
                             title: "地図で記録",

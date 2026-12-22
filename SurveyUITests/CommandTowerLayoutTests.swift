@@ -30,16 +30,16 @@ final class CommandTowerLayoutTests: XCTestCase {
         // 向きは起動してから変える。アプリが前に無い時に向きを変えると、シミュレーターが確認を返さず止まる。
         // 起動直後は合成の現場の読み込みでメインが詰まり、回転の確認がタイムアウトすることがあるので、先に画面の用意を待つ。
         app.launch()
-        let ready = app.descendants(matching: .any)["advance-ready"]
+        let ready = app.descendants(matching: .any)["advance-ready"].firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 25), "合成の現場が開かない")
         setOrientation(orientation, app: app)
         let landscape = name == "landscape"
         add(uprightAttachment(name: "\(name)-opened", landscape: landscape))
 
-        let map = app.descendants(matching: .any)["advance-map"]
-        let rtk = app.descendants(matching: .any)["rtk-entry"]
-        let gsi = app.descendants(matching: .any)["gsi-attribution"]
-        let detail = app.descendants(matching: .any)["advance-detail"]
+        let map = app.descendants(matching: .any)["advance-map"].firstMatch
+        let rtk = app.descendants(matching: .any)["rtk-entry"].firstMatch
+        let gsi = app.descendants(matching: .any)["gsi-attribution"].firstMatch
+        let detail = app.descendants(matching: .any)["advance-detail"].firstMatch
         XCTAssertTrue(rtk.waitForExistence(timeout: 15), "RTK ボタンが出ない")
         XCTAssertTrue(gsi.waitForExistence(timeout: 10), "出典が出ない")
         XCTAssertTrue(detail.waitForExistence(timeout: 8), "詳しい所が出ない")
@@ -68,20 +68,20 @@ final class CommandTowerLayoutTests: XCTestCase {
         add(uprightAttachment(name: "\(safe)-\(name)", landscape: landscape))
 
         XCTAssertLessThan(gsi.frame.height, rtk.frame.height, "出典の文字が RTK ボタン以上に大きい")
-        let legend = app.descendants(matching: .any)["map-legend"]
+        let legend = app.descendants(matching: .any)["map-legend"].firstMatch
         XCTAssertTrue(legend.waitForExistence(timeout: 5))
         XCTAssertLessThan(legend.frame.height, rtk.frame.height, "凡例が RTK ボタンより大きい")
-        let mode = app.descendants(matching: .any)["map-mode-map"]
+        let mode = app.descendants(matching: .any)["map-mode-map"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
         XCTAssertEqual(mode.frame.height, rtk.frame.height, accuracy: 3, "地図の切替が RTK ボタンと違う高さ")
         XCTAssertGreaterThan(rtk.frame.width, 32, "RTK ボタンが潰れている")
         XCTAssertLessThan(rtk.frame.width, 96, "RTK ボタンが基準より大きい")
         XCTAssertLessThanOrEqual(rtk.frame.height, 46, "RTK ボタンが基準より高い")
 
-        XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].waitForExistence(timeout: 5))
-        let r03 = app.descendants(matching: .any)["rover-mark-R03"]
+        XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].firstMatch.waitForExistence(timeout: 5))
+        let r03 = app.descendants(matching: .any)["rover-mark-R03"].firstMatch
         XCTAssertTrue(r03.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].firstMatch.waitForExistence(timeout: 5))
         if detail.frame.width > 40 {
             XCTAssertFalse(r03.frame.intersects(detail.frame), "R03 の印が詳しい所と重なっている")
             let verticallyOverlaps = r03.frame.maxY > detail.frame.minY && r03.frame.minY < detail.frame.maxY
@@ -113,7 +113,7 @@ final class CommandTowerLayoutTests: XCTestCase {
             XCTAssertFalse(join.isHittable, "縦置きで左が畳んでいない")
         }
 
-        let leave = app.descendants(matching: .any)["command-leave-field"]
+        let leave = app.descendants(matching: .any)["command-leave-field"].firstMatch
         let leaveByLabel = app.buttons["現場の画面へ戻る"]
         XCTAssertTrue(leave.waitForExistence(timeout: 5) || leaveByLabel.waitForExistence(timeout: 2), "現場へ戻るボタンが無い")
     }
