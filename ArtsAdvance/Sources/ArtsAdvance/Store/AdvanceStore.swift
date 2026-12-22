@@ -9,6 +9,8 @@ public enum DetailTarget: Equatable, Sendable {
     case surveyorLogin
     case createSite
     case closeSite
+    /// 複数端末の接続状況一覧（機能2）。
+    case devices
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -34,6 +36,8 @@ public final class AdvanceStore {
     public private(set) var boardFetches = 0
     public private(set) var detail: DetailTarget = .reviewQueue
     public private(set) var selectedRover: String?
+    /// 接続状況一覧の絞り込み。
+    public var deviceOverviewFilter: DeviceOverviewFilter = .all { didSet { changed() } }
     private var tracker = BoardTracker()
     public private(set) var schedule = PollSchedule()
 
@@ -63,6 +67,14 @@ public final class AdvanceStore {
     public var selectedTile: RoverTile? { selectedRover.flatMap { r in board?.rovers.first { $0.roverNo == r } } }
     /// 下のボタンの［採否 (n)］。
     public var reviewBadge: Int { review.pendingCount }
+    /// 端末ごとの接続と担当点。割り振りの下書きが変わればすぐ変わる。
+    public var deviceOverview: DeviceOverviewModel {
+        DeviceOverview.make(
+            board: board, draft: assignment.draft, pointNames: assignment.pointNames, plan: points.plan,
+            progress: points.progress, rovers: assignment.rovers, isDirty: assignment.isDirty,
+            isBehindServer: assignment.isBehindServer, needsReload: assignment.needsReload,
+            filter: deviceOverviewFilter)
+    }
 
     // MARK: 開く・回す
     /// 既にある現場を開き直す（/v1/me の site_id）。
@@ -139,7 +151,10 @@ public final class AdvanceStore {
         board = b
         requests.update(board: b)
         assignment.update(board: b)
-        if let s = selectedRover, !b.rovers.contains(where: { $0.roverNo == s }) { selectRover(nil) }
+        if let s = selectedRover, !b.rovers.contains(where: { $0.roverNo == s }) {
+            selectedRover = nil
+            if case .rover = detail { detail = .reviewQueue }
+        }
     }
     private func changed() { onChange?() }
 }

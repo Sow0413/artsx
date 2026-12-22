@@ -12,15 +12,23 @@ struct DetailView: View {
     @EnvironmentObject private var vm: AdvanceViewModel
     var body: some View {
         let _ = vm.track()
-        Group {
-            switch store.detail {
-            case .reviewQueue: ReviewQueueView(store: store.review)
-            case .rover(let no): RoverDetailView(store: store, roverNo: no)
-            case .point: PointDetailView(store: store)
-            case .joinQR: JoinQRView(store: store.joinQR)
-            case .surveyorLogin: SurveyorLoginView(store: store.login)
-            case .createSite: CreateSiteView(store: store.site)
-            case .closeSite: CloseSiteView(store: store)
+        VStack(alignment: .leading, spacing: 6) {
+            if store.detail != .devices {
+                CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+            }
+            Group {
+                switch store.detail {
+                case .reviewQueue: ReviewQueueView(store: store.review)
+                case .rover(let no): RoverDetailView(store: store, roverNo: no)
+                case .point: PointDetailView(store: store)
+                case .joinQR: JoinQRView(store: store.joinQR)
+                case .surveyorLogin: SurveyorLoginView(store: store.login)
+                case .createSite: CreateSiteView(store: store.site)
+                case .closeSite: CloseSiteView(store: store)
+                case .devices: DeviceOverviewView(store: store)
+                }
             }
         }
         .commandInlineNavigationTitle()
