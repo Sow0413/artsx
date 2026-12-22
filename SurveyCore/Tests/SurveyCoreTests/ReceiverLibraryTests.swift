@@ -51,6 +51,17 @@ final class ReceiverLibraryTests: XCTestCase {
         }
     }
 
+    /// SPP の行が増えても、同じ機種の BLE の口は残り、補正は送らない。SPP だけの機種は選べない。
+    func testAndroidSPPRowsDoNotTouchTheBLEOnes() throws {
+        let profiles = #"{"id":"y-spp","transport":"spp","handshake":"streaming","capabilities":[],"platforms":["android"],"name_prefixes":[],"verified":false,"note":"n"},{"id":"x-ble","transport":"ble","gatt":{"service":"FFE0","notify":"FFE1","write":"FFE2"},"handshake":"streaming","platforms":["ios"]}"#
+        let models = #"{"id":"y","maker":"Y","name":"Y","registrations":[],"profiles":["y-spp"]},{"id":"x","maker":"X","name":"X","registrations":[],"profiles":["y-spp","x-ble"]}"#
+        let database = try ReceiverDatabase(serverJSON: json(profile: profiles, model: models))
+        XCTAssertEqual(database.models.first { $0.id == "y" }?.profile, .pending)
+        let both = try XCTUnwrap(database.models.first { $0.id == "x" }).profile
+        XCTAssertTrue(both.connectable)
+        XCTAssertFalse(both.sendsCorrections)
+    }
+
     func testUnknownSchemaAndBrokenReplyChangeNothing() {
         let library = ReceiverLibrary(file: file())
         XCTAssertThrowsError(try library.accept(json(schema: 2)))

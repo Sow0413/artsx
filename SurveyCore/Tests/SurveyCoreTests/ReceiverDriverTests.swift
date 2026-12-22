@@ -195,6 +195,23 @@ final class ReceiverDriverTests: XCTestCase {
         XCTAssertThrowsError(try driver("[]"))
     }
 
+    /// Android だけの機種と、知らない欄（mode、nmea）が混ざっても、ViDoc は同じまま。ほかの機種は動かさない。
+    func testAndroidOnlyAndReadOnlyRowsChangeNothingOnIPhone() throws {
+        let tail = #""start":{"max_retries":0,"steps":[]},"frames":[],"raw_capture":null}"#
+        let spp = #""links":[{"platform":"android","transport":"spp","check":"document"}],"#
+        let correction = #""corrections":[{"platform":"android","via":"same_link","format":"rtcm3","max_chunk":180,"interval_ms":12,"check":"document"}],"#
+        let rows = [
+            #"{"id":"a-spp","# + spp + #""corrections":[],"# + tail,
+            #"{"id":"drogger-rws","# + spp + correction + tail,
+            #"{"id":"b-read","mode":"read_only","nmea":{"check":"document"},"links":[{"platform":"android","transport":"spp","check":"guess"}],"corrections":[],"# + tail
+        ].joined(separator: ",")
+        let text = json(version: 4, edits: [("\"profiles\":[{", "\"profiles\":[" + rows + ",{")])
+        let library = ReceiverDriverLibrary(file: nil)
+        XCTAssertTrue(try library.accept(Data(text.utf8)))
+        XCTAssertEqual(library.driver(for: "vidoc"), ReceiverDriverTable.bundled.drivers["vidoc"])
+        XCTAssertEqual(try Set(ReceiverDriverTable(serverJSON: Data(text.utf8)).drivers.keys), ["vidoc"])
+    }
+
     // MARK: 端末に残す版
 
     func testLibraryKeepsNewerVersionAndFallsBackForViDoc() throws {
