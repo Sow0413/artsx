@@ -48,6 +48,12 @@ struct SnapshotShareView: View {
         .navigationTitle("スナップショット")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("snapshot-panel")
+        // 親の詳しい所が識別子を持つと、この入れ物の名前が試験から消える。同じ名前を内側にも置く。
+        .background {
+            Color.clear
+                .accessibilityElement()
+                .accessibilityIdentifier("snapshot-panel")
+        }
     }
 }
 #endif

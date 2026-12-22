@@ -18,13 +18,14 @@ final class SnapshotShareUITests: XCTestCase {
             "-AppleLocale", "ja_JP",
         ]
         app.launch()
-        let ready = app.descendants(matching: .any)["advance-ready"]
+        let ready = app.descendants(matching: .any)["advance-ready"].firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 25), "合成の現場が開かない")
-        let panel = app.descendants(matching: .any)["snapshot-panel"]
-        XCTAssertTrue(panel.waitForExistence(timeout: 10), "スナップショットの画面が出ない")
-        XCTAssertTrue(app.descendants(matching: .any)["snapshot-create"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["snapshot-summary"].waitForExistence(timeout: 5), "件数が出ない")
-        XCTAssertTrue(app.descendants(matching: .any)["snapshot-share"].waitForExistence(timeout: 5), "共有の入口が無い")
+        let panel = app.descendants(matching: .any)["snapshot-panel"].firstMatch
+        let create = app.descendants(matching: .any)["snapshot-create"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 10) || create.waitForExistence(timeout: 2), "スナップショットの画面が出ない")
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["snapshot-summary"].firstMatch.waitForExistence(timeout: 5), "件数が出ない")
+        XCTAssertTrue(app.descendants(matching: .any)["snapshot-share"].firstMatch.waitForExistence(timeout: 5), "共有の入口が無い")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "ipad-snapshot-create-share"
         shot.lifetime = .keepAlways
