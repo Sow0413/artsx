@@ -13,6 +13,7 @@ struct SidebarView: View {
             SiteHeaderSection(header: store.header)
             RequestsSection(store: store)
             Section("子機") {
+                CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
                 ForEach(store.roverRows) { row in
                     RoverRowView(row: row)
                         .contentShape(Rectangle())
@@ -174,6 +175,7 @@ struct BottomButtons: View {
 
     @ViewBuilder private var buttonContents: some View {
         CommandButton(title: "参加 QR") { store.show(.joinQR) }
+        CommandButton(title: "接続状況") { store.show(.devices) }
         CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
         CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
             Task { await store.saveAssignment() }
