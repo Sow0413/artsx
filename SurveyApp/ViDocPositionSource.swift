@@ -526,7 +526,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
                     onFirmware?(version)
                 }
                 enqueueBoot(boot.onNotify(line, at: now))
-                if ViDocLink.isNMEA(line) { handleNMEA(line) }
+                if ViDocLink.isNMEA(line) {
+                    enqueue(plan.nmeaIsFlowing(at: now))
+                    if !outbound.commands.isEmpty { drainRTCM() }
+                    handleNMEA(line)
+                }
             case .reply(let reply):
                 handleReply(reply, at: now)
             }
@@ -541,6 +545,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             stream = ViDocStreamParser()
             sawDeviceAngle = false
         }
+        if command == boot.script.start { plan.startWasSent() }
         outbound.enqueueCommand(command)
         if command == boot.script.nmea {
             enqueue(plan.nmeaWasSent(at: Date().timeIntervalSinceReferenceDate))

@@ -125,6 +125,33 @@ final class ReceiverDriverTests: XCTestCase {
         }
     }
 
+    /// viDoc はアプリが切れている間も NMEA を流し続けることがある（12/22 実機）。
+    func testAlreadyStreamingViDocIsStillAskedForVersionAndTilt() {
+        var boot = ViDocBoot()
+        var plan = ViDocCommandPlan()
+        XCTAssertEqual(boot.onConnect(at: 0), ViDocLink.startCommand)
+        XCTAssertNil(boot.onNotify("$GNGGA,1", at: 0.1))
+        XCTAssertEqual(plan.nmeaIsFlowing(at: 0.1), [])
+        XCTAssertEqual(plan.nmeaIsFlowing(at: 1), [])
+        XCTAssertEqual(plan.nmeaIsFlowing(at: 1.1), [ViDocProtocol.switchFrame()!])
+        XCTAssertEqual(plan.nmeaIsFlowing(at: 1.2), [])
+        XCTAssertEqual(plan.receive(.switched, at: 1.3), [ViDocProtocol.versionFrame()!])
+        XCTAssertEqual(plan.receive(.version(label: "3.0.0"), at: 1.4), [ViDocProtocol.imu(.angle)!])
+        XCTAssertEqual(plan.nmeaIsFlowing(at: 9), [])
+
+        var again = ViDocCommandPlan()
+        XCTAssertEqual(again.nmeaIsFlowing(at: 0), [])
+        again.startWasSent()
+        XCTAssertEqual(again.nmeaIsFlowing(at: 5), [])
+        XCTAssertEqual(again.nmeaIsFlowing(at: 6).count, 1)
+
+        // いつもの順で始まったときは、二重に出さない。
+        var usual = ViDocCommandPlan()
+        XCTAssertEqual(usual.nmeaIsFlowing(at: 0), [])
+        XCTAssertEqual(usual.nmeaWasSent(at: 0.5).count, 1)
+        XCTAssertEqual(usual.nmeaIsFlowing(at: 1.4), [])
+    }
+
     // MARK: 確認できていないものは動かさない
 
     func testUnconfirmedLinkCorrectionOrStartMakesNoDriver() throws {
