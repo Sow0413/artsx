@@ -35,14 +35,14 @@ public struct AdvanceRootView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 HStack(alignment: .top, spacing: 0) {
                     if plan.showsSidebar {
-                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: geo.size.height - 66) {
+                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: geo.size.height - 66, style: .sidebar) {
                             SidebarView(store: vm.store)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("advance-sidebar")
                     }
                     Spacer(minLength: 0)
-                    floatingPanel(width: CGFloat(plan.detailIdeal), maxHeight: geo.size.height - 66) {
+                    floatingPanel(width: CGFloat(plan.detailIdeal), maxHeight: geo.size.height - 66, style: .detail) {
                         DetailView(store: vm.store)
                     }
                     .accessibilityElement(children: .contain)
@@ -72,12 +72,35 @@ public struct AdvanceRootView: View {
         .accessibilityIdentifier(vm.store.board == nil ? "advance-loading" : "advance-ready")
     }
 
-    private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, @ViewBuilder content: () -> V) -> some View {
-        content()
-            .frame(width: width, alignment: .top)
-            .frame(maxHeight: maxHeight, alignment: .top)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    private enum PanelStyle { case sidebar, detail }
+
+    /// 板は中身の高さで止める。`maxHeight` だけだと親の提案いっぱいに伸びて地図を隠す。
+    private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: () -> V) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ViewThatFits(in: .vertical) {
+            content()
+                .frame(width: width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                content()
+                    .frame(width: width, alignment: .topLeading)
+            }
+            .frame(width: width, height: maxHeight, alignment: .top)
+        }
+        .background {
+            switch style {
+            case .sidebar:
+                shape.fill(.ultraThinMaterial)
+            case .detail:
+                // 今より薄く透過し、地図が透ける。文字の読みやすさは中の板とボタン側で保つ。
+                ZStack {
+                    shape.fill(.ultraThinMaterial).opacity(0.32)
+                    shape.fill(Color.black.opacity(0.10))
+                }
+            }
+        }
+        .clipShape(shape)
+        .environment(\.commandReadableChrome, style == .detail)
     }
 }
 #endif

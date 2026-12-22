@@ -23,6 +23,8 @@ struct DetailView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
+                    .commandReadablePlate()
+                    .padding(.horizontal, 4)
                 }
             }
             Group {
@@ -179,6 +181,7 @@ struct ReviewQueueView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .commandReadablePlate()
             }
             if !store.mismatched.isEmpty {
                 Text("食い違い（同じ観測番号で中身が違う）").font(.caption.weight(.semibold))
@@ -228,6 +231,7 @@ struct JoinQRView: View {
             if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
         }
         .padding(8)
+        .commandReadablePlate()
         .navigationTitle("参加 QR")
     }
 

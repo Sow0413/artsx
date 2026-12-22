@@ -7,10 +7,8 @@ final class CommandTowerLayoutTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// アプリが動いているうちに縦へ戻す（次の試験が横のまま始まらないように）。
-    override func tearDownWithError() throws {
-        XCUIDevice.shared.orientation = .portrait
-    }
+    /// 向きの戻しはシミュレーターの確認待ちで試験全体を落とすことがある。
+    /// 次の試験は起動してから向きを合わせるので、ここでは触らない。
 
     func testPortrait() throws {
         try exercise(.portrait, name: "portrait")
@@ -86,7 +84,12 @@ final class CommandTowerLayoutTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 5))
         if detail.frame.width > 40 {
             XCTAssertFalse(r03.frame.intersects(detail.frame), "R03 の印が詳しい所と重なっている")
-            XCTAssertLessThanOrEqual(r03.frame.maxX, detail.frame.minX + 1, "R03 の印が詳しい所の下に入っている")
+            let verticallyOverlaps = r03.frame.maxY > detail.frame.minY && r03.frame.minY < detail.frame.maxY
+            if verticallyOverlaps {
+                XCTAssertLessThanOrEqual(r03.frame.maxX, detail.frame.minX + 1, "R03 の印が詳しい所の下に入っている")
+            }
+            XCTAssertLessThan(detail.frame.maxY, window.frame.maxY - 20, "詳しい所が画面の下まで伸びている")
+            XCTAssertLessThan(detail.frame.height, window.frame.height * 0.72, "詳しい所が中身の高さで止まっていない")
         }
 
         let review = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "FLOAT"))
@@ -139,6 +142,12 @@ final class CommandTowerLayoutTests: XCTestCase {
         let r04 = sidebar.descendants(matching: .any)["rover-row-R04"]
         XCTAssertTrue(r04.frame.contains(CGPoint(x: silent.frame.midX, y: silent.frame.midY))
                       || r04.frame.intersects(silent.frame), "受信なしが R04 の行に付いていない")
+        XCTAssertLessThan(sidebar.frame.height, window.frame.height - 70, "左欄が中身より下まで伸びている")
+        for no in ["R01", "R02", "R03", "R04"] {
+            let row = sidebar.descendants(matching: .any)["rover-row-\(no)"]
+            let clipped = row.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "…"))
+            XCTAssertEqual(clipped.count, 0, "\(no) の行の文字が途中で切れている")
+        }
     }
 
     /// 回転の確認が一度遅れても、画面の幅と高さで向きを確かめてから進む。

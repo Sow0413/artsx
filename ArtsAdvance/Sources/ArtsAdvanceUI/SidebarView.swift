@@ -21,6 +21,7 @@ struct SidebarView: View {
             PointListSection(store: store)
             BottomButtons(store: store)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
@@ -41,7 +42,7 @@ struct SiteHeaderSection: View {
             if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
             if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -119,39 +120,45 @@ struct RoverListSection: View {
 struct RoverRowView: View {
     let row: RoverRowModel
     var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            Text(row.roverNo)
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: true)
-            Text(row.solutionText)
-                .font(.caption2.weight(.bold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: true)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(row.tone.color.opacity(0.28), in: Capsule())
-            VStack(alignment: .leading, spacing: 0) {
-                Text(row.correctionText).font(.caption2).lineLimit(1)
-                HStack(spacing: 4) {
-                    Text(row.progressText).font(.caption2).lineLimit(1)
-                    if let b = row.batteryText { Text(b).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                }
-                if let s = row.silentText {
-                    Text(s)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("rover-silent-\(row.roverNo)")
-                }
+        // 11インチ横の細い左欄では、1行に詰めると「1/3 点…」のように途中で切れる。
+        // 幅は広げず、番号の下に補正・進み・電池を折り返して全文を出す。
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(row.roverNo)
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: true)
+                Text(row.solutionText)
+                    .font(.caption2.weight(.bold))
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(row.tone.color.opacity(0.28), in: Capsule())
+                Spacer(minLength: 0)
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            Text(statusLine)
+                .font(.caption2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(row.progressText)
+                .font(.caption2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let s = row.silentText {
+                Text(s)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("rover-silent-\(row.roverNo)")
+            }
         }
         .opacity(row.tone == .gray ? 0.6 : 1)
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
         .background(row.isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("rover-row-\(row.roverNo)")
+    }
+
+    private var statusLine: String {
+        if let b = row.batteryText { return "\(row.correctionText)  \(b)" }
+        return row.correctionText
     }
 }
 
@@ -203,7 +210,7 @@ struct PointListSection: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .frame(maxHeight: 132)
+            .frame(height: 96)
         }
     }
 }
@@ -214,7 +221,7 @@ struct BottomButtons: View {
 
     var body: some View {
         let _ = vm.track()
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 CommandButton(title: "参加 QR") { store.show(.joinQR) }
                 CommandButton(title: "接続状況") { store.show(.devices) }
@@ -229,7 +236,7 @@ struct BottomButtons: View {
             }
             CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
         }
-        .padding(6)
+        .padding(4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial)
     }
