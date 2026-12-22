@@ -146,7 +146,9 @@ public enum ReceiverCatalog {
 
     private static let drogger = "ビズステーション（Drogger）"
 
-    public static let models: [ReceiverModel] = unregistered + registered(ReceiverRegistry.table)
+    static let bundledModels: [ReceiverModel] = unregistered + registered(ReceiverRegistry.table)
+
+    public static var models: [ReceiverModel] { ReceiverLibrary.shared.database.models }
 
     /// この端末でつなげる機種。
     public static var connectable: [ReceiverModel] { models.filter(\.profile.connectable) }
