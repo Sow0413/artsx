@@ -226,10 +226,12 @@ struct MeasureLogView: View {
                 #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                 if let session = field.rtkSession {
                     RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                        if billing.gate.allows(.ntripRTK) {
-                            field.openRTK()
-                        } else {
-                            showsPaywall = true
+                        Task {
+                            if await billing.confirmAccess(to: .ntripRTK) {
+                                field.openRTK()
+                            } else {
+                                showsPaywall = true
+                            }
                         }
                     }
                 }
@@ -259,7 +261,15 @@ struct MeasureLogView: View {
                 .font(SurveyType(15, .semibold))
                 .foregroundStyle(field.gnssState == .reconnecting ? SurveyColor.amber : SurveyColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: field.scanGNSS) {
+            Button {
+                Task {
+                    if await billing.confirmAccess(to: .externalReceiver) {
+                        field.scanGNSS()
+                    } else {
+                        showsPaywall = true
+                    }
+                }
+            } label: {
                 Text("近くの GNSS を探す")
                     .font(SurveyType(16, .heavy))
                     .frame(maxWidth: .infinity, minHeight: OutdoorContrast.primaryPoints)
@@ -268,9 +278,16 @@ struct MeasureLogView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("gnss-scan")
             ForEach(field.gnssChoices.prefix(8)) { choice in
                 Button {
-                    field.chooseGNSS(choice.id)
+                    Task {
+                        if await billing.confirmAccess(to: .externalReceiver) {
+                            field.chooseGNSS(choice.id)
+                        } else {
+                            showsPaywall = true
+                        }
+                    }
                 } label: {
                     Text(choice.name)
                         .font(SurveyType(16, .heavy))

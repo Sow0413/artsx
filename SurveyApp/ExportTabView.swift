@@ -86,10 +86,12 @@ struct ExportTabView: View {
 
     private func stepTile(order: Int?, title: String, systemImage: String, page: DeliverPage, status: String, locked: Bool, later: Bool) -> some View {
         Button {
-            if let feature = paidFeature(for: page), !billing.gate.allows(feature) {
-                showsPaywall = true
-            } else {
-                deliverPath.append(page)
+            Task {
+                if let feature = paidFeature(for: page), !(await billing.confirmAccess(to: feature)) {
+                    showsPaywall = true
+                } else {
+                    deliverPath.append(page)
+                }
             }
         } label: {
             HStack(alignment: .center, spacing: 12) {
@@ -212,10 +214,12 @@ struct ExportTabView: View {
                     !SurveyBuild.basicMode || format == .csv || format == .sima
                 }) { format in
                     Button {
-                        if format == .sima, !billing.gate.allows(.sima) {
-                            showsPaywall = true
-                        } else {
-                            field.exportDelivery(format)
+                        Task {
+                            if format == .sima, !(await billing.confirmAccess(to: .sima)) {
+                                showsPaywall = true
+                            } else {
+                                field.exportDelivery(format)
+                            }
                         }
                     } label: {
                         Text(format.label)

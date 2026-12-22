@@ -7,7 +7,9 @@ import PhotosUI
 
 struct DisasterSheet: View {
     @ObservedObject var field: FieldModel
+    @EnvironmentObject private var billing: BillingController
     @Environment(\.dismiss) private var dismiss
+    @State private var showsPaywall = false
     @State private var kind: DisasterKind = .roadCut
     @State private var length = ""
     @State private var width = ""
@@ -41,6 +43,9 @@ struct DisasterSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("閉じる") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showsPaywall) {
+                PaywallView()
             }
         }
     }
@@ -92,7 +97,13 @@ struct DisasterSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button("P510へまとめて送る") {
-                field.flushDisasterNow()
+                Task {
+                    if await billing.confirmAccess(to: .server) {
+                        field.flushDisasterNow()
+                    } else {
+                        showsPaywall = true
+                    }
+                }
             }
             .buttonStyle(DisasterButtonStyle(fill: SurveyColor.blue))
             Text("Starlink など衛星回線は、P510 まで届く経路の一つです。届いたときだけ送ります。")

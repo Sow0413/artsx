@@ -12,9 +12,9 @@
 1. プランは 3 つ。無料 / Standard（`artsx_standard`、¥2,980/月）/ Advance（`artsx_advance`、¥7,980/月）。両方とも同じサブスクリプショングループに入り、14 日間の無料体験（`P2W`）が付く。Advance は Standard の機能をすべて含む（`SubscriptionPlan.rank`、`PaywallCopy.advanceIncludesStandard`「Standard のすべてを含みます。」）。
 2. 機能の枠は `PaidFeature.tier` で決まる。無料 4 機能、Standard 7 機能、Advance は現状 **`commander`（iPad 司令塔）の 1 機能だけ**。
 3. 新提案の 3 機能（RTK 基準点管理とリアルタイム位置表示の精度向上、複数端末の接続状況一覧、iPad→iPhone スナップショット共有）は、main には**まだ無い**。本書では 3 つとも Advance 限定とし、`PaidFeature` に `tier == .advance` の項目として足す方針を示す。
-4. 依頼にある `PaywallGate` という名前の型は、リポジトリには無い。実際の関門は `EntitlementController`（アプリ側では `BillingController.gate`）で、iPad 司令塔だけは `CommandTowerAccess` が別に判定する。
-5. いちばん大きい現状の食い違いは次のとおり。`enforced = true` で、権利票の署名検証（`Ed25519TicketVerifier` の公開鍵が空）と座席同期（`UnconfiguredSeatSync`）がまだつながっていない。このため **Standard の有料機能は、購入しても権利票が入るまで開かない**。一方、**iPad 司令塔だけは StoreKit 2 の `artsx_advance` 購読があれば開く**。新機能を足すときは、この非対称をどう扱うかを先に決める必要がある。
-6. 端末間の連携は、同じ Apple ID の iPhone / iPad なら StoreKit 2 の `Transaction.currentEntitlements` で購読状態がそろう。ただし、これは**司令塔の判定にしか使われていない**。Android（Google Play Billing）のコードはこのリポジトリに無く、ストアをまたぐ連携は、サーバーの権利票（`store` 欄に `app_store` / `play`）と座席の仕組みで行う設計になっているが、まだつながっていない。
+4. 依頼にある `PaywallGate` という名前の型は、リポジトリには無い。実際の関門は `EntitlementController`（アプリ側では `BillingController.gate`）と、権利票が未接続のあいだの StoreKit 控えを見る `PaidFeatureAccess`。iPad 司令塔は `CommandTowerAccess` が同じ規則で判定する。
+5. `enforced = true` のまま、権利票の署名検証（`Ed25519TicketVerifier` の公開鍵が空）と座席同期（`UnconfiguredSeatSync`）がまだつながっていないあいだは、検証済みの StoreKit 2 購読で枠どおりに開ける。Standard は Standard の有料機能、Advance は Standard と司令塔。権利票の検証鍵と座席同期が揃ったあとは、権利票だけが有料機能を開ける。
+6. 端末間の連携は、同じ Apple ID の iPhone / iPad なら StoreKit 2 の `Transaction.currentEntitlements` で購読状態がそろう。起動と前面復帰でもこれを読み直す。Android（Google Play Billing）のコードはこのリポジトリに無く、ストアをまたぐ連携は、サーバーの権利票（`store` 欄に `app_store` / `play`）と座席の仕組みで行う設計になっているが、まだつながっていない。
 
 ---
 
@@ -62,13 +62,13 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 
 | `PaidFeature` | rawValue | 画面上の名前 | 主な入口（ロックの確認箇所） |
 | --- | --- | --- | --- |
-| `.externalReceiver` | `external_receiver` | 外部受信機 | カタログ上の区分のみ（画面での個別の確認は見当たらない） |
+| `.externalReceiver` | `external_receiver` | 外部受信機 | 「測る」の「近くの GNSS を探す」と受信機の選択、RTK 画面の「接続」 |
 | `.ntripRTK` | `ntrip_rtk` | NTRIP / RTK | `MapTabView` の `openPaid(.ntripRTK)`、`MeasureLogView` の `RTKEntryButton` |
 | `.drawingsOverlay` | `drawings_overlay` | 図面の重ね | `MapTabView.openDrawing`、「出す」の図面・縮尺（`ExportTabView.paidFeature(for:)`） |
 | `.localization` | `localization` | ローカライズ | 「出す」のローカライズ |
 | `.cadStakeout` | `cad_stakeout` | CAD 測設 | `MapTabView` の `openPaid(.cadStakeout)`、「出す」の CAD・座標 |
 | `.sima` | `sima` | SIMA | `ExportTabView` の書き出し、`BasicDesk` の SIMA |
-| `.server` | `server` | サーバー機能 | カタログ上の区分のみ（画面での個別の確認は見当たらない） |
+| `.server` | `server` | サーバー機能 | 災害派遣の「P510へまとめて送る」。iPhone の接続・QR 画面は未マージの PR #20 |
 
 `.storekit` の Standard の説明文も同じ範囲を書いている。「外部受信機、NTRIP/RTK、図面の重ね、ローカライズ、CAD測設、SIMA、サーバー。購入1件につき同時に使える端末は1台。14日間の無料体験。」
 
@@ -122,7 +122,7 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 | 機能 | 無料 | Standard | Advance | main の状態 |
 | --- | --- | --- | --- | --- |
 | 端末の GNSS、地図・位置・精度、座標簿の閲覧、CSV・バックアップ | ○ | ○ | ○ | 実装済 |
-| 外部受信機、NTRIP / RTK、図面の重ね、ローカライズ、CAD 測設、SIMA、サーバー機能 | — | ○ | ○ | 実装済（ロックの確認は一部の入口のみ） |
+| 外部受信機、NTRIP / RTK、図面の重ね、ローカライズ、CAD 測設、SIMA、サーバー機能 | — | ○ | ○ | 実装済（入口で `BillingController.allows` を確認） |
 | 単独端末での基準点検証 | 2.3 のとおり Standard の範囲 | ○ | ○ | 実装済 |
 | iPad 司令塔（`commander`） | — | — | ○（iPad のみ） | 実装済（合成の現場のみ） |
 | RTK 基準点管理とリアルタイム位置表示の精度向上 | — | — | ○ | 未実装 |
@@ -162,17 +162,18 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 - 座席同期: `SeatSyncing` / `UnconfiguredSeatSync`。`refreshTicket()` は常に `.notConfigured` になり、「座席の同期は、サーバー仕様が決まってから接続します。」と出る。
 - 時計: `ServerClockGuard`。端末の時計が戻ったときはロックせず、`refreshRequired` だけを立てる。
 
-**`CommandTowerAccess.allows(enforced:ticketAllowsCommander:storePlan:)`**
+**`PaidFeatureAccess.allows` / `CommandTowerAccess.allows`**
 
-- `enforced == false` なら true。
-- `ticketAllowsCommander`（= `gate.allows(.commander)`）なら true。
-- それ以外は `storePlan == .advance` のときだけ true。
-- 試験 `EntitlementTests.testCommandTowerOpensForAdvanceStoreKitWhenTicketsAreNotReady` が、Standard・free・購読なしでは開かないことを確かめている。
+- 無料の枠、または `enforced == false` なら true。
+- 権利票がその機能を許すなら true。
+- 権利票の検証鍵と座席同期がまだ揃っていないときだけ、検証済みの `storePlan` が枠に含めば true。Standard の購読は Standard 機能、Advance の購読は Standard と `commander`。
+- 権利票が繋がったあとは、StoreKit の購読だけでは開けない。
+- 試験 `EntitlementTests.testStoreKitFallbackUnlocksByTierWhenTicketsAreNotReady` と `testCommandTowerOpensForAdvanceStoreKitWhenTicketsAreNotReady` が、この分かれ方を確かめている。
 
 **StoreKit 2 側 `BillingController.storePlan`**
 
 - `Transaction.currentEntitlements` を読み、検証済み・取り消されていない・期限前の取引のうち、いちばん高いプランを入れる。
-- コメントのとおり「有料機能を開けるかは権利票側。ここでの購読表示は、Apple ID の状態を見せるだけ」。例外は司令塔だけ。
+- 権利票が未接続のあいだは、この購読が `PaidFeatureAccess` の控えになる。権利票が繋がったあとは、表示用のまま権利票が本線になる。
 - 購入は `product.purchase(options: [.appAccountToken(appAccountToken)])`。`appAccountToken` はインストールごとの UUID（`InstallTokenStore`、キーチェーン `jp.oshiro.survey.entitlement`、`ThisDeviceOnly`）。
 - 復元は `AppStore.sync()`、管理は `AppStore.showManageSubscriptions(in:)`。
 
@@ -180,11 +181,11 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 
 | 対象 | 購入後に開くか（権利票がつながっていない現状） | 理由 |
 | --- | --- | --- |
-| Standard の有料機能 | **開かない** | `allows` は権利票だけで判定する。購入後の表示は「購入を受け付けました。権利票の検証ができるまで、有料機能は開きません。」 |
-| iPad 司令塔 | **開く**（`artsx_advance` の購読があれば） | `CommandTowerAccess` が `storePlan == .advance` を許す |
-| ロックの確認が無い入口 | — | `.externalReceiver` と `.server` は、画面で `gate.allows` を呼んでいる箇所が見当たらない |
+| Standard の有料機能 | **開く**（権利票が未接続で、検証済みの Standard / Advance 購読があるとき） | `PaidFeatureAccess` が StoreKit を控えにする |
+| iPad 司令塔 | **開く**（`artsx_advance` の購読があれば） | `CommandTowerAccess` が同じ控えを使う |
+| ロックの確認 | 外部受信機、NTRIP、図面、SIMA、P510 送信 | 入口で `BillingController.confirmAccess` を呼ぶ |
 
-このため、いま TestFlight / Sandbox で Advance を買った iPad は司令塔を開けるが、Standard の RTK などは開けない。新機能を足す前に、Standard 側も司令塔と同じく StoreKit の購読で開けるようにするか、権利票の接続を先に済ませるかを決める必要がある【要判断】。
+権利票の検証鍵と座席同期が揃ったあとは、StoreKit の購読だけでは開かない。
 
 ### 4.3 Advance 限定機能を安全に守るための拡張方針【未実装】
 
@@ -225,8 +226,8 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 ### 5.2 iPhone と iPad（同じ Apple ID）【一部実装済】
 
 - StoreKit 2 は、同じ Apple ID の端末どうしで `Transaction.currentEntitlements` をそろえる。`BillingController.refreshStorePlan()` がこれを読むので、iPhone で買った Advance は iPad の `storePlan` にも出る【実装済】。
-- ただし `storePlan` を使うのは、ペイウォールの「この Apple ID の購読」の表示と、`CommandTowerAccess` だけ。Standard の機能の判定には使われない（4.2）。
-- 起動時にはストアへ問い合わせない（署名なしの UI 試験でサインインを出さないため）。読み込みは、ペイウォールを開いたとき（`PaywallView` の `.task` → `activate()`）と、iPad で司令塔を開こうとしたとき（`openCommandTower()`）だけ。`Transaction.updates` の監視も、このとき初めて始まる。そのため、起動しただけでは別端末での購入や解約が反映されないことがある。
+- `storePlan` は、ペイウォールの表示と、権利票が未接続のあいだの `PaidFeatureAccess` に使う。
+- 起動と前面復帰で `Transaction.currentEntitlements` を読み、`Transaction.updates` の監視も始める。商品一覧の取得は、ペイウォールを開いたときと司令塔を開こうとしたとき。署名なしの UI 試験（`-surveyUITest`）ではストアへ聞かない。
 - `appAccountToken` はインストールごとで、`ThisDeviceOnly` のため iCloud キーチェーンでも同期されない。iPhone と iPad は別の token を持つ。座席を端末に結びつけるサーバー側では、同じ契約者の別端末として扱う必要がある。
 - 「同時に 1 台」の決まりを端末どうしで守る仕組み（座席の取り合い）は、`SeatSyncing` がまだつながっていないので動いていない。
 
@@ -281,11 +282,11 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 ## 6. 見つかった実装上の差（まとめ）
 
 1. `PaywallGate` という型は無い。関門は `EntitlementController` と `CommandTowerAccess`。
-2. 権利票の検証鍵が空で、座席同期も未接続。`enforced = true` なので、**Standard の有料機能は購入しても開かない**。
-3. iPad 司令塔だけは StoreKit 2 の `artsx_advance` で開く。Standard と Advance で判定のしかたがそろっていない。
+2. 権利票の検証鍵が空で、座席同期も未接続。このあいだは StoreKit 2 の購読で枠どおりに開ける。
+3. Standard と Advance は、同じ `PaidFeatureAccess` で判定する。
 4. `PaidFeature` の Advance は `commander` だけ。新しい 3 機能の項目はまだ無い。
-5. `.externalReceiver` と `.server` は、画面でロックを確かめている箇所が見当たらない。
-6. 起動時にはストアへ問い合わせず、`Transaction.updates` の監視もペイウォールか司令塔を開くまで始まらない。
+5. `.externalReceiver` は GNSS 探索と RTK 接続、`.server` は P510 送信でロックを確かめる。iPhone の接続・QR は PR #20 待ち。
+6. 起動と前面復帰で StoreKit の購読を読み直す。
 7. `appAccountToken` はインストールごとで、端末どうしで共有されない。
 8. Android / Google Play Billing のコードはこのリポジトリに無い。
 9. 司令塔は合成の現場だけで、本番のサーバーにはつながっていない。
@@ -294,7 +295,7 @@ PR #19 の説明にもあるとおり、Standard と Advance を同じグルー�
 
 ## 7. captain に決めていただきたいこと
 
-1. 権利票がつながるまでのあいだ、Standard の機能も StoreKit の購読で開けるようにするか（4.2）。
+1. 権利票がつながるまでのあいだ、Standard の機能も StoreKit の購読で開ける、という扱いで実装した（4.2）。
 2. 新しい 3 機能を Advance 限定とすることでよいか。とくに、スナップショットを受け取る iPhone 子機に Advance を求めるか（3.4）。
 3. 権利票の方式を、main の Ed25519 署名つき権利票と、PR #20 の署名なしの利用券のどちらにそろえるか（5.4）。
 4. 基準点管理と位置表示の「精度向上」の数値目標（3.2）。

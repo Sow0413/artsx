@@ -1,7 +1,8 @@
 import Foundation
 
-/// 有料機能を開けるかの入口。
-/// v1 の既定は `enforced = true`。Standard / Advance は権利票が無いと開かない。
+/// 有料機能を開けるかの入口。判定は権利票だけを見る。
+/// v1 の既定は `enforced = true`。権利票が無い有料機能は、ここでは開かない。
+/// 権利票がまだ繋がっていないあいだの StoreKit 控えは `PaidFeatureAccess` が見る。
 /// 画面試験の Debug ビルドだけ、起動引数でロックを外す。
 /// 時計が戻ったときはロックせず、`refreshRequired` だけ立てる。
 public final class EntitlementController {

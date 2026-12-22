@@ -332,11 +332,13 @@ struct MapTabView: View {
         }
     }
 
-    private func openPaid(_ feature: PaidFeature, action: () -> Void) {
-        if billing.gate.allows(feature) {
-            action()
-        } else {
-            showsPaywall = true
+    private func openPaid(_ feature: PaidFeature, action: @escaping () -> Void) {
+        Task {
+            if await billing.confirmAccess(to: feature) {
+                action()
+            } else {
+                showsPaywall = true
+            }
         }
     }
 
@@ -811,10 +813,12 @@ struct MapLoadMenu: View {
             }
             if ProcessInfo.processInfo.arguments.contains("-surveyUITest"), !field.drawing.mapPaths.isEmpty {
                 Button("図面の頂点") {
-                    if billing.gate.allows(.cadStakeout) {
-                        field.snapDrawingVertex()
-                    } else {
-                        showsPaywall = true
+                    Task {
+                        if await billing.confirmAccess(to: .cadStakeout) {
+                            field.snapDrawingVertex()
+                        } else {
+                            showsPaywall = true
+                        }
                     }
                 }
                 .accessibilityIdentifier("cad-tap-vertex")
@@ -833,11 +837,13 @@ struct MapLoadMenu: View {
         }
     }
 
-    private func openDrawing(_ action: () -> Void) {
-        if billing.gate.allows(.drawingsOverlay) {
-            action()
-        } else {
-            showsPaywall = true
+    private func openDrawing(_ action: @escaping () -> Void) {
+        Task {
+            if await billing.confirmAccess(to: .drawingsOverlay) {
+                action()
+            } else {
+                showsPaywall = true
+            }
         }
     }
 }
