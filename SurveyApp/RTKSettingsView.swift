@@ -44,6 +44,10 @@ struct RTKSettingsView: View {
                     labeled("NTRIP", session.ntripLine, id: "ntrip-status")
                 }
 
+                if session.receiverModel.profile.searchesPort, session.mode == .rtk, !session.deviceConnected {
+                    NearbyReceiverSection(session: session)
+                }
+
                 Section {
                     if session.mode == .rtk {
                         Button(role: .destructive) {
@@ -131,6 +135,7 @@ struct RTKSettingsView: View {
                     Text("NTRIP")
                 }
 
+                ReceiverAbilitySection(session: session)
 
                 if !session.ntripLine.isEmpty, session.ntripLine != "未接続", session.ntripLine != "認証中", !session.ntripLine.hasPrefix("補正受信中"), !session.ntripLine.hasPrefix("NTRIP 接続") {
                     Section {

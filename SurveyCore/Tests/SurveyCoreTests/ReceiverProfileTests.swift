@@ -28,7 +28,7 @@ final class ReceiverProfileTests: XCTestCase {
     func testOnlyKnownPortsAreConnectable() {
         XCTAssertEqual(
             Set(ReceiverCatalog.connectable.map(\.name)),
-            ["ViDoc", "RWS", "DG-PRO1RWS", "RZS.D"]
+            ["ViDoc", "その他（標準NMEA）", "RWS", "DG-PRO1RWS", "RZS.D"]
         )
     }
 
