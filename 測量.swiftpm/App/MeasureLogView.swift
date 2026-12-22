@@ -244,7 +244,7 @@ struct MeasureLogView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .accessibilityIdentifier("rtk-status")
-                Text("ViDoc \(session.vidocLine)")
+                Text("\(session.receiverModel.name) \(session.vidocLine)")
                     .font(SurveyType(15, .heavy))
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -309,7 +309,7 @@ struct MeasureLogView: View {
         case .clas: quality = "CLAS"
         case .standalone, .none: quality = "単独"
         }
-        let place = session.mode == .rtk ? "ViDoc" : "iPhone"
+        let place = session.mode == .rtk ? session.receiverModel.name : "iPhone"
         return session.message.isEmpty ? "\(place) \(quality)" : "\(place) \(quality) \(session.message)"
     }
     #endif
