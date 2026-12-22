@@ -68,6 +68,9 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
 
     public var connectable: Bool { gatt != nil || searchesPort }
 
+    /// 補正の送り方が確認できている機種だけ送る。口を探す機種は、見つけた口に従う。
+    public var sendsCorrections: Bool { searchesPort || handshake == .viDoc }
+
     /// 補正を受信機へ送れるか。`port` は、つないだあとに分かった結果。
     public func correctionLine(port: Bool? = nil) -> String {
         if searchesPort {
@@ -78,7 +81,7 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
             }
         }
         guard gatt != nil else { return "不明" }
-        return fieldVerified ? "送れる" : "送る口あり（実機未確認）"
+        return sendsCorrections ? "送れる" : "このアプリからは送れない（送り方が未確認）"
     }
 
     /// 生データを残せるか。残せない機種は後処理もできない。

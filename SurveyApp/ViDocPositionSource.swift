@@ -254,6 +254,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     /// NTRIPClient から RTCM3 を注入する。180 バイト以下に切り、12 ms 以上あけて FFF2 へ書く。
     public func injectRTCM(_ data: Data) {
         queue.async {
+            guard self.profile.sendsCorrections else { return }
             // 書ける口の無い機器の分はためない。つながったときに古い補正を送らない。
             if self.profile.searchesPort, self.writeChar == nil { return }
             self.outbound.corrections.append(data, at: Date().timeIntervalSinceReferenceDate)
