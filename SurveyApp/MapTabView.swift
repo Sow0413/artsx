@@ -16,6 +16,8 @@ struct MapTabView: View {
     @Binding var showsDrawingImport: Bool
     var onOpenCommandTower: (() -> Void)? = nil
     @State private var chromeHeight: CGFloat = 0
+    /// 地図の測点名の一覧は押した時だけ開く（常に出すと地図を隠す。2026-12-21 captain）。
+    @State private var showsSiteNames = false
     @State private var showsPaywall = false
 
     var body: some View {
@@ -135,7 +137,8 @@ struct MapTabView: View {
                     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                     if let session = field.rtkSession {
                         RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                            openPaid(.ntripRTK) { field.openRTK() }
+                            // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う（2026-12-21）。
+                            field.openRTK()
                         }
                     }
                     #endif
@@ -564,16 +567,46 @@ struct MapTabView: View {
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                AttributionLabel()
                 Spacer(minLength: 8)
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
             }
             if SurveyBuild.basicMode {
-                Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
-                    .font(SurveyType(16, .heavy))
-                    .accessibilityIdentifier("site-name")
+                HStack(spacing: 10) {
+                    Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("site-name")
+                    if !field.mapMarks().isEmpty {
+                        // 測点名の一覧は地図に出し続けず、押した時だけ別の画面で開く（2026-12-21 captain）。
+                        Button("測点名を見る") { showsSiteNames = true }
+                            .font(SurveyType(14, .heavy))
+                            .accessibilityValue(field.siteReadout)
+                            .accessibilityIdentifier("site-readout-toggle")
+                            .sheet(isPresented: $showsSiteNames) {
+                                NavigationStack {
+                                    ScrollView {
+                                        Text(field.siteReadout)
+                                            .font(SurveyType(16, .heavy))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding()
+                                            .textSelection(.enabled)
+                                            .accessibilityIdentifier("site-readout")
+                                    }
+                                    .navigationTitle("測点名")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar {
+                                        ToolbarItem(placement: .confirmationAction) {
+                                            Button("閉じる") { showsSiteNames = false }
+                                                .accessibilityIdentifier("site-readout-close")
+                                        }
+                                    }
+                                }
+                                .presentationDetents([.medium, .large])
+                            }
+                    }
+                    Spacer(minLength: 0)
+                }
                 if !field.bookZoneChoices.isEmpty {
                     HStack {
                         ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
@@ -605,15 +638,11 @@ struct MapTabView: View {
                     }
                     .font(SurveyType(15, .heavy))
                 }
-                Text(field.drawing.placementReadout ?? "配置なし")
-                    .font(SurveyType(14, .heavy))
-                    .accessibilityIdentifier("placement-readout")
-                Text(field.siteReadout)
-                    .font(SurveyType(13, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("site-readout")
+                if let placement = field.drawing.placementReadout {
+                    Text(placement)
+                        .font(SurveyType(14, .heavy))
+                        .accessibilityIdentifier("placement-readout")
+                }
             }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
                 Text("\(field.drawing.zone)系")
@@ -629,6 +658,9 @@ struct MapTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("survey-points")
             }
+            // 出典は現在地の枠のすぐ上に右寄せ（2026-12-21 captain）。
+            AttributionLabel()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 12)
     }

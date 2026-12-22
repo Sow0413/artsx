@@ -19,6 +19,8 @@ final class BillingController: ObservableObject {
     @Published private(set) var refreshRequired = false
 
     private let clock: any ServerClockStoring
+    /// アーツXの業務口の名乗り（購入の印と、署名つき取引の送り先）。SurveyApp が起動時に結ぶ。
+    weak var account: ArtsAccountModel?
     private let seatSync: any SeatSyncing
     private var updatesTask: Task<Void, Never>?
 
@@ -119,8 +121,17 @@ final class BillingController: ObservableObject {
         }
         isBusy = true
         defer { isBusy = false }
+        // 購入の印はサーバーの契約者の印（2026-12-20）。取れない時は買わせない（印の違う購入は席に結べない）。
+        var token = appAccountToken
+        if let account, ArtsAccountModel.networkAllowed {
+            guard let serverToken = await account.appleAccountToken() else {
+                statusMessage = "サーバーにつながりません。電波の良い所でもう一度お試しください。"
+                return
+            }
+            token = serverToken
+        }
         do {
-            let result = try await product.purchase(options: [.appAccountToken(appAccountToken)])
+            let result = try await product.purchase(options: [.appAccountToken(token)])
             switch result {
             case .success(let verification):
                 await handle(verification)
@@ -147,6 +158,14 @@ final class BillingController: ObservableObject {
             try await AppStore.sync()
             await refreshStorePlan()
             statusMessage = copy.restored
+            // 機種変更: 前の端末の席をこの端末へ移す（30日に3回まで・サーバーが数える）。
+            for await result in StoreKit.Transaction.currentEntitlements {
+                guard case .verified(let transaction) = result, transaction.revocationDate == nil,
+                      SubscriptionPlan(productID: transaction.productID) != nil else { continue }
+                if let reply = await account?.sendPurchase(jws: result.jwsRepresentation, moveIfElsewhere: true), !reply.ok {
+                    statusMessage = ArtsAccount.message(reply)
+                }
+            }
         } catch {
             statusMessage = copy.restoreFailed
         }
@@ -217,6 +236,10 @@ final class BillingController: ObservableObject {
 
     private func handle(_ result: VerificationResult<StoreKit.Transaction>) async {
         guard case .verified(let transaction) = result else { return }
+        // 署名つき取引をサーバーへ。Apple の署名と印をサーバーが確かめて、この端末に席を付ける。
+        if SubscriptionPlan(productID: transaction.productID) != nil, let account {
+            await account.sendPurchase(jws: result.jwsRepresentation, moveIfElsewhere: false)
+        }
         await transaction.finish()
         await refreshStorePlan()
     }

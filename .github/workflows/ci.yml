@@ -9,10 +9,19 @@ on:
         description: Archive and upload to TestFlight
         type: boolean
         default: false
+      asc_action:
+        description: "App Store 審査: status(読むだけ) / submit(ビルドを差し替えて審査に出す)"
+        type: string
+        default: ""
+      asc_build:
+        description: "submit で使う TestFlight のビルド番号"
+        type: string
+        default: ""
 
 jobs:
   surveycore-linux:
     name: SurveyCore tests (Linux)
+    if: ${{ !inputs.asc_action }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +52,7 @@ jobs:
 
   ios-build:
     name: Unsigned iOS build (macOS)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +94,7 @@ jobs:
 
   ios-ui:
     name: iOS UI (simulator)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -238,6 +249,7 @@ jobs:
 
   ipad-ui:
     name: iPad UI (simulator)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     timeout-minutes: 70
     steps:
@@ -375,8 +387,12 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building || status=1
+              test-without-building 2>&1 | tee "build/ipad-${label}.log"
+            [ "${PIPESTATUS[0]}" = 0 ] || status=1
             echo "::endgroup::"
+            # ログはリポジトリ管理者しか読めないので、落ちた理由を注記に出す。
+            grep -E "error: |Test Case .* failed|Failing tests:|Assertion|Multiple matching" "build/ipad-${label}.log" \
+              | head -12 | sed -e "s/^/::error title=iPad ${label}::/" || true
           }
           run_one large "${{ steps.sims.outputs.large_id }}"
           run_one small "${{ steps.sims.outputs.small_id }}"
@@ -422,7 +438,7 @@ jobs:
 
   testflight:
     name: TestFlight upload
-    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight && !inputs.asc_action
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -549,3 +565,30 @@ jobs:
             -authenticationKeyPath "$key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+  asc-review:
+    name: App Store review (${{ inputs.asc_action }})
+    if: github.event_name == 'workflow_dispatch' && inputs.asc_action != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read or submit the App Store review
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+          ASC_ACTION: ${{ inputs.asc_action }}
+          ASC_BUILD: ${{ inputs.asc_build }}
+        run: |
+          set -euo pipefail
+          pip install --quiet pyjwt cryptography
+          if [ "${ASC_ACTION}" = "submit" ]; then
+            python3 scripts/asc_review.py submit "${ASC_BUILD}" scripts/asc_review_notes.txt
+          elif [ "${ASC_ACTION}" = "subs" ]; then
+            python3 scripts/asc_review.py subs
+          elif [ "${ASC_ACTION}" = "urls" ]; then
+            python3 scripts/asc_review.py urls
+          else
+            python3 scripts/asc_review.py status
+          fi

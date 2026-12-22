@@ -7,7 +7,16 @@ import UIKit
 @main
 struct SurveyApp: App {
     private let environment = AppEnvironment.live()
-    @StateObject private var billing = BillingController()
+    @StateObject private var billing: BillingController
+    @StateObject private var account: ArtsAccountModel
+
+    init() {
+        let billing = BillingController()
+        let account = ArtsAccountModel(gate: billing.gate)
+        billing.account = account
+        _billing = StateObject(wrappedValue: billing)
+        _account = StateObject(wrappedValue: account)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -20,6 +29,8 @@ struct SurveyApp: App {
                 siteDirectory: environment.site
             )
             .environmentObject(billing)
+            .environmentObject(account)
+            .task { await account.start() }
         }
     }
 }
