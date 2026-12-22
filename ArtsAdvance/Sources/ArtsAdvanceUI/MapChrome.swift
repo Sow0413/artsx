@@ -179,7 +179,8 @@ extension EnvironmentValues {
     }
 }
 
-/// 合成プレビューの平面。測量の投影ではない。緯度経度は 0 付近の仮の数。
+/// 以前の合成プレビュー用。測量の投影ではない。司令塔の地図は `SitePlane` を使う。
+@available(*, deprecated, message: "測量の投影ではない。SitePlane を使う。")
 public enum PreviewMapProjection {
     public static let metersPerDegree: Double = 10_000
     public static func meters(latitude: Double, longitude: Double) -> (northing: Double, easting: Double) {

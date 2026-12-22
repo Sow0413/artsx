@@ -1,4 +1,5 @@
 import Foundation
+import SurveyCore
 
 /// 右に出す物（左や中で選んだ物で変わる）。何も選んでいなければ採否の列。
 public enum DetailTarget: Equatable, Sendable {
@@ -11,6 +12,10 @@ public enum DetailTarget: Equatable, Sendable {
     case closeSite
     /// 複数端末の接続状況一覧（機能2）。
     case devices
+    /// 基準点の一覧（機能1）。
+    case controlPoints
+    /// 基準点1点。値は `ControlPoint.id`。
+    case controlPoint(String)
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -28,6 +33,7 @@ public final class AdvanceStore {
     public let joinQR: JoinQRStore
     public let login: SurveyorLoginStore
     public let site: SiteLifecycleStore
+    public let controls: ControlPointStore
 
     public private(set) var board: BoardState?
     public private(set) var boardError: String?
@@ -42,7 +48,8 @@ public final class AdvanceStore {
     public private(set) var schedule = PollSchedule()
 
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
-                plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil) {
+                plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
+                controlPoints: [ControlPoint] = []) {
         self.commander = commander; self.clock = clock
         requests = RequestsStore(commander: commander)
         points = PointListStore(plan: plan, observations: observations)
@@ -51,10 +58,12 @@ public final class AdvanceStore {
         joinQR = JoinQRStore(commander: commander, clock: clock)
         login = SurveyorLoginStore(commander: commander, clock: clock)
         site = SiteLifecycleStore(commander: commander)
+        controls = ControlPointStore()
         assignment.setPlan(plan)
+        if !controlPoints.isEmpty { controls.replace(points: controlPoints, source: "seed") }
         let f: () -> Void = { [weak self] in self?.onChange?() }
         requests.onChange = f; points.onChange = f; assignment.onChange = f; review.onChange = f
-        joinQR.onChange = f; login.onChange = f; site.onChange = f
+        joinQR.onChange = f; login.onChange = f; site.onChange = f; controls.onChange = f
     }
 
     // MARK: 左・中の見え方（ボードから作るだけ）
@@ -62,8 +71,37 @@ public final class AdvanceStore {
         SiteHeaderModel.make(board: board, progress: points.plan.isEmpty ? nil : points.progress, boardError: boardError, lastOK: lastBoardOK, now: clock.now())
     }
     public var roverRows: [RoverRowModel] { board.map { RoverRowModel.rows($0, selected: selectedRover) } ?? [] }
-    public var roverMarks: [RoverMark] { MapMarks.rovers(board) }
+    public var roverMarks: [RoverMark] {
+        MapMarks.rovers(board, now: clock.now(), correction: controls.activeCorrection,
+                        applyCorrection: controls.applyCorrectionToDisplay)
+    }
     public var planMarks: [PlanMark] { MapMarks.plan(points.progress, assignment: assignment.draft) }
+    public var controlMarks: [ControlMark] { MapMarks.controls(controls.points, crs: board?.crs ?? commander.crs) }
+    public var mapOverlay: [MapOverlaySample] {
+        MapOverlay.samples(plan: planMarks, rovers: roverMarks, controls: controlMarks)
+    }
+    public var roverDisplays: [RoverDisplay] {
+        (board?.rovers ?? []).compactMap {
+            RoverDisplayBuilder.make(tile: $0, crs: board?.crs, correction: controls.activeCorrection,
+                                     applyCorrection: controls.applyCorrectionToDisplay, now: clock.now())
+        }
+    }
+    public func roverDisplay(_ roverNo: String) -> RoverDisplay? {
+        roverDisplays.first { $0.roverNo == roverNo }
+    }
+    public var controlRows: [ControlPointRow] {
+        controls.rows(crs: board?.crs ?? commander.crs, now: clock.now())
+    }
+    /// 系が決まらず、子機を平面に置けないとき。
+    public var projectionNotice: String? {
+        let crs = board?.crs ?? commander.crs
+        if SiteCRS.planeZone(crs) == nil {
+            if (board?.rovers.contains { $0.latitude != nil && $0.longitude != nil } ?? false) || !controls.points.isEmpty {
+                return "座標系が平面直角ではないので、子機と基準点は地図に置けません"
+            }
+        }
+        return nil
+    }
     public var selectedTile: RoverTile? { selectedRover.flatMap { r in board?.rovers.first { $0.roverNo == r } } }
     /// 下のボタンの［採否 (n)］。
     public var reviewBadge: Int { review.pendingCount }
@@ -80,7 +118,9 @@ public final class AdvanceStore {
     /// 既にある現場を開き直す（/v1/me の site_id）。
     public func open(siteID: String) async {
         do { try await commander.adoptSite(siteID); site.adopted(siteID); boardError = nil; await assignment.load()
-            _ = try? await commander.loadPack() }   // 版がまだ無い現場もある（無ければ版は見ない）
+            _ = try? await commander.loadPack()    // 版がまだ無い現場もある（無ければ版は見ない）
+            if let files = try? await commander.fetchPackFiles() { controls.loadPackFiles(files) }
+        }
         catch { boardError = advanceMessage(error) }
         schedule.fetchSoon(); await tick()
     }
@@ -124,6 +164,15 @@ public final class AdvanceStore {
         changed()
     }
     public func show(_ d: DetailTarget) { detail = d; changed() }
+    public func selectControlPoint(_ id: String?) {
+        if let point = controls.select(id) { detail = .controlPoint(point.id) }
+        else { detail = .controlPoints }
+        changed()
+    }
+    public func setApplyControlCorrection(_ on: Bool) {
+        controls.applyCorrectionToDisplay = on
+        changed()
+    }
 
     // MARK: 操作（成功したら次の1秒でボードを取り直す）
     public func approve(_ rid: String) async { if await requests.approve(rid) != nil { schedule.fetchSoon() }; changed() }
@@ -143,7 +192,7 @@ public final class AdvanceStore {
     public var closeWarning: String? { site.closeWarning(unreviewed: review.pendingCount) }
     public func closeSite(confirmed: Bool) async -> Bool {
         let ok = await site.close(unreviewed: review.pendingCount, confirmed: confirmed)
-        if ok { joinQR.reset(); detail = .reviewQueue; selectedRover = nil }
+        if ok { joinQR.reset(); detail = .reviewQueue; selectedRover = nil; controls.select(nil) }
         changed(); return ok
     }
 

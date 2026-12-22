@@ -13,10 +13,17 @@ struct DetailView: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 6) {
-            if store.detail != .devices {
-                CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
+            if store.detail != .devices && store.detail != .controlPoints {
+                if case .controlPoint = store.detail {
+                    EmptyView()
+                } else {
+                    HStack(spacing: 6) {
+                        CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
+                        CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
+                    }
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
+                }
             }
             Group {
                 switch store.detail {
@@ -28,6 +35,8 @@ struct DetailView: View {
                 case .createSite: CreateSiteView(store: store.site)
                 case .closeSite: CloseSiteView(store: store)
                 case .devices: DeviceOverviewView(store: store)
+                case .controlPoints: ControlPointListView(store: store)
+                case .controlPoint: ControlPointDetailView(store: store)
                 }
             }
         }
@@ -51,8 +60,23 @@ struct RoverDetailView: View {
                 LabeledContent("R番号", value: t.roverNo)
                 LabeledContent("端末", value: t.deviceID ?? "—")
                 LabeledContent("解", value: t.solution.label)
-                LabeledContent("精度", value: t.horizontalAccuracyMeters.map { String(format: "%.3f m", $0) } ?? "—")
+                LabeledContent("精度", value: store.roverDisplay(roverNo)?.accuracyText ?? (t.horizontalAccuracyMeters.map { String(format: "%.3f m", $0) } ?? "—"))
                 LabeledContent("補正", value: t.correctionLabel)
+                if let d = store.roverDisplay(roverNo) {
+                    LabeledContent("緯度", value: String(format: "%.8f", d.rawLatitude))
+                    LabeledContent("経度", value: String(format: "%.8f", d.rawLongitude))
+                    LabeledContent("X（北）", value: d.rawNorthing.map { String(format: "%.3f", $0) } ?? "系が決まらない")
+                    LabeledContent("Y（東）", value: d.rawEasting.map { String(format: "%.3f", $0) } ?? "系が決まらない")
+                    if d.correctionApplied {
+                        LabeledContent("表示の X", value: d.displayNorthing.map { String(format: "%.3f", $0) } ?? "—")
+                        LabeledContent("表示の Y", value: d.displayEasting.map { String(format: "%.3f", $0) } ?? "—")
+                    }
+                    if let stale = d.staleText { LabeledContent("位置", value: stale) }
+                    if let health = d.healthText { LabeledContent("具合", value: health) }
+                    if let offset = d.correctionOffsetText {
+                        LabeledContent("基準点補正", value: d.correctionApplied ? "\(offset)（表示に適用）" : "\(offset)（未適用）")
+                    }
+                }
                 LabeledContent("最後の受信", value: t.lastReceivedAt ?? "まだ")
                 if t.isGray { LabeledContent("受信なし", value: "\(Int(t.silentSeconds))秒") }
                 LabeledContent("担当", value: t.progressLabel)
