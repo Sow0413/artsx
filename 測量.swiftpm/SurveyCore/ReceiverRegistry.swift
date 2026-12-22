@@ -5,6 +5,15 @@ import Foundation
 ///       https://www.gsi.go.jp/common/000255733.pdf （2級、令和8年1月16日更新）
 /// 登録は性能基準の証明で、アーツX につながることは示さない。つながるかは ReceiverProfile が決める。
 enum ReceiverRegistry {
+    /// 固定局（基準局）専用の機種。測る人が持ち歩く機械ではないので、選ぶ一覧に出さない。
+    /// 区分の根拠は「地理院登録_GNSS受信機一覧_区分つき」。用途が分からない機種は外していない。
+    static let fixedStations: Set<String> = [
+        "gsi-1-253", "gsi-1-237", "gsi-1-222", "gsi-1-217", "gsi-1-213", "gsi-1-202",
+        "gsi-1-195", "gsi-1-184", "gsi-1-179", "gsi-1-172", "gsi-1-131", "gsi-1-130",
+        "gsi-1-109", "gsi-1-108", "gsi-1-100", "gsi-1-99", "gsi-1-70", "gsi-1-64",
+        "gsi-1-63", "gsi-1-60", "gsi-1-51"
+    ]
+
     static let table = """
     1|264|トプコン|HiPer XR
     1|263|トプコン|GRX5

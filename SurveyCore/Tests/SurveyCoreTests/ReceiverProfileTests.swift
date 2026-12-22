@@ -10,10 +10,19 @@ final class ReceiverProfileTests: XCTestCase {
     }
 
     func testRegistryHasEveryRegisteredReceiver() {
-        let registered = ReceiverCatalog.models.filter { !$0.registrations.isEmpty }
+        let registered = ReceiverCatalog.registered(ReceiverRegistry.table)
         XCTAssertEqual(registered.filter { $0.registrations[0].hasPrefix("1級") }.count, 179)
         XCTAssertEqual(registered.filter { $0.registrations[0].hasPrefix("2級") }.count, 13)
         XCTAssertEqual(Set(ReceiverCatalog.models.map(\.id)).count, ReceiverCatalog.models.count)
+    }
+
+    func testFixedStationsAreNotOffered() {
+        let registered = ReceiverCatalog.registered(ReceiverRegistry.table)
+        let offered = Set(ReceiverCatalog.bundledModels.map(\.id))
+        XCTAssertTrue(ReceiverRegistry.fixedStations.isSubset(of: Set(registered.map(\.id))))
+        XCTAssertTrue(offered.isDisjoint(with: ReceiverRegistry.fixedStations))
+        XCTAssertEqual(registered.filter { offered.contains($0.id) }.count, 171)
+        XCTAssertTrue(offered.isSuperset(of: ["vidoc", "allynav-r10", "gsi-1-247"]))
     }
 
     func testOnlyKnownPortsAreConnectable() {

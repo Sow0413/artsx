@@ -147,6 +147,7 @@ public enum ReceiverCatalog {
     private static let drogger = "ビズステーション（Drogger）"
 
     static let bundledModels: [ReceiverModel] = unregistered + registered(ReceiverRegistry.table)
+        .filter { !ReceiverRegistry.fixedStations.contains($0.id) }
 
     public static var models: [ReceiverModel] { ReceiverLibrary.shared.database.models }
 
