@@ -37,6 +37,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     // 機種ごとの口と手順。既定は ViDoc。
     private var model = ReceiverCatalog.viDoc
     private var profile: ReceiverProfile { model.profile }
+    /// サーバーか同梱のプロファイル。接続の口、開始の手順、補正の送り方、書いてよい命令はここから取る。
+    private var driver: ReceiverDriver?
     private var serviceUUID: CBUUID? = CBUUID(string: "FFF0")
     private var notifyUUID: CBUUID? = CBUUID(string: "FFF1")
     private var writeUUID: CBUUID? = CBUUID(string: "FFF2")
@@ -104,10 +106,6 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if let peripheral = self.peripheral { self.central?.cancelPeripheralConnection(peripheral) }
             self.abandonRawCapture()
             self.model = next
-            let gatt = next.profile.gatt
-            self.serviceUUID = gatt.map { CBUUID(string: $0.service) }
-            self.notifyUUID = gatt.map { CBUUID(string: $0.notify) }
-            self.writeUUID = gatt.map { CBUUID(string: $0.write) }
             self.chosenID = nil
             self.clearNearby()
             self.peripheral = nil
@@ -124,9 +122,25 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         }
     }
 
+    /// つなぐ前にだけ読む。接続の途中でサーバーの版が替わっても、手順は変えない。
+    private func loadDriver() {
+        driver = profile.handshake == .viDoc ? ReceiverDriverLibrary.shared.driver(for: profile.id) : nil
+        boot = driver.map { ViDocBoot(script: $0.boot) } ?? ViDocBoot()
+        rtcmSchedule = driver.map { RTCMWriteSchedule(intervalMs: $0.chunkIntervalMs) } ?? RTCMWriteSchedule()
+        let gatt = driver?.gatt ?? profile.gatt
+        serviceUUID = gatt.map { CBUUID(string: $0.service) }
+        notifyUUID = gatt.map { CBUUID(string: $0.notify) }
+        writeUUID = gatt.map { CBUUID(string: $0.write) }
+    }
+
+    /// 機器固有の命令は、プロファイルで確認できているものだけを並べる。
+    private func enqueue(_ frames: [Data]) {
+        for frame in frames where driver?.permits(frame) == true { outbound.enqueueCommand(frame) }
+    }
+
     /// 次の接続を最初の手順から始められる状態に戻す。
     private func resetLink() {
-        boot = ViDocBoot()
+        loadDriver()
         plan = ViDocCommandPlan()
         stream = ViDocStreamParser()
         sawDeviceAngle = false
@@ -216,6 +230,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     public func start() {
         queue.async {
             self.running = true
+            if self.peripheral == nil, !self.profile.searchesPort { self.loadDriver() }
             if self.central == nil {
                 self.central = CBCentralManager(delegate: self, queue: self.queue)
             } else if self.central?.state == .poweredOn {
@@ -261,7 +276,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let type: CBCharacteristicWriteType =
             writeChar.properties.contains(.writeWithoutResponse) || !writeChar.properties.contains(.write)
             ? .withoutResponse : .withResponse
-        let size = ViDocLink.chunkSize(maximumWriteLength: peripheral.maximumWriteValueLength(for: type))
+        let room = peripheral.maximumWriteValueLength(for: type)
+        let size = driver?.chunkSize(maximumWriteLength: room) ?? ViDocLink.chunkSize(maximumWriteLength: room)
         let now = Date().timeIntervalSinceReferenceDate
         let ready = type == .withResponse ? !awaitingWrite : peripheral.canSendWriteWithoutResponse
         guard rtcmSchedule.allows(at: now, transportReady: ready) else {
@@ -275,7 +291,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         peripheral.writeValue(chunk, for: writeChar, type: type)
         rtcmSchedule = rtcmSchedule.advanced(afterSendingAt: now)
         if !writingCommand { lastRTCMAt = Date() }
-        scheduleRTCMDrain(after: Double(ViDocLink.rtcmChunkIntervalMs) / 1_000)
+        scheduleRTCMDrain(after: Double(rtcmSchedule.intervalMs) / 1_000)
     }
 
     private func scheduleRTCMDrain(after seconds: TimeInterval) {
@@ -471,9 +487,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             guard let self, self.bootGeneration == generation else { return }
             let now = Date().timeIntervalSinceReferenceDate
             self.enqueueBoot(self.boot.onTick(at: now))
-            for frame in self.plan.tick(at: now) {
-                self.outbound.enqueueCommand(frame)
-            }
+            self.enqueue(self.plan.tick(at: now))
             self.publishLaser()
             self.publishLamp()
             self.stream.expect = self.plan.expect
@@ -522,16 +536,14 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     /// プロトコルの 10 バイト（従来レーザーは 4 バイト）は、コマンド 1 件として 1 回で書く。
     private func enqueueBoot(_ command: Data?) {
         guard let command else { return }
-        if command == ViDocLink.startCommand, plan.hasProbed {
+        if command == boot.script.start, plan.hasProbed {
             plan.noteRestart()
             stream = ViDocStreamParser()
             sawDeviceAngle = false
         }
         outbound.enqueueCommand(command)
-        if command == ViDocLink.nmeaCommand {
-            for frame in plan.nmeaWasSent(at: Date().timeIntervalSinceReferenceDate) {
-                outbound.enqueueCommand(frame)
-            }
+        if command == boot.script.nmea {
+            enqueue(plan.nmeaWasSent(at: Date().timeIntervalSinceReferenceDate))
         }
         stream.expect = plan.expect
         drainRTCM()
@@ -551,9 +563,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         default:
             break
         }
-        for frame in plan.receive(reply, at: now) {
-            outbound.enqueueCommand(frame)
-        }
+        enqueue(plan.receive(reply, at: now))
         publishLaser()
         publishLamp()
         if let label = plan.firmwareLabel { onFirmware?(label) }
@@ -589,7 +599,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
 
     public func beginRawCapture(at base: URL) {
         queue.async {
-            guard self.profile.capabilities.contains(.rawCapture) else { return }
+            guard self.profile.capabilities.contains(.rawCapture), self.driver?.allowsRawCapture == true else { return }
             var session = RawCaptureSession()
             let command = session.begin()
             self.rawSession = session
@@ -717,9 +727,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled, self.profile.capabilities.contains(.laser) else { return }
             let now = Date().timeIntervalSinceReferenceDate
-            for frame in self.plan.lightFront(at: now) {
-                self.outbound.enqueueCommand(frame)
-            }
+            self.enqueue(self.plan.lightFront(at: now))
             self.publishLamp()
             self.drainRTCM()
         }
@@ -733,7 +741,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if frames.isEmpty, !self.plan.lightIsOn || self.plan.beamIsDown {
                 self.onLaserNeedAim?()
             }
-            for frame in frames { self.outbound.enqueueCommand(frame) }
+            self.enqueue(frames)
             self.publishLamp()
             self.stream.expect = self.plan.expect
             self.drainRTCM()
@@ -744,9 +752,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         queue.async {
             guard ViDocLaser.enabled, self.profile.capabilities.contains(.laser) else { return }
             let now = Date().timeIntervalSinceReferenceDate
-            for frame in self.plan.lightDown(at: now) {
-                self.outbound.enqueueCommand(frame)
-            }
+            self.enqueue(self.plan.lightDown(at: now))
             self.publishLamp()
             self.stream.expect = self.plan.expect
             self.drainRTCM()
@@ -761,9 +767,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if frames.isEmpty, !self.plan.lightIsOn {
                 self.onLaserNeedAim?()
             }
-            for frame in frames {
-                self.outbound.enqueueCommand(frame)
-            }
+            self.enqueue(frames)
             self.publishLamp()
             self.stream.expect = self.plan.expect
             self.drainRTCM()

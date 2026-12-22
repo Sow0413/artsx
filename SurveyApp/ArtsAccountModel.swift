@@ -136,6 +136,7 @@ final class ArtsAccountModel: ObservableObject {
         }
         adopt()
         await account.refreshReceivers()
+        await account.refreshReceiverDrivers()
     }
 
     /// 購入の印。利用券がまだなら一度取りに行く。

@@ -302,15 +302,24 @@ public struct ViDocBoot: Equatable, Sendable {
     }
 
     public private(set) var phase: Phase = .needStart
+    public let script: ReceiverBootScript
     public var readyWait: TimeInterval
     public var nmeaWait: TimeInterval
     public var maxRetries: Int
+
+    public init(script: ReceiverBootScript) {
+        self.script = script
+        readyWait = script.readyWait
+        nmeaWait = script.nmeaWait
+        maxRetries = script.maxRetries
+    }
 
     public init(
         readyWait: TimeInterval = ViDocLink.readyWaitSeconds,
         nmeaWait: TimeInterval = ViDocLink.nmeaWaitSeconds,
         maxRetries: Int = ViDocLink.maxStartRetries
     ) {
+        script = .viDoc
         self.readyWait = readyWait
         self.nmeaWait = nmeaWait
         self.maxRetries = maxRetries
@@ -318,7 +327,7 @@ public struct ViDocBoot: Equatable, Sendable {
 
     public mutating func onConnect(at now: TimeInterval) -> Data {
         phase = .waitingForReady(since: now, attempt: 0)
-        return ViDocLink.startCommand
+        return script.start
     }
 
     /// 書くコマンドがあれば返す。BLE の切断はしない。
@@ -327,16 +336,16 @@ public struct ViDocBoot: Equatable, Sendable {
             phase = .streaming
             return nil
         }
-        if ViDocLink.isReadyText(text) {
+        if ViDocLink.normalized(text).contains(script.readyText) {
             guard case .waitingForReady(_, let attempt) = phase else { return nil }
             phase = .waitingForNMEA(since: now, attempt: attempt, sawWait: false)
-            return ViDocLink.nmeaCommand
+            return script.nmea
         }
         guard ViDocLink.isWaitLine(text) else { return nil }
         switch phase {
         case .streaming:
             phase = .waitingForReady(since: now, attempt: 0)
-            return ViDocLink.startCommand
+            return script.start
         case .waitingForNMEA(let since, let attempt, _):
             phase = .waitingForNMEA(since: since, attempt: attempt, sawWait: true)
             return resendIfDue(at: now)
@@ -348,7 +357,7 @@ public struct ViDocBoot: Equatable, Sendable {
     public mutating func onTick(at now: TimeInterval) -> Data? {
         if case .waitingForReady(let since, let attempt) = phase, now - since + 1e-9 >= readyWait {
             phase = .waitingForNMEA(since: now, attempt: attempt, sawWait: false)
-            return ViDocLink.nmeaCommand
+            return script.nmea
         }
         return resendIfDue(at: now)
     }
@@ -357,7 +366,7 @@ public struct ViDocBoot: Equatable, Sendable {
         guard case .waitingForNMEA(let since, let attempt, let sawWait) = phase else { return nil }
         guard sawWait, now - since + 1e-9 >= nmeaWait, attempt < maxRetries else { return nil }
         phase = .waitingForReady(since: now, attempt: attempt + 1)
-        return ViDocLink.startCommand
+        return script.start
     }
 }
 
