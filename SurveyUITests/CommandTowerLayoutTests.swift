@@ -7,10 +7,8 @@ final class CommandTowerLayoutTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// アプリが動いているうちに縦へ戻す（次の試験が横のまま始まらないように）。
-    override func tearDownWithError() throws {
-        XCUIDevice.shared.orientation = .portrait
-    }
+    /// 向きの戻しはシミュレーターの確認待ちで試験全体を落とすことがある。
+    /// 次の試験は起動してから向きを合わせるので、ここでは触らない。
 
     func testPortrait() throws {
         try exercise(.portrait, name: "portrait")
@@ -30,11 +28,11 @@ final class CommandTowerLayoutTests: XCTestCase {
             "-AppleLocale", "ja_JP",
         ]
         // 向きは起動してから変える。アプリが前に無い時に向きを変えると、シミュレーターが確認を返さず止まる。
+        // 起動直後は合成の現場の読み込みでメインが詰まり、回転の確認がタイムアウトすることがあるので、先に画面の用意を待つ。
         app.launch()
-        XCUIDevice.shared.orientation = orientation
-
         let ready = app.descendants(matching: .any)["advance-ready"]
         XCTAssertTrue(ready.waitForExistence(timeout: 25), "合成の現場が開かない")
+        setOrientation(orientation, app: app)
         let landscape = name == "landscape"
         add(uprightAttachment(name: "\(name)-opened", landscape: landscape))
 
@@ -86,7 +84,12 @@ final class CommandTowerLayoutTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 5))
         if detail.frame.width > 40 {
             XCTAssertFalse(r03.frame.intersects(detail.frame), "R03 の印が詳しい所と重なっている")
-            XCTAssertLessThanOrEqual(r03.frame.maxX, detail.frame.minX + 1, "R03 の印が詳しい所の下に入っている")
+            let verticallyOverlaps = r03.frame.maxY > detail.frame.minY && r03.frame.minY < detail.frame.maxY
+            if verticallyOverlaps {
+                XCTAssertLessThanOrEqual(r03.frame.maxX, detail.frame.minX + 1, "R03 の印が詳しい所の下に入っている")
+            }
+            XCTAssertLessThan(detail.frame.maxY, window.frame.maxY - 20, "詳しい所が画面の下まで伸びている")
+            XCTAssertLessThan(detail.frame.height, window.frame.height * 0.72, "詳しい所が中身の高さで止まっていない")
         }
 
         let review = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "FLOAT"))
@@ -105,8 +108,7 @@ final class CommandTowerLayoutTests: XCTestCase {
         if landscape {
             XCTAssertTrue(join.waitForExistence(timeout: 5))
             XCTAssertTrue(join.isHittable, "横置きで左の欄が出ていない")
-            let silent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "受信なし"))
-            XCTAssertTrue(silent.firstMatch.waitForExistence(timeout: 5))
+            assertLandscapeRoversVisible(in: app, join: join, window: window)
         } else if join.exists {
             XCTAssertFalse(join.isHittable, "縦置きで左が畳んでいない")
         }
@@ -114,6 +116,53 @@ final class CommandTowerLayoutTests: XCTestCase {
         let leave = app.descendants(matching: .any)["command-leave-field"]
         let leaveByLabel = app.buttons["現場の画面へ戻る"]
         XCTAssertTrue(leave.waitForExistence(timeout: 5) || leaveByLabel.waitForExistence(timeout: 2), "現場へ戻るボタンが無い")
+    }
+
+    /// 横置きでは、左欄の子機 R01〜R04 と R04 の「受信なし」が、スクロール前に画面内へ収まること。
+    /// 地図上の R04 の印だけでは通さない。
+    private func assertLandscapeRoversVisible(in app: XCUIApplication, join: XCUIElement, window: XCUIElement) {
+        let sidebar = app.descendants(matching: .any).matching(identifier: "advance-sidebar").firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "左欄が出ていない")
+        let buttonsTop = join.frame.minY
+        for no in ["R01", "R02", "R03", "R04"] {
+            let row = sidebar.descendants(matching: .any).matching(identifier: "rover-row-\(no)").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "左欄に \(no) が無い")
+            XCTAssertTrue(row.frame.intersects(sidebar.frame), "\(no) が左欄の外")
+            XCTAssertGreaterThanOrEqual(row.frame.minY, sidebar.frame.minY - 1, "\(no) が左欄より上")
+            XCTAssertLessThanOrEqual(row.frame.maxY, buttonsTop + 1, "\(no) が下のボタンに隠れている")
+            XCTAssertGreaterThanOrEqual(row.frame.minX, window.frame.minX - 1, "\(no) が画面の左外")
+            XCTAssertLessThanOrEqual(row.frame.maxX, sidebar.frame.maxX + 1, "\(no) が左欄より右")
+            XCTAssertGreaterThan(row.frame.height, 8, "\(no) の行が潰れている")
+        }
+        let silent = sidebar.descendants(matching: .any).matching(identifier: "rover-silent-R04").firstMatch
+        XCTAssertTrue(silent.waitForExistence(timeout: 5), "左欄の R04 に受信なしが無い")
+        XCTAssertTrue(silent.frame.intersects(sidebar.frame), "受信なしが左欄の外")
+        XCTAssertLessThanOrEqual(silent.frame.maxY, buttonsTop + 1, "受信なしが下のボタンに隠れている")
+        XCTAssertTrue(silent.frame.intersects(window.frame), "受信なしが画面外")
+        let r04 = sidebar.descendants(matching: .any).matching(identifier: "rover-row-R04").firstMatch
+        XCTAssertTrue(r04.frame.contains(CGPoint(x: silent.frame.midX, y: silent.frame.midY))
+                      || r04.frame.intersects(silent.frame), "受信なしが R04 の行に付いていない")
+        XCTAssertLessThan(sidebar.frame.height, window.frame.height - 70, "左欄が中身より下まで伸びている")
+        for no in ["R01", "R02", "R03", "R04"] {
+            let row = sidebar.descendants(matching: .any).matching(identifier: "rover-row-\(no)").firstMatch
+            let clipped = row.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "…"))
+            XCTAssertEqual(clipped.count, 0, "\(no) の行の文字が途中で切れている")
+        }
+    }
+
+    /// 回転の確認が一度遅れても、画面の幅と高さで向きを確かめてから進む。
+    private func setOrientation(_ orientation: UIDeviceOrientation, app: XCUIApplication) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch
+        let wantsLandscape = orientation == .landscapeLeft || orientation == .landscapeRight
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            if window.exists {
+                let wide = window.frame.width > window.frame.height
+                if wantsLandscape == wide { return }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
     }
 
     private func uprightAttachment(name: String, landscape: Bool) -> XCTAttachment {

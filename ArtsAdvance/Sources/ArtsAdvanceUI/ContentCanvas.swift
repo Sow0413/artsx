@@ -1,4 +1,4 @@
-// 本物の地図・図面を差し込む前の仮の画。印は合成の平面に置き、画面いっぱいに広げる。
+// 本物の地図・図面を差し込む前の仮の画。印は現場の平面直角に置き、画面いっぱいに広げる。
 #if canImport(SwiftUI)
 import SwiftUI
 import ArtsAdvance
@@ -29,6 +29,7 @@ public struct MarksPreviewCanvas: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                     .overlay(alignment: .top) { hud }
                     .overlay(alignment: .bottomLeading) { legend }
+                    .overlay(alignment: .bottomTrailing) { correctionToggle }
                     .overlay(alignment: .top) { rtkNoteView }
                 }
             }
@@ -108,7 +109,9 @@ public struct MarksPreviewCanvas: View {
 
     private var statusText: String {
         let points = store.planMarks.count
-        let rovers = store.roverMarks.count
+        let rovers = store.roverMarks.filter { $0.northing != nil && $0.easting != nil }.count
+        let controls = store.controlMarks.filter { $0.northing != nil && $0.easting != nil }.count
+        if controls > 0 { return "\(points)点 · \(rovers)台 · 基準点 \(controls)" }
         return "\(points)点 · \(rovers)台"
     }
 
@@ -135,33 +138,71 @@ public struct MarksPreviewCanvas: View {
     }
 
     private var legend: some View {
-        Text("● 済み   ◇ 残り")
-            .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(.primary.opacity(0.65))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(.ultraThinMaterial, in: Capsule())
+        VStack(alignment: .leading, spacing: 2) {
+            Text("● 済み   ◇ 残り   ▲ 基準点")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.65))
+            if let notice = store.projectionNotice {
+                Text(notice)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("map-projection-notice")
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(.ultraThinMaterial, in: Capsule())
+        .padding(8)
+        .accessibilityIdentifier("map-legend")
+    }
+
+    @ViewBuilder private var correctionToggle: some View {
+        if store.controls.activeCorrection != nil {
+            Button {
+                store.setApplyControlCorrection(!store.controls.applyCorrectionToDisplay)
+            } label: {
+                Text(store.controls.applyCorrectionToDisplay ? "補正を表示中" : "補正は未適用")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
             .padding(8)
-            .accessibilityIdentifier("map-legend")
+            .accessibilityIdentifier("map-correction-toggle")
+        }
     }
 
     @ViewBuilder private func marker(_ spot: PlotSpot) -> some View {
         switch spot.kind {
-        case .rover(let no, let tone, let heading):
-            HStack(spacing: 3) {
-                Image(systemName: "location.north.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(tone.color)
-                    .rotationEffect(.degrees(heading ?? 0))
-                Text(no)
-                    .font(.system(size: 10, weight: .semibold))
+        case .rover(let mark):
+            VStack(spacing: 1) {
+                HStack(spacing: 3) {
+                    Image(systemName: "location.north.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(mark.tone.color)
+                        .rotationEffect(.degrees(mark.heading ?? 0))
+                    Text(mark.roverNo)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(mark.mapCaption)
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.8))
+                    .lineLimit(1)
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(.ultraThinMaterial, in: Capsule())
-            .opacity(tone == .gray ? 0.55 : 0.92)
+            .opacity(mark.isGray || mark.staleText != nil ? 0.55 : 0.92)
+            .overlay {
+                if mark.staleText != nil {
+                    Capsule().stroke(Color.gray.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("rover-mark-\(no)")
+            .accessibilityIdentifier("rover-mark-\(mark.roverNo)")
+            .accessibilityLabel("\(mark.roverNo) \(mark.mapCaption)")
         case .plan(let name, let shape, let colorIndex):
             HStack(spacing: 2) {
                 Text(shape.rawValue)
@@ -176,6 +217,20 @@ public struct MarksPreviewCanvas: View {
             .background(.ultraThinMaterial, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("point-mark-\(name)")
+        case .control(let name):
+            HStack(spacing: 2) {
+                Text("▲")
+                    .font(.system(size: 9, weight: .semibold))
+                Text(name)
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(.primary.opacity(0.88))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(.ultraThinMaterial, in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("control-mark-\(name)")
+            .onTapGesture { store.selectControlPoint(store.controls.points.first { $0.name == name }?.id) }
         }
     }
 
@@ -183,15 +238,16 @@ public struct MarksPreviewCanvas: View {
 
     private struct PlotSpot: Identifiable {
         enum Kind {
-            case rover(String, BoardTone, Double?)
+            case rover(RoverMark)
             case plan(String, PlanMark.Shape, Int?)
+            case control(String)
         }
         var id: String
         var point: CGPoint
         var kind: Kind
     }
 
-    /// 計画点（平面）と子機（仮の緯度経度）を同じ合成平面に載せ、余白を小さくして画面いっぱいに置く。
+    /// 計画点・子機・基準点を同じ現場の平面直角に載せ、余白を小さくして画面いっぱいに置く。
     private static func layout(store: AdvanceStore, in size: CGSize, insets: CommandPlotInsets) -> [PlotSpot] {
         struct Sample { var id: String; var northing: Double; var easting: Double; var kind: PlotSpot.Kind }
         var samples: [Sample] = []
@@ -200,9 +256,12 @@ public struct MarksPreviewCanvas: View {
             samples.append(Sample(id: "p-\(mark.id)", northing: n, easting: e, kind: .plan(mark.name, mark.shape, mark.colorIndex)))
         }
         for rover in store.roverMarks {
-            let m = PreviewMapProjection.meters(latitude: rover.latitude, longitude: rover.longitude)
-            samples.append(Sample(id: "r-\(rover.id)", northing: m.northing, easting: m.easting,
-                                  kind: .rover(rover.roverNo, rover.tone, rover.heading)))
+            guard let n = rover.northing, let e = rover.easting else { continue }
+            samples.append(Sample(id: "r-\(rover.id)", northing: n, easting: e, kind: .rover(rover)))
+        }
+        for control in store.controlMarks {
+            guard let n = control.northing, let e = control.easting else { continue }
+            samples.append(Sample(id: "c-\(control.id)", northing: n, easting: e, kind: .control(control.name)))
         }
         guard !samples.isEmpty else { return [] }
         let ns = samples.map(\.northing), es = samples.map(\.easting)

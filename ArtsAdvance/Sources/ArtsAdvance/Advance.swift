@@ -158,6 +158,20 @@ public final class Commander: @unchecked Sendable {
         let m = try PackManifest.verify(manifestJSON: s, sha256: h)
         let p = PackRef(version: m.version, sha256: m.sha256); pack = p; return p
     }
+    /// 現場パックのファイルを全部取り、sha256 を確かめる（子機の `fetchPack` と同じ）。
+    public func fetchPackFiles() async throws -> [String: Data] {
+        let sid = try requireSite()
+        let j = try await client.call("GET", "/v1/sites/\(sid)/pack")
+        var out: [String: Data] = [:]
+        for f in j["files"] as? [[String: Any]] ?? [] {
+            guard let name = f["name"] as? String else { continue }
+            let enc = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))!
+            let d = try await client.download("/v1/sites/\(sid)/pack/\(enc)")
+            if let want = f["sha256"] as? String, SHA256Hex.of(d) != want.lowercased() { throw GatewayError.badResponse(-1) }
+            out[name] = d
+        }
+        return out
+    }
     func notePack(_ p: PackRef) { pack = p }
     public func close() async throws { try await client.call("POST", "/v1/sites/\(siteID!)/close", json: [String: Any]()) }
 
