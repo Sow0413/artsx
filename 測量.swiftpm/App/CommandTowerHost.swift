@@ -31,6 +31,9 @@ struct CommandTowerHost: View {
                 failure = CommandTowerPreview.store.boardError ?? "ボードがありません"
             } else {
                 ready = true
+                if ProcessInfo.processInfo.arguments.contains("-snapshotCreatePreview") {
+                    CommandTowerPreview.store.createSnapshot()
+                }
             }
         }
     }

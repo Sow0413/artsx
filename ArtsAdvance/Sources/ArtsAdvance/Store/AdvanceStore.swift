@@ -16,6 +16,8 @@ public enum DetailTarget: Equatable, Sendable {
     case controlPoints
     /// 基準点1点。値は `ControlPoint.id`。
     case controlPoint(String)
+    /// 測量データのスナップショット（機能3）。
+    case snapshot
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -46,6 +48,11 @@ public final class AdvanceStore {
     public var deviceOverviewFilter: DeviceOverviewFilter = .all { didSet { changed() } }
     private var tracker = BoardTracker()
     public private(set) var schedule = PollSchedule()
+    /// 直前に作ったスナップショット。共有シートへ渡す前に件数と時刻を見せる。
+    public private(set) var lastSnapshot: SurveySnapshot?
+    public private(set) var lastSnapshotData: Data?
+    public private(set) var lastSnapshotURL: URL?
+    public private(set) var snapshotMessage: String?
 
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
                 plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
@@ -194,6 +201,42 @@ public final class AdvanceStore {
         let ok = await site.close(unreviewed: review.pendingCount, confirmed: confirmed)
         if ok { joinQR.reset(); detail = .reviewQueue; selectedRover = nil; controls.select(nil) }
         changed(); return ok
+    }
+
+    /// 今の計画点・観測・採否・保存済みの割り振り・基準点・補正をひとまとめにする。下書きの割り振りは入れない。
+    @discardableResult
+    public func createSnapshot() -> SurveySnapshot? {
+        do {
+            let snap = try SnapshotBuilder.build(from: self)
+            let data = try SurveySnapshotCodec.encode(snap)
+            lastSnapshot = snap
+            lastSnapshotData = data
+            lastSnapshotURL = try writeSnapshotFile(data, named: SurveySnapshotCodec.fileName(for: snap))
+            snapshotMessage = nil
+            detail = .snapshot
+            changed()
+            return snap
+        } catch let reject as SnapshotReject {
+            snapshotMessage = reject.reason
+            lastSnapshot = nil; lastSnapshotData = nil; lastSnapshotURL = nil
+            detail = .snapshot
+            changed()
+            return nil
+        } catch {
+            snapshotMessage = "スナップショットを作れませんでした"
+            lastSnapshot = nil; lastSnapshotData = nil; lastSnapshotURL = nil
+            detail = .snapshot
+            changed()
+            return nil
+        }
+    }
+
+    private func writeSnapshotFile(_ data: Data, named name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("artsx-snapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func apply(_ b: BoardState) {

@@ -13,13 +13,14 @@ struct DetailView: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 6) {
-            if store.detail != .devices && store.detail != .controlPoints {
+            if store.detail != .devices && store.detail != .controlPoints && store.detail != .snapshot {
                 if case .controlPoint = store.detail {
                     EmptyView()
                 } else {
                     HStack(spacing: 6) {
                         CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
                         CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
+                        CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
                     }
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
@@ -39,6 +40,7 @@ struct DetailView: View {
                 case .devices: DeviceOverviewView(store: store)
                 case .controlPoints: ControlPointListView(store: store)
                 case .controlPoint: ControlPointDetailView(store: store)
+                case .snapshot: SnapshotShareView(store: store)
                 }
             }
         }

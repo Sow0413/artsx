@@ -19,6 +19,7 @@ struct DeviceOverviewView: View {
                 Text(behind).font(.caption).foregroundStyle(.orange)
                     .accessibilityIdentifier("devices-behind")
             }
+            CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
             Text(overview.summaryText).font(.caption).foregroundStyle(.secondary)
             Picker("絞り込み", selection: Binding(
                 get: { store.deviceOverviewFilter },
