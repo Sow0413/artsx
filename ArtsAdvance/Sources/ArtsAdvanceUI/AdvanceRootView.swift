@@ -72,21 +72,44 @@ public struct AdvanceRootView: View {
         .accessibilityIdentifier(vm.store.board == nil ? "advance-loading" : "advance-ready")
     }
 
-    private enum PanelStyle { case sidebar, detail }
-
     /// 板は中身の高さで止める。`maxHeight` だけだと親の提案いっぱいに伸びて地図を隠す。
     private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: () -> V) -> some View {
+        HuggingPanel(width: width, maxHeight: maxHeight, style: style, content: content)
+    }
+}
+
+private enum PanelStyle { case sidebar, detail }
+
+private struct PanelHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 中身の高さを測り、入りきらないときだけその上限で送る。ViewThatFits は使わない（控えの木が識別子を二重にする）。
+private struct HuggingPanel<V: View>: View {
+    let width: CGFloat
+    let maxHeight: CGFloat
+    let style: PanelStyle
+    @ViewBuilder var content: () -> V
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return ViewThatFits(in: .vertical) {
+        let panelHeight = contentHeight > 1 ? min(contentHeight, maxHeight) : maxHeight
+        ScrollView {
             content()
                 .frame(width: width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
-            ScrollView {
-                content()
-                    .frame(width: width, alignment: .topLeading)
-            }
-            .frame(width: width, height: maxHeight, alignment: .top)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: PanelHeightKey.self, value: geo.size.height)
+                    }
+                )
         }
+        .scrollDisabled(contentHeight > 1 && contentHeight <= maxHeight + 0.5)
+        .frame(width: width, height: panelHeight, alignment: .top)
         .background {
             switch style {
             case .sidebar:
@@ -101,6 +124,7 @@ public struct AdvanceRootView: View {
         }
         .clipShape(shape)
         .environment(\.commandReadableChrome, style == .detail)
+        .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
     }
 }
 #endif

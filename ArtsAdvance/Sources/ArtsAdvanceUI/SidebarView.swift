@@ -25,7 +25,6 @@ struct SidebarView: View {
         .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("advance-sidebar")
     }
 }
 
@@ -101,10 +100,6 @@ struct RoverListSection: View {
             Text("子機")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
-                CommandButton(title: "基準点", identifier: "control-points-sidebar") { store.show(.controlPoints) }
-            }
             ForEach(store.roverRows) { row in
                 RoverRowView(row: row)
                     .contentShape(Rectangle())
@@ -204,13 +199,14 @@ struct PointListSection: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { store.selectPoint(r.point.name) }
-                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
                     .listRowBackground(Color.clear)
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .frame(height: 96)
+            .environment(\.defaultMinListRowHeight, 22)
+            .frame(height: 56)
         }
     }
 }

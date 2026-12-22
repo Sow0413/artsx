@@ -121,11 +121,11 @@ final class CommandTowerLayoutTests: XCTestCase {
     /// 横置きでは、左欄の子機 R01〜R04 と R04 の「受信なし」が、スクロール前に画面内へ収まること。
     /// 地図上の R04 の印だけでは通さない。
     private func assertLandscapeRoversVisible(in app: XCUIApplication, join: XCUIElement, window: XCUIElement) {
-        let sidebar = app.descendants(matching: .any)["advance-sidebar"]
+        let sidebar = app.descendants(matching: .any).matching(identifier: "advance-sidebar").firstMatch
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "左欄が出ていない")
         let buttonsTop = join.frame.minY
         for no in ["R01", "R02", "R03", "R04"] {
-            let row = sidebar.descendants(matching: .any)["rover-row-\(no)"]
+            let row = sidebar.descendants(matching: .any).matching(identifier: "rover-row-\(no)").firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5), "左欄に \(no) が無い")
             XCTAssertTrue(row.frame.intersects(sidebar.frame), "\(no) が左欄の外")
             XCTAssertGreaterThanOrEqual(row.frame.minY, sidebar.frame.minY - 1, "\(no) が左欄より上")
@@ -134,17 +134,17 @@ final class CommandTowerLayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(row.frame.maxX, sidebar.frame.maxX + 1, "\(no) が左欄より右")
             XCTAssertGreaterThan(row.frame.height, 8, "\(no) の行が潰れている")
         }
-        let silent = sidebar.descendants(matching: .any)["rover-silent-R04"]
+        let silent = sidebar.descendants(matching: .any).matching(identifier: "rover-silent-R04").firstMatch
         XCTAssertTrue(silent.waitForExistence(timeout: 5), "左欄の R04 に受信なしが無い")
         XCTAssertTrue(silent.frame.intersects(sidebar.frame), "受信なしが左欄の外")
         XCTAssertLessThanOrEqual(silent.frame.maxY, buttonsTop + 1, "受信なしが下のボタンに隠れている")
         XCTAssertTrue(silent.frame.intersects(window.frame), "受信なしが画面外")
-        let r04 = sidebar.descendants(matching: .any)["rover-row-R04"]
+        let r04 = sidebar.descendants(matching: .any).matching(identifier: "rover-row-R04").firstMatch
         XCTAssertTrue(r04.frame.contains(CGPoint(x: silent.frame.midX, y: silent.frame.midY))
                       || r04.frame.intersects(silent.frame), "受信なしが R04 の行に付いていない")
         XCTAssertLessThan(sidebar.frame.height, window.frame.height - 70, "左欄が中身より下まで伸びている")
         for no in ["R01", "R02", "R03", "R04"] {
-            let row = sidebar.descendants(matching: .any)["rover-row-\(no)"]
+            let row = sidebar.descendants(matching: .any).matching(identifier: "rover-row-\(no)").firstMatch
             let clipped = row.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "…"))
             XCTAssertEqual(clipped.count, 0, "\(no) の行の文字が途中で切れている")
         }

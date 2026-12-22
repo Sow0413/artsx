@@ -46,7 +46,6 @@ struct DetailView: View {
         .commandInlineNavigationTitle()
         .padding(.horizontal, 4)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("advance-detail")
     }
 }
 
