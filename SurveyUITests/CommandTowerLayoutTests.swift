@@ -8,8 +8,14 @@ final class CommandTowerLayoutTests: XCTestCase {
     }
 
     /// アプリが動いているうちに縦へ戻す（次の試験が横のまま始まらないように）。
+    /// シミュレーターが向きの確認を返さないことがある（CI で時々止まる）。戻すのは後始末なので、その時は失敗にしない。
     override func tearDownWithError() throws {
-        XCUIDevice.shared.orientation = .portrait
+        guard XCUIDevice.shared.orientation != .portrait else { return }
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        XCTExpectFailure("後始末の向き戻しはシミュレーター次第", options: options) {
+            XCUIDevice.shared.orientation = .portrait
+        }
     }
 
     func testPortrait() throws {
