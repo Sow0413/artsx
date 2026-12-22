@@ -77,7 +77,7 @@ public struct AdvanceRootView: View {
     /// 板は中身の高さで止める。`maxHeight` だけだと親の提案いっぱいに伸びて地図を隠す。
     private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: () -> V) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        ViewThatFits(in: .vertical) {
+        return ViewThatFits(in: .vertical) {
             content()
                 .frame(width: width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
