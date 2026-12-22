@@ -37,9 +37,20 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     // 機種ごとの口と手順。既定は ViDoc。
     private var model = ReceiverCatalog.viDoc
     private var profile: ReceiverProfile { model.profile }
-    private var serviceUUID = CBUUID(string: "FFF0")
-    private var notifyUUID = CBUUID(string: "FFF1")
-    private var writeUUID = CBUUID(string: "FFF2")
+    private var serviceUUID: CBUUID? = CBUUID(string: "FFF0")
+    private var notifyUUID: CBUUID? = CBUUID(string: "FFF1")
+    private var writeUUID: CBUUID? = CBUUID(string: "FFF2")
+    // 口を探す機種（その他）だけが使う。
+    private var nearby: [UUID: CBPeripheral] = [:]
+    private var nearbyList: [NearbyReceiver] = []
+    private var chosenID: UUID?
+    private var finder = NMEAPortFinder()
+    private var searchBegan: TimeInterval?
+    private var candidates: [CBCharacteristic] = []
+    /// 近くの機器の一覧。口を探す機種のときだけ届く。
+    public var onNearby: (([NearbyReceiver]) -> Void)?
+    /// 補正を書ける口が見つかったか。切れたら nil。
+    public var onCorrectionPort: ((Bool?) -> Void)?
     /// 応答つきでしか書けない機種で、前の書き込みの返事を待っている。
     private var awaitingWrite = false
     private var notifyChar: CBCharacteristic?
@@ -89,20 +100,23 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     /// 機種を替える。前の機種の接続と手順の途中経過は残さない。
     public func use(_ next: ReceiverModel) {
         queue.async {
-            guard next != self.model, let gatt = next.profile.gatt else { return }
+            guard next != self.model, next.profile.connectable else { return }
             if let peripheral = self.peripheral { self.central?.cancelPeripheralConnection(peripheral) }
             self.abandonRawCapture()
             self.model = next
-            self.serviceUUID = CBUUID(string: gatt.service)
-            self.notifyUUID = CBUUID(string: gatt.notify)
-            self.writeUUID = CBUUID(string: gatt.write)
+            let gatt = next.profile.gatt
+            self.serviceUUID = gatt.map { CBUUID(string: $0.service) }
+            self.notifyUUID = gatt.map { CBUUID(string: $0.notify) }
+            self.writeUUID = gatt.map { CBUUID(string: $0.write) }
+            self.chosenID = nil
+            self.clearNearby()
             self.peripheral = nil
             self.peripheralID = nil
             self.pendingDrop = nil
             self.deviceName = ""
             self.lastGGA = nil
             self.lastRTCMAt = nil
-            self.nmea = NMEAParser()
+            self.nmea = NMEAParser(strict: next.profile.handshake == .streaming)
             self.recovery = ViDocRecovery()
             self.recovery.health.receiverName = next.name
             self.outbound = ViDocOutbound()
@@ -122,6 +136,80 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         bootGeneration += 1
         writeChar = nil
         notifyChar = nil
+        guard profile.searchesPort else { return }
+        serviceUUID = nil
+        notifyUUID = nil
+        writeUUID = nil
+        finder = NMEAPortFinder()
+        searchBegan = nil
+        candidates = []
+        onCorrectionPort?(nil)
+    }
+
+    // MARK: 口を探す機種
+
+    /// 一覧から選んだ機器につなぐ。
+    public func choose(_ id: UUID) {
+        queue.async {
+            guard self.running, self.profile.searchesPort, self.peripheral == nil,
+                  let target = self.nearby[id] else { return }
+            self.chosenID = id
+            self.connect(target, name: self.nearbyList.first { $0.id == id }?.name ?? "")
+        }
+    }
+
+    private func clearNearby() {
+        nearby = [:]
+        nearbyList = []
+        onNearby?([])
+    }
+
+    private func noteNearby(_ found: CBPeripheral, name: String) {
+        guard !name.isEmpty, nearby[found.identifier] == nil else { return }
+        nearby[found.identifier] = found
+        nearbyList.append(NearbyReceiver(id: found.identifier, name: name))
+        nearbyList.sort { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+        onNearby?(nearbyList)
+    }
+
+    /// 正しい NMEA が届いた口に決め、ほかの口の受信を止める。
+    private func settle(on port: CBCharacteristic) {
+        notifyChar = port
+        notifyUUID = port.uuid
+        serviceUUID = port.service?.uuid
+        for other in candidates where other !== port { peripheral?.setNotifyValue(false, for: other) }
+        candidates = []
+        if let service = port.service,
+           let known = NMEAPortFinder.correctionCharacteristic(service: service.uuid.uuidString) {
+            writeUUID = CBUUID(string: known)
+            writeChar = service.characteristics?.first {
+                $0.uuid == writeUUID && !$0.properties.isDisjoint(with: [.write, .writeWithoutResponse])
+            }
+        }
+        onCorrectionPort?(writeChar != nil)
+        recovery.linkUp(at: Date().timeIntervalSinceReferenceDate)
+        reportState("接続しました（\(deviceName)）")
+        drainRTCM()
+    }
+
+    /// NMEA が届かない機器をあきらめ、選び直せる状態に戻す。
+    private func giveUpSearch() {
+        let old = peripheral
+        forgetChoice()
+        if let old { central?.cancelPeripheralConnection(old) }
+        startScan(saying: "この機器（\(deviceName)）から NMEA が届きません。選び直してください")
+    }
+
+    /// 次につなぐときは、また一覧から選ぶ。
+    private func forgetChoice() {
+        peripheral = nil
+        peripheralID = nil
+        chosenID = nil
+        pendingDrop = nil
+        notifyWatch?.cancel(); notifyWatch = nil
+        recovery = ViDocRecovery()
+        recovery.health.receiverName = model.name
+        resetLink()
     }
 
     // MARK: PositionSource
@@ -142,6 +230,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             self.central?.stopScan()
             self.notifyWatch?.cancel(); self.notifyWatch = nil
             if let p = self.peripheral { self.central?.cancelPeripheralConnection(p) }
+            if self.profile.searchesPort { self.forgetChoice() }
             self.stage = .iphone
             self.continuation.yield(PositionReading(position: nil, availability: .waiting))
         }
@@ -150,6 +239,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     /// NTRIPClient から RTCM3 を注入する。180 バイト以下に切り、12 ms 以上あけて FFF2 へ書く。
     public func injectRTCM(_ data: Data) {
         queue.async {
+            // 書ける口の無い機器の分はためない。つながったときに古い補正を送らない。
+            if self.profile.searchesPort, self.writeChar == nil { return }
             self.outbound.corrections.append(data, at: Date().timeIntervalSinceReferenceDate)
             self.drainRTCM()
         }
@@ -197,10 +288,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         }
     }
 
-    private func startScan() {
+    private func startScan(saying line: String = "探索中") {
         // 広告の Service Data は FFE1 で、GATT の FFF0 は UUID 一覧に出ないことがある。
         // サービス指定のスキャンだと FFE1 だけの機体を見落とすので、前面では全件を見てから判定する。
-        reportState("探索中")
+        if profile.searchesPort { clearNearby() }
+        reportState(profile.searchesPort && line == "探索中" && chosenID == nil ? "機器を選んでください" : line)
         central?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
@@ -231,6 +323,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let overflow = (advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID])?.map(\.uuidString) ?? []
         let serviceData = (advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data])?.keys.map(\.uuidString) ?? []
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        if profile.searchesPort {
+            noteNearby(peripheral, name: name)
+            if self.peripheral == nil, peripheral.identifier == chosenID { connect(peripheral, name: name) }
+            return
+        }
         guard profile.matches(
             localName: name,
             serviceUUIDs: services,
@@ -239,12 +336,16 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             manufacturerData: manufacturer
         ) else { return }
         if let wanted = peripheralID, peripheral.identifier != wanted { return }
-        central.stopScan()
+        connect(peripheral, name: name)
+    }
+
+    private func connect(_ target: CBPeripheral, name: String) {
+        central?.stopScan()
         deviceName = name.isEmpty ? model.name : name
-        reportState("\(model.name) を見つけました（\(deviceName)）")
-        self.peripheral = peripheral
-        peripheral.delegate = self
-        central.connect(peripheral, options: nil)
+        reportState(profile.searchesPort ? "つないでいます（\(deviceName)）" : "\(model.name) を見つけました（\(deviceName)）")
+        peripheral = target
+        target.delegate = self
+        central?.connect(target, options: nil)
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -255,8 +356,13 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         recovery.remember(peripheral.identifier.uuidString)
         recovery.watch(at: Date().timeIntervalSinceReferenceDate)
         armNotifyWatch()
-        reportState("接続しました（\(deviceName)）")
-        peripheral.discoverServices([serviceUUID])
+        if profile.searchesPort {
+            searchBegan = Date().timeIntervalSinceReferenceDate
+            reportState("出力を調べています（\(deviceName)）")
+        } else {
+            reportState("接続しました（\(deviceName)）")
+        }
+        peripheral.discoverServices(serviceUUID.map { [$0] })
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -295,12 +401,28 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
 
     // MARK: CBPeripheralDelegate
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === self.peripheral else { return }
+        if profile.searchesPort {
+            for s in peripheral.services ?? [] where !NMEAPortFinder.isStandardService(s.uuid.uuidString) {
+                peripheral.discoverCharacteristics(nil, for: s)
+            }
+            return
+        }
         for s in peripheral.services ?? [] where s.uuid == serviceUUID {
-            peripheral.discoverCharacteristics([notifyUUID, writeUUID], for: s)
+            peripheral.discoverCharacteristics([notifyUUID, writeUUID].compactMap { $0 }, for: s)
         }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === self.peripheral else { return }
+        if profile.searchesPort {
+            guard notifyChar == nil else { return }
+            for c in service.characteristics ?? [] where !c.properties.isDisjoint(with: [.notify, .indicate]) {
+                candidates.append(c)
+                peripheral.setNotifyValue(true, for: c)
+            }
+            return
+        }
         var notify: CBCharacteristic?
         for c in service.characteristics ?? [] {
             if c.uuid == notifyUUID { notify = c }
@@ -362,7 +484,13 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.uuid == notifyUUID, let data = characteristic.value else { return }
+        guard peripheral === self.peripheral, let data = characteristic.value else { return }
+        if profile.searchesPort, notifyChar == nil {
+            let key = "\(characteristic.service?.uuid.uuidString ?? "")/\(characteristic.uuid.uuidString)"
+            if finder.feed(data, port: key) { settle(on: characteristic) }
+            return
+        }
+        guard characteristic.uuid == notifyUUID else { return }
         recovery.notify(at: Date().timeIntervalSinceReferenceDate)
         let now = Date().timeIntervalSinceReferenceDate
         stream.expect = plan.expect
@@ -714,6 +842,10 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         timer.setEventHandler { [weak self] in
             guard let self, self.running else { return }
             let now = Date().timeIntervalSinceReferenceDate
+            if self.profile.searchesPort, self.notifyChar == nil {
+                if let began = self.searchBegan, now - began > NMEAPortFinder.patience { self.giveUpSearch() }
+                return
+            }
             if self.recovery.stall.isStalled(at: now, connected: self.recovery.linked) {
                 self.beginRecovery("通知が止まった")
             }

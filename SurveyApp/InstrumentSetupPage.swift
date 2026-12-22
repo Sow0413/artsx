@@ -112,6 +112,13 @@ struct InstrumentSetupForm: View {
             TextField("ポール高 m", text: $poleText)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("pole-height")
+            if let line = field.receiverModel.profile.antennaLine {
+                Text(line)
+                    .font(SurveyType(16, .semibold))
+                    .foregroundStyle(SurveyColor.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("antenna-reference")
+            }
         }
         Text(KBMCorrection.title)
             .font(SurveyType(18, .heavy))

@@ -43,6 +43,8 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
     public var namePrefixes: [String]
     public var fieldVerified: Bool
     public var note: String
+    /// 口を決めずにつなぎ、NMEA の届く口を探す。機器は利用者が選ぶ。
+    public var searchesPort: Bool
 
     public init(
         id: String,
@@ -51,7 +53,8 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
         capabilities: ReceiverCapabilities = [],
         namePrefixes: [String] = [],
         fieldVerified: Bool = false,
-        note: String
+        note: String,
+        searchesPort: Bool = false
     ) {
         self.id = id
         self.gatt = gatt
@@ -60,9 +63,34 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
         self.namePrefixes = namePrefixes
         self.fieldVerified = fieldVerified
         self.note = note
+        self.searchesPort = searchesPort
     }
 
-    public var connectable: Bool { gatt != nil }
+    public var connectable: Bool { gatt != nil || searchesPort }
+
+    /// 補正を受信機へ送れるか。`port` は、つないだあとに分かった結果。
+    public func correctionLine(port: Bool? = nil) -> String {
+        if searchesPort {
+            switch port {
+            case true?: return "送る口あり（実機未確認）"
+            case false?: return "このアプリからは送れない"
+            case nil: return "つなぐと分かる"
+            }
+        }
+        guard gatt != nil else { return "不明" }
+        return fieldVerified ? "送れる" : "送る口あり（実機未確認）"
+    }
+
+    /// 生データを残せるか。残せない機種は後処理もできない。
+    public var rawLine: String {
+        guard connectable else { return "不明" }
+        return capabilities.contains(.rawCapture) ? "残せる（後処理できる）" : "このアプリでは残せない（後処理なし）"
+    }
+
+    /// NMEA の高さがアンテナのどこを指すかは、NMEA だけでは分からない。
+    public var antennaLine: String? {
+        handshake == .viDoc ? nil : "高さの基準は不明。受信機の説明書で確かめ、ポール高に含めて入れてください。"
+    }
 
     public static let viDoc = ReceiverProfile(
         id: "vidoc",
@@ -83,6 +111,13 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
         ),
         namePrefixes: ["RZS", "RWS", "DG-PRO1RWS"],
         note: "実機未確認。受信機を BLE 用ファームウェアにしてください"
+    )
+
+    public static let genericNMEA = ReceiverProfile(
+        id: "generic-nmea",
+        gatt: nil,
+        note: "Bluetooth LE で標準 NMEA を出す受信機。機種ごとの動作は未確認",
+        searchesPort: true
     )
 
     public static let pending = ReceiverProfile(id: "pending", gatt: nil, note: "接続は準備中")
@@ -137,8 +172,14 @@ public enum ReceiverCatalog {
         id: "vidoc", maker: "viGram", name: "ViDoc", registrations: [], profile: .viDoc
     )
 
+    /// 一覧に無い機種の受け口。サーバーの一覧に関わらず必ず出す。
+    public static let generic = ReceiverModel(
+        id: "generic-nmea", maker: "一覧に無い機種", name: "その他（標準NMEA）", registrations: [], profile: .genericNMEA
+    )
+
     private static let unregistered: [ReceiverModel] = [
         viDoc,
+        generic,
         ReceiverModel(id: "drogger-rws", maker: drogger, name: "RWS", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "drogger-dg-pro1rws", maker: drogger, name: "DG-PRO1RWS", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "allynav-r10", maker: "AllyNav", name: "R10", registrations: [], profile: .pending)

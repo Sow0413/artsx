@@ -108,6 +108,11 @@ struct RTKSettingsView: View {
                     Text("NTRIP")
                 }
 
+                if session.receiverModel.profile.searchesPort, session.mode == .rtk, !session.deviceConnected {
+                    NearbyReceiverSection(session: session)
+                }
+                ReceiverAbilitySection(session: session)
+
                 Section {
                     if session.mode == .rtk {
                         Button(role: .destructive) {

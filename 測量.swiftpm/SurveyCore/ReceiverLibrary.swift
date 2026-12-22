@@ -26,8 +26,9 @@ public struct ReceiverDatabase: Equatable, Sendable {
         for item in wire.profiles where item.platforms.contains(platform) {
             if let profile = item.usable { profiles[item.id] = profile }
         }
-        var seen: Set<String> = [ReceiverCatalog.viDoc.id]
-        var models = [ReceiverCatalog.viDoc]
+        let builtIn = [ReceiverCatalog.viDoc, ReceiverCatalog.generic]
+        var seen = Set(builtIn.map(\.id))
+        var models = builtIn
         for item in wire.models where !item.id.isEmpty && !item.name.isEmpty && seen.insert(item.id).inserted {
             models.append(ReceiverModel(
                 id: item.id,
@@ -37,7 +38,7 @@ public struct ReceiverDatabase: Equatable, Sendable {
                 profile: item.profiles.lazy.compactMap { profiles[$0] }.first ?? .pending
             ))
         }
-        guard models.count > 1 else { throw Failure.empty }
+        guard models.count > builtIn.count else { throw Failure.empty }
         self.init(version: wire.version, models: models)
     }
 

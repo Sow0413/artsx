@@ -4664,7 +4664,7 @@ final class FieldModel: ObservableObject {
 
     private func annotate(_ condition: inout ObservationCondition, position: GeodeticPosition) {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
-        if rtkSession?.mode == .rtk { condition.receiverModel = receiverModel.name }
+        if rtkSession?.mode == .rtk { condition.receiverModel = rtkSession?.receiverRecordName }
         condition.firmware = receiverFirmware ?? rtkSession?.firmwareVersion
         #else
         condition.firmware = receiverFirmware

@@ -94,4 +94,55 @@ struct ReceiverModelPicker: View {
         dismiss()
     }
 }
+
+/// 「その他（標準NMEA）」で、つなぐ機器を選ぶ。
+struct NearbyReceiverSection: View {
+    @ObservedObject var session: RTKPositionSession
+
+    var body: some View {
+        Section {
+            ForEach(session.nearby) { device in
+                Button(device.name) { session.chooseDevice(device) }
+                    .font(SurveyType(17, .heavy))
+            }
+        } header: {
+            Text("近くの機器")
+        } footer: {
+            Text("受信機を選んでください。一覧に出ない受信機は、iPhone と iPad では使えない Bluetooth の方式かもしれません。")
+        }
+        .accessibilityIdentifier("nearby-receivers")
+    }
+}
+
+/// 機種ごとに違う点。できないことと分からないことも、そのまま出す。
+struct ReceiverAbilitySection: View {
+    @ObservedObject var session: RTKPositionSession
+
+    var body: some View {
+        let profile = session.receiverModel.profile
+        Section("この受信機でできること") {
+            LabeledContent("補正の送信", value: profile.correctionLine(port: session.correctionPort))
+                .accessibilityIdentifier("ability-correction")
+            LabeledContent("生データ", value: profile.rawLine)
+                .accessibilityIdentifier("ability-raw")
+            if let line = profile.antennaLine { warning(line) }
+            if session.mode == .rtk, session.deviceConnected, profile.handshake == .streaming {
+                if session.horizontalAccuracyMeters == nil {
+                    warning("受信機から精度が届いていません。受信機の設定で NMEA の GST を出してください。届くまで FIX として記録できません。")
+                }
+                if session.heightKnown == false {
+                    warning("受信機からジオイド高が届いていないため、楕円体高は不明です。")
+                }
+            }
+        }
+        .font(SurveyType(15, .heavy))
+    }
+
+    private func warning(_ text: String) -> some View {
+        Text(text)
+            .font(SurveyType(14, .semibold))
+            .foregroundStyle(SurveyColor.amber)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
 #endif
