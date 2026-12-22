@@ -19,6 +19,7 @@ struct InstrumentSetupForm: View {
     @State private var customZ = ""
     @State private var showingCalib = false
 
+    private var hasLaser: Bool { field.receiverModel.profile.capabilities.contains(.laser) }
     private var customOnly: Bool { CameraOffset.customOnly(machine: DeviceIdentity.machine) }
 
     var body: some View {
@@ -52,7 +53,7 @@ struct InstrumentSetupForm: View {
         }
         Picker("アンテナ高", selection: antennaKind) {
             Text("ポール高").tag("pole")
-            Text("下レーザー").tag("laser")
+            if hasLaser { Text("下レーザー").tag("laser") }
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("antenna-kind")

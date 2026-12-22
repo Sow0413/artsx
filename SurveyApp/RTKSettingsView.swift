@@ -8,7 +8,9 @@ import SurveyCore
 struct RTKSettingsView: View {
     @ObservedObject var session: RTKPositionSession
     let siteDirectory: URL
+    @EnvironmentObject private var billing: BillingController
     @Environment(\.dismiss) private var dismiss
+    @State private var showsPaywall = false
 
     @State private var enabled = true
     @State private var host = "d-gnss.jp"
@@ -24,8 +26,6 @@ struct RTKSettingsView: View {
     @State private var showsNote = false
     /// 手入力の欄は「詳しい設定」に畳む（ID が入っていれば畳んだまま）。
     @State private var showsDetail = false
-    @EnvironmentObject private var billing: BillingController
-    @State private var showsPaywall = false
 
     var body: some View {
         NavigationStack {
@@ -38,7 +38,8 @@ struct RTKSettingsView: View {
                         .foregroundStyle(statusColor)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    labeled("ViDoc", session.vidocLine, id: "vidoc-status")
+                    ReceiverModelRow(session: session)
+                    labeled(session.receiverModel.name, session.vidocLine, id: "vidoc-status")
                     labeled("ファームウェア", session.firmwareVersion ?? "未取得", id: "vidoc-firmware")
                     labeled("NTRIP", session.ntripLine, id: "ntrip-status")
                 }
@@ -83,7 +84,15 @@ struct RTKSettingsView: View {
                             guard !trimmed.isEmpty, visibleMount != trimmed else { return }
                             visibleMount = trimmed
                         }
-                    Button(action: fetchMounts) {
+                    Button {
+                        Task {
+                            if await billing.confirmAccess(to: .ntripRTK) {
+                                fetchMounts()
+                            } else {
+                                showsPaywall = true
+                            }
+                        }
+                    } label: {
                         Text(listing ? "一覧を取得中" : "マウント一覧を取得")
                             .font(SurveyType(16, .heavy))
                     }
@@ -236,10 +245,19 @@ struct RTKSettingsView: View {
     }
 
     private func connect() {
-        // 補正（NTRIP・RTK）は有料。席が無ければ購入画面へ（画面そのものは誰でも開ける）。
-        guard billing.gate.allows(.ntripRTK) else {
+        Task { await connectIfAllowed() }
+    }
+
+    private func connectIfAllowed() async {
+        guard await billing.confirmAccess(to: .externalReceiver) else {
             showsPaywall = true
             return
+        }
+        if enabled {
+            guard await billing.confirmAccess(to: .ntripRTK) else {
+                showsPaywall = true
+                return
+            }
         }
         let port = UInt16(portText) ?? 2101
         let typed = password.isEmpty ? RTKKeychain.load(user: user) : password

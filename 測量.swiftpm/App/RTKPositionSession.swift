@@ -33,7 +33,10 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     @Published public private(set) var ntripConnected = false
     @Published public private(set) var message: String = ""
     @Published public private(set) var vidocLine = "未接続"
+    /// つなぐ受信機の機種。この端末に残る。
+    @Published public private(set) var receiverModel = ReceiverSelection().current
     @Published public private(set) var firmwareVersion: String?
+    public var onReceiverChange: (() -> Void)?
     public var onDeviceTilt: ((Double) -> Void)?
     public var onLaserDistance: ((Double) -> Void)?
     public var onLaserFailed: (() -> Void)?
@@ -67,6 +70,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         self.readings = pair.stream
         self.continuation = pair.continuation
         super.init()
+        vidoc.use(receiverModel)
         vidoc.onFirmware = { [weak self] version in
             self?.setMain { self?.firmwareVersion = version }
         }
@@ -138,6 +142,16 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     }
 
     // MARK: 切り替え
+    /// 受信機の機種を替える。つないでいれば切ってから替える。
+    public func selectReceiver(_ model: ReceiverModel) {
+        guard model != receiverModel, ReceiverSelection().select(model) else { return }
+        if mode == .rtk { useiPhone() }
+        vidoc.use(model)
+        receiverModel = model
+        firmwareVersion = nil
+        onReceiverChange?()
+    }
+
     /// iPhone 単独に戻す。
     public func useiPhone() {
         ntrip?.stop(); ntrip = nil
@@ -159,7 +173,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         activate(iphone)
     }
 
-    /// ViDoc につなぎ、必要なら NTRIP 補正も始める。password は Keychain から。
+    /// 選んだ受信機につなぎ、必要なら NTRIP 補正も始める。password は Keychain から。
     public func connectRTK(settings: RTKSettings, password: String) {
         iphone.stop()
         setMain {
@@ -167,7 +181,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
             self.deviceConnected = false
             self.fix = .none
             self.horizontalAccuracyMeters = nil
-            self.message = "ViDoc を探しています"
+            self.message = "\(self.receiverModel.name) を探しています"
             self.vidocLine = "探索中"
             self.ntripLine = settings.correctionsEnabled ? "認証中" : "未接続"
         }

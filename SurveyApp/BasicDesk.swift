@@ -401,10 +401,12 @@ struct BasicDesk: View {
             }
             HStack(alignment: .top, spacing: 10) {
                 DeskTile(title: "SIMA", systemImage: "doc.text", identifier: "basic-export-sima") {
-                    if billing.gate.allows(.sima) {
-                        field.exportBasic(.sima)
-                    } else {
-                        showsPaywall = true
+                    Task {
+                        if await billing.confirmAccess(to: .sima) {
+                            field.exportBasic(.sima)
+                        } else {
+                            showsPaywall = true
+                        }
                     }
                 }
                 DeskTile(title: "バックアップ", systemImage: "archivebox", identifier: "basic-backup") {

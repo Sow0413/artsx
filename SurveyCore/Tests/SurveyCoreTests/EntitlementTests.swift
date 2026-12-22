@@ -307,6 +307,149 @@ final class EntitlementTests: XCTestCase {
         XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: .standard))
         XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: .free))
         XCTAssertFalse(CommandTowerAccess.allows(enforced: true, ticketAllowsCommander: false, storePlan: nil))
+        XCTAssertFalse(
+            CommandTowerAccess.allows(
+                enforced: true,
+                ticketAllowsCommander: false,
+                storePlan: .advance,
+                ticketsReady: true
+            )
+        )
+        XCTAssertTrue(
+            CommandTowerAccess.allows(
+                enforced: true,
+                ticketAllowsCommander: true,
+                storePlan: nil,
+                ticketsReady: true
+            )
+        )
+    }
+
+    func testStoreKitFallbackUnlocksByTierWhenTicketsAreNotReady() {
+        XCTAssertFalse(PaidFeatureAccess.ticketsReady(verifierConfigured: false, seatSyncConfigured: false))
+        XCTAssertFalse(PaidFeatureAccess.ticketsReady(verifierConfigured: true, seatSyncConfigured: false))
+        XCTAssertFalse(PaidFeatureAccess.ticketsReady(verifierConfigured: false, seatSyncConfigured: true))
+        XCTAssertTrue(PaidFeatureAccess.ticketsReady(verifierConfigured: true, seatSyncConfigured: true))
+        XCTAssertFalse(UnconfiguredTicketVerifier().isConfigured)
+        XCTAssertFalse(UnconfiguredSeatSync().isConfigured)
+
+        for feature in PaidFeature.freeFeatures {
+            XCTAssertTrue(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: nil,
+                    ticketsReady: false
+                ),
+                feature.rawValue
+            )
+        }
+
+        for feature in PaidFeature.standardFeatures {
+            XCTAssertTrue(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: .standard,
+                    ticketsReady: false
+                ),
+                "standard \(feature.rawValue)"
+            )
+            XCTAssertTrue(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: .advance,
+                    ticketsReady: false
+                ),
+                "advance \(feature.rawValue)"
+            )
+            XCTAssertFalse(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: .free,
+                    ticketsReady: false
+                ),
+                "free \(feature.rawValue)"
+            )
+            XCTAssertFalse(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: nil,
+                    ticketsReady: false
+                ),
+                "none \(feature.rawValue)"
+            )
+        }
+
+        XCTAssertFalse(
+            PaidFeatureAccess.allows(
+                feature: .commander,
+                enforced: true,
+                ticketAllows: false,
+                storePlan: .standard,
+                ticketsReady: false
+            )
+        )
+        XCTAssertTrue(
+            PaidFeatureAccess.allows(
+                feature: .commander,
+                enforced: true,
+                ticketAllows: false,
+                storePlan: .advance,
+                ticketsReady: false
+            )
+        )
+        XCTAssertTrue(
+            PaidFeatureAccess.allows(
+                feature: .cadStakeout,
+                enforced: false,
+                ticketAllows: false,
+                storePlan: nil,
+                ticketsReady: true
+            )
+        )
+    }
+
+    func testReadyTicketsIgnoreStoreKitFallback() {
+        for feature in PaidFeature.standardFeatures + PaidFeature.advanceFeatures {
+            XCTAssertFalse(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: false,
+                    storePlan: .advance,
+                    ticketsReady: true
+                ),
+                feature.rawValue
+            )
+            XCTAssertTrue(
+                PaidFeatureAccess.allows(
+                    feature: feature,
+                    enforced: true,
+                    ticketAllows: true,
+                    storePlan: nil,
+                    ticketsReady: true
+                ),
+                feature.rawValue
+            )
+        }
+        XCTAssertTrue(
+            PaidFeatureAccess.allows(
+                feature: .sima,
+                enforced: true,
+                ticketAllows: true,
+                storePlan: .free,
+                ticketsReady: false
+            )
+        )
     }
 
     private func sample(

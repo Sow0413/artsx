@@ -20,6 +20,8 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
     public var stage: PositionStage
     /// 段階0の iPhone だけで付く。ポール高ではない。
     public var stature: StatureRecord?
+    /// つないだ受信機の機種名。iPhone 単独と古い記録は nil。
+    public var receiverModel: String?
     /// ViDoc の Ver_ バナー。古い記録は nil。
     public var firmware: String?
     /// ポール高または下レーザー。カメラオフセットとは別。
@@ -110,6 +112,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         receiver = try container.decode(ReceiverKind.self, forKey: .receiver)
         stage = try container.decode(PositionStage.self, forKey: .stage)
         stature = try container.decodeIfPresent(StatureRecord.self, forKey: .stature)
+        receiverModel = try container.decodeIfPresent(String.self, forKey: .receiverModel)
         firmware = try container.decodeIfPresent(String.self, forKey: .firmware)
         antennaMethod = try container.decodeIfPresent(String.self, forKey: .antennaMethod)
         groundHeightMeters = try container.decodeIfPresent(Double.self, forKey: .groundHeightMeters)
@@ -140,6 +143,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         try container.encode(receiver, forKey: .receiver)
         try container.encode(stage, forKey: .stage)
         try container.encodeIfPresent(stature, forKey: .stature)
+        try container.encodeIfPresent(receiverModel, forKey: .receiverModel)
         try container.encodeIfPresent(firmware, forKey: .firmware)
         try container.encodeIfPresent(antennaMethod, forKey: .antennaMethod)
         try container.encodeIfPresent(groundHeightMeters, forKey: .groundHeightMeters)
@@ -157,7 +161,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         case solution, solutionLabel, satellites, satelliteCount, pdop
         case horizontalAccuracyMeters, verticalAccuracyMeters, correctionAgeSeconds, correctionSource
         case observedAt, durationSeconds, epochCount, receiver, stage, stature
-        case firmware, antennaMethod, groundHeightMeters, hdop, vdop
+        case receiverModel, firmware, antennaMethod, groundHeightMeters, hdop, vdop
         case tiltMedianDegrees, tiltMeanDegrees, tiltMaxDegrees, calibrationUsedAt
         case rawFileName, rawRestoreNote
     }

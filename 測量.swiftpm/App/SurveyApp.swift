@@ -38,6 +38,7 @@ struct SurveyApp: App {
 /// 現場アプリはそのまま。iPad だけ司令塔へ入り、Advance の権利で開く。
 struct AppShell: View {
     @EnvironmentObject private var billing: BillingController
+    @Environment(\.scenePhase) private var scenePhase
     let source: any PositionSource
     let tiles: TileStore
     let packDirectory: URL
@@ -67,7 +68,13 @@ struct AppShell: View {
             PaywallView()
         }
         .task {
+            await billing.refreshStoreEntitlement()
             await openPreviewIfRequested()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await billing.refreshStoreEntitlement() }
+            }
         }
         .onChange(of: billing.storePlan) { _, plan in
             if showsPaywall, plan == .advance, isPad {

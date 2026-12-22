@@ -241,7 +241,7 @@ struct MeasureLogView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .accessibilityIdentifier("rtk-status")
-                Text("ViDoc \(session.vidocLine)")
+                Text("\(session.receiverModel.name) \(session.vidocLine)")
                     .font(SurveyType(15, .heavy))
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -258,7 +258,15 @@ struct MeasureLogView: View {
                 .font(SurveyType(15, .semibold))
                 .foregroundStyle(field.gnssState == .reconnecting ? SurveyColor.amber : SurveyColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: field.scanGNSS) {
+            Button {
+                Task {
+                    if await billing.confirmAccess(to: .externalReceiver) {
+                        field.scanGNSS()
+                    } else {
+                        showsPaywall = true
+                    }
+                }
+            } label: {
                 Text("近くの GNSS を探す")
                     .font(SurveyType(16, .heavy))
                     .frame(maxWidth: .infinity, minHeight: OutdoorContrast.primaryPoints)
@@ -267,9 +275,16 @@ struct MeasureLogView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("gnss-scan")
             ForEach(field.gnssChoices.prefix(8)) { choice in
                 Button {
-                    field.chooseGNSS(choice.id)
+                    Task {
+                        if await billing.confirmAccess(to: .externalReceiver) {
+                            field.chooseGNSS(choice.id)
+                        } else {
+                            showsPaywall = true
+                        }
+                    }
                 } label: {
                     Text(choice.name)
                         .font(SurveyType(16, .heavy))
@@ -291,7 +306,7 @@ struct MeasureLogView: View {
         case .clas: quality = "CLAS"
         case .standalone, .none: quality = "単独"
         }
-        let place = session.mode == .rtk ? "ViDoc" : "iPhone"
+        let place = session.mode == .rtk ? session.receiverModel.name : "iPhone"
         return session.message.isEmpty ? "\(place) \(quality)" : "\(place) \(quality) \(session.message)"
     }
     #endif

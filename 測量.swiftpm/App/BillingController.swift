@@ -4,9 +4,9 @@ import UIKit
 import SurveyCore
 
 /// StoreKit 2 の購入、復元、更新の監視。
-/// 起動直後にはストアへ聞かない。出す画面のプランを開いたときだけ始める。
-/// 署名なしの UI テストが、App Store のサインインを出さないため。
-/// 有料機能を開けるかは権利票側。ここでの購読表示は、Apple ID の状態を見せるだけ。
+/// 起動と前面復帰では `Transaction.currentEntitlements` だけを読む。`AppStore.sync()` は復元のときだけ。
+/// 署名なしの UI テスト（`-surveyUITest`）ではストアへ聞かない。
+/// 権利票が繋がるまでは、検証済みの StoreKit 購読で枠どおりに有料機能を開ける。
 @MainActor
 final class BillingController: ObservableObject {
     let gate: EntitlementController
@@ -54,18 +54,58 @@ final class BillingController: ObservableObject {
     }
 
     func activate() async {
+        if Self.skipsStoreQueries { return }
         listenIfNeeded()
         await loadProducts()
         await refreshStorePlan()
     }
 
-    /// iPad 司令塔。権利票が無くても、Sandbox の Advance 購読なら開ける。
+    /// 権利票の検証鍵と座席同期の両方が揃ったときだけ、権利票を本線にする。
+    var ticketsReady: Bool {
+        PaidFeatureAccess.ticketsReady(
+            verifierConfigured: gate.verifier.isConfigured,
+            seatSyncConfigured: seatSync.isConfigured
+        )
+    }
+
+    /// 有料機能。権利票が本線。権利票が未接続のあいだは、検証済みの StoreKit 購読で枠どおりに開ける。
+    func allows(_ feature: PaidFeature, at now: Date = Date()) -> Bool {
+        PaidFeatureAccess.allows(
+            feature: feature,
+            enforced: gate.enforced,
+            ticketAllows: gate.allows(feature, at: now),
+            storePlan: storePlan,
+            ticketsReady: ticketsReady
+        )
+    }
+
+    /// iPad 司令塔。権利票が無くても、権利票が未接続なら Sandbox の Advance 購読で開ける。
     func allowsCommander(at now: Date = Date()) -> Bool {
         CommandTowerAccess.allows(
             enforced: gate.enforced,
             ticketAllowsCommander: gate.allows(.commander, at: now),
-            storePlan: storePlan
+            storePlan: storePlan,
+            ticketsReady: ticketsReady
         )
+    }
+
+    /// 起動・前面復帰。商品一覧は取らず、いまの購読だけを読み直す。
+    func refreshStoreEntitlement() async {
+        if Self.skipsStoreQueries { return }
+        listenIfNeeded()
+        await refreshStorePlan()
+    }
+
+    /// 有料の入口。先に購読を読み直してから判定する。
+    func confirmAccess(to feature: PaidFeature) async -> Bool {
+        if gate.enforced {
+            await refreshStoreEntitlement()
+        }
+        return allows(feature)
+    }
+
+    private static var skipsStoreQueries: Bool {
+        ProcessInfo.processInfo.arguments.contains("-surveyUITest")
     }
 
     func product(for plan: SubscriptionPlan) -> Product? {
@@ -95,7 +135,8 @@ final class BillingController: ObservableObject {
             switch result {
             case .success(let verification):
                 await handle(verification)
-                statusMessage = gate.enforced ? copy.purchasedWhileLocked : copy.purchased
+                let unlocked = !gate.enforced || allows(.ntripRTK) || allows(.commander)
+                statusMessage = unlocked ? copy.purchased : copy.purchasedWhileLocked
                 await refreshTicket(keepExistingStatus: true)
             case .userCancelled:
                 statusMessage = copy.cancelled

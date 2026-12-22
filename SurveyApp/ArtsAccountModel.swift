@@ -135,6 +135,7 @@ final class ArtsAccountModel: ObservableObject {
             lastMessage = ArtsAccount.message(r)
         }
         adopt()
+        await account.refreshReceivers()
     }
 
     /// 購入の印。利用券がまだなら一度取りに行く。

@@ -105,3 +105,11 @@ Xcode のターゲットは `project.yml` が `SurveyApp/` 全体（Info.plist �
 - RTCM を FFF2 へ MTU 分割で書いたとき、quality が 4 になるか。補正遅れは GGA の age を優先し、空欄のときだけ最後に書いた時刻から数える。
 - GST は次の GGA から水平・高さの精度に入る。1エポック遅れる。
 - 記録タブの「近くの GNSS を探す」は位置を読まない古い BLE。ViDoc 接続中は無視する。
+
+## 受信機の機種を替える（2026-12-22）
+
+- 機種ごとに違う所は `ReceiverProfile`（BLE の口、開始手順、レーザー・傾き・生データの有無）だけに置く。
+- 機種の一覧は `ReceiverCatalog`。国土地理院の1級・2級の登録機種（`ReceiverRegistry`）と、登録の無い ViDoc・Drogger RWS 系・R10。
+- 選ぶ所は RTK 画面の「受信機」。選択は端末ごとに残る。口の仕様が無い機種は一覧に出すが選べない。
+- 機種を足すときは、メーカーの公開仕様か実機で口を確かめてから `ReceiverProfile` を1つ足し、機種に割り当てる。
+- 実機で確認済みは ViDoc だけ。Drogger は公開サンプルの UUID による実装で、NMEA 受信と RTCM の書き込みは実機未確認。

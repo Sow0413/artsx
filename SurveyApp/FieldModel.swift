@@ -344,6 +344,13 @@ final class FieldModel: ObservableObject {
     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
     var rtkSession: RTKPositionSession? { source as? RTKPositionSession }
     #endif
+    var receiverModel: ReceiverModel {
+        #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        return rtkSession?.receiverModel ?? ReceiverCatalog.viDoc
+        #else
+        return ReceiverCatalog.viDoc
+        #endif
+    }
     private var camera: MapCameraFollow
     private var readTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
@@ -487,6 +494,11 @@ final class FieldModel: ObservableObject {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
         rtkSession?.onDeviceTilt = { [weak self] degrees in
             self?.noteTilt(degrees, fromDevice: true)
+        }
+        rtkSession?.onReceiverChange = { [weak self] in
+            self?.receiverFirmware = nil
+            self?.dropLaserHeightIfUnsupported()
+            self?.objectWillChange.send()
         }
         rtkSession?.onLaserDistance = { [weak self] meters in
             self?.instrument.laserMeters = meters
@@ -4467,6 +4479,15 @@ final class FieldModel: ObservableObject {
     func refreshInstrument() {
         guard let name = drawing.project?.name else { return }
         instrument = ProjectStore.loadInstrument(projectName: name, at: drawing.projectsRoot)
+        dropLaserHeightIfUnsupported()
+    }
+
+    /// 下レーザーのアンテナ高は ViDoc の筐体寸法を足す。レーザーの無い機種では使わない。
+    private func dropLaserHeightIfUnsupported() {
+        guard instrument.antennaMethod == "laser",
+              !receiverModel.profile.capabilities.contains(.laser) else { return }
+        instrument.antennaMethod = "pole"
+        instrumentMessage = "\(receiverModel.name) に下レーザーはありません。ポール高に替えました。"
     }
 
     func saveInstrument() {
@@ -4530,6 +4551,7 @@ final class FieldModel: ObservableObject {
 
     private func startRawCapture(_ observation: FieldObservation) {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        guard receiverModel.profile.capabilities.contains(.rawCapture) else { return }
         guard rawCaptureStatus != "記録中" else { return }
         let started = observation.captured.timestamp
         let name = RawObsFile.baseName(point: observation.name, started: started)
@@ -4599,7 +4621,7 @@ final class FieldModel: ObservableObject {
             return
         }
         guard let base = try? PPKLog.begin(
-            deviceName: "ViDoc",
+            deviceName: receiverModel.name,
             antennaHeightMeters: instrument.antennaToGroundMeters,
             in: documents
         ) else {
@@ -4642,6 +4664,7 @@ final class FieldModel: ObservableObject {
 
     private func annotate(_ condition: inout ObservationCondition, position: GeodeticPosition) {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        if rtkSession?.mode == .rtk { condition.receiverModel = receiverModel.name }
         condition.firmware = receiverFirmware ?? rtkSession?.firmwareVersion
         #else
         condition.firmware = receiverFirmware
@@ -4656,7 +4679,7 @@ final class FieldModel: ObservableObject {
         condition.tiltMeanDegrees = tiltMeanDegrees
         condition.tiltMaxDegrees = tiltMaxDegrees
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
-           let record = IMUCalibrationStore.latest(hardwareID: DeviceIdentity.machine, bleName: "ViDoc", in: documents) {
+           let record = IMUCalibrationStore.latest(hardwareID: DeviceIdentity.machine, bleName: receiverModel.name, in: documents) {
             condition.calibrationUsedAt = record.recordedAt
         }
     }
