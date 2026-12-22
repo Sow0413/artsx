@@ -9,26 +9,18 @@ struct SidebarView: View {
 
     var body: some View {
         let _ = vm.track()
-        List {
+        // 11インチ横では List 全体が長く、初期表示で子機 R02〜R04 が下のボタンの下へ隠れる。
+        // 頭・申請・子機は先に出し、点の列だけを残りの高さで送る。
+        VStack(alignment: .leading, spacing: 0) {
             SiteHeaderSection(header: store.header)
+                .padding(.horizontal, 8)
             RequestsSection(store: store)
-            Section("子機") {
-                // 11インチ横では縦に積むと灰色の子機（受信なし）が下のボタンの下へ隠れる。
-                HStack(spacing: 6) {
-                    CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
-                    CommandButton(title: "基準点", identifier: "control-points-sidebar") { store.show(.controlPoints) }
-                }
-                ForEach(store.roverRows) { row in
-                    RoverRowView(row: row)
-                        .contentShape(Rectangle())
-                        .onTapGesture { store.selectRover(row.roverNo) }
-                }
-            }
+                .padding(.horizontal, 8)
+            RoverListSection(store: store)
+                .padding(.horizontal, 8)
             PointListSection(store: store)
+            BottomButtons(store: store)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom) { BottomButtons(store: store) }
         .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
@@ -39,19 +31,18 @@ struct SidebarView: View {
 struct SiteHeaderSection: View {
     let header: SiteHeaderModel
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(header.siteNo.map { "現場 \($0)" } ?? "現場なし")
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if let crs = header.crs { Text(crs).font(.caption).foregroundStyle(.secondary) }
-                Text(header.summaryText).font(.subheadline)
-                if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
-                if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
-            }
-            .padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(header.siteNo.map { "現場 \($0)" } ?? "現場なし")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let crs = header.crs { Text(crs).font(.caption2).foregroundStyle(.secondary) }
+            Text(header.summaryText).font(.caption).lineLimit(2)
+            if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
+            if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
         }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -62,11 +53,16 @@ struct RequestsSection: View {
     var body: some View {
         let _ = vm.track()
         let r = store.requests
-        Section("申請 (\(r.requests.count))") {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("申請 (\(r.requests.count))")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
             ForEach(r.requests) { q in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(q.deviceName ?? q.deviceID).font(.subheadline)
-                    Text(q.at ?? "").font(.caption2).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(q.deviceName ?? q.deviceID).font(.caption.weight(.semibold)).lineLimit(1)
+                        Text(q.at ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { requestActions(r, q) }
                         VStack(alignment: .leading, spacing: 6) { requestActions(r, q) }
@@ -76,6 +72,7 @@ struct RequestsSection: View {
             if let t = r.approveBlockedText { Text(t).font(.caption2).foregroundStyle(.orange) }
             if let m = r.message { Text(m).font(.caption2).foregroundStyle(.red) }
         }
+        .padding(.vertical, 2)
         .task { await r.refresh() }
     }
 
@@ -90,6 +87,32 @@ struct RequestsSection: View {
         .buttonStyle(.plain)
         CommandButton(title: "承認", isDisabled: r.isFull || r.busy) { Task { await store.approve(q.rid) } }
         CommandButton(title: "却下", role: .destructive, isDisabled: r.busy) { Task { await r.deny(q.rid) } }
+    }
+}
+
+struct RoverListSection: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+
+    var body: some View {
+        let _ = vm.track()
+        VStack(alignment: .leading, spacing: 4) {
+            Text("子機")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
+                CommandButton(title: "基準点", identifier: "control-points-sidebar") { store.show(.controlPoints) }
+            }
+            ForEach(store.roverRows) { row in
+                RoverRowView(row: row)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.selectRover(row.roverNo) }
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar-rovers")
     }
 }
 
@@ -110,15 +133,25 @@ struct RoverRowView: View {
                 .background(row.tone.color.opacity(0.28), in: Capsule())
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.correctionText).font(.caption2).lineLimit(1)
-                Text(row.progressText).font(.caption2).lineLimit(1)
-                if let s = row.silentText { Text(s).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                if let b = row.batteryText { Text(b).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 4) {
+                    Text(row.progressText).font(.caption2).lineLimit(1)
+                    if let b = row.batteryText { Text(b).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                if let s = row.silentText {
+                    Text(s)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("rover-silent-\(row.roverNo)")
+                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .opacity(row.tone == .gray ? 0.6 : 1)
-        .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-        .listRowBackground(row.isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .padding(.vertical, 2)
+        .background(row.isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("rover-row-\(row.roverNo)")
     }
 }
 
@@ -131,11 +164,16 @@ struct PointListSection: View {
     var body: some View {
         let _ = vm.track()
         let p = store.points
-        Section("点（\(p.countText)）") {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("点（\(p.countText)）")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
             TextField("点名", text: $query)
                 .commandPointQuery()
                 .autocorrectionDisabled()
                 .font(.footnote)
+                .padding(.horizontal, 8)
                 .onChangeCompat(of: query) { p.query = $0 }
             Picker("絞り込み", selection: $filter) {
                 Text("全部").tag(0)
@@ -143,21 +181,29 @@ struct PointListSection: View {
                 Text("済み").tag(2)
             }
             .pickerStyle(.segmented)
+            .padding(.horizontal, 8)
             .onChangeCompat(of: filter) { p.filter = [.all, .remaining, .done][$0] }
-            ForEach(p.rows) { r in
-                HStack(spacing: 4) {
-                    Text(r.isDone ? "●" : "◇").font(.caption)
-                    Text(r.point.name).font(.subheadline)
-                    Spacer(minLength: 0)
-                    if let rv = store.assignment.rover(of: r.point.name) {
-                        Text(rv)
-                            .font(.caption2)
-                            .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+            List {
+                ForEach(p.rows) { r in
+                    HStack(spacing: 4) {
+                        Text(r.isDone ? "●" : "◇").font(.caption)
+                        Text(r.point.name).font(.subheadline)
+                        Spacer(minLength: 0)
+                        if let rv = store.assignment.rover(of: r.point.name) {
+                            Text(rv)
+                                .font(.caption2)
+                                .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+                        }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.selectPoint(r.point.name) }
+                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                    .listRowBackground(Color.clear)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { store.selectPoint(r.point.name) }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(maxHeight: 132)
         }
     }
 }
@@ -168,7 +214,6 @@ struct BottomButtons: View {
 
     var body: some View {
         let _ = vm.track()
-        // 細い左欄では1列に積むと高さが足りず、灰色の子機の「受信なし」が隠れる。短いボタンは横に並べる。
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 CommandButton(title: "参加 QR") { store.show(.joinQR) }

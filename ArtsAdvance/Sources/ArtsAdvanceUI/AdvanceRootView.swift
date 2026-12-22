@@ -35,14 +35,14 @@ public struct AdvanceRootView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 HStack(alignment: .top, spacing: 0) {
                     if plan.showsSidebar {
-                        floatingPanel(width: CGFloat(plan.sidebarIdeal)) {
+                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: geo.size.height - 66) {
                             SidebarView(store: vm.store)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("advance-sidebar")
                     }
                     Spacer(minLength: 0)
-                    floatingPanel(width: CGFloat(plan.detailIdeal)) {
+                    floatingPanel(width: CGFloat(plan.detailIdeal), maxHeight: geo.size.height - 66) {
                         DetailView(store: vm.store)
                     }
                     .accessibilityElement(children: .contain)
@@ -72,10 +72,10 @@ public struct AdvanceRootView: View {
         .accessibilityIdentifier(vm.store.board == nil ? "advance-loading" : "advance-ready")
     }
 
-    private func floatingPanel<V: View>(width: CGFloat, @ViewBuilder content: () -> V) -> some View {
+    private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, @ViewBuilder content: () -> V) -> some View {
         content()
-            .frame(width: width)
-            .frame(maxHeight: .infinity)
+            .frame(width: width, alignment: .top)
+            .frame(maxHeight: maxHeight, alignment: .top)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }

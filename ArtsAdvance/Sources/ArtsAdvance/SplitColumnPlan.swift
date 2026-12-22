@@ -44,21 +44,21 @@ public struct SplitColumnPlan: Equatable, Sendable {
         let threeColumn = landscape && width >= 1_000
         if threeColumn && width >= 1_280 {
             // 12.9" / 13" の横置き。地図は端まで塗り、左右は浮く板。
-            // 右は採否の文が収まる幅。間の地図は画面の半分より広い。
-            return SplitColumnPlan(sidebarMin: 200, sidebarIdeal: 220, sidebarMax: 236,
-                                   detailMin: 260, detailIdeal: 292, detailMax: 308,
-                                   contentMin: 520, showsSidebar: true)
+            // 右は採否の文が収まる幅。間の地図は画面の半分より広い。幅は広げない。
+            return SplitColumnPlan(sidebarMin: 196, sidebarIdeal: 208, sidebarMax: 220,
+                                   detailMin: 252, detailIdeal: 276, detailMax: 292,
+                                   contentMin: 560, showsSidebar: true)
         }
         if threeColumn {
-            // 10.2" / 10.9" / 11" の横置き。左は細く、右は採否が折れない幅。
-            return SplitColumnPlan(sidebarMin: 176, sidebarIdeal: 196, sidebarMax: 208,
-                                   detailMin: 248, detailIdeal: 268, detailMax: 284,
-                                   contentMin: 420, showsSidebar: true)
+            // 10.2" / 10.9" / 11" の横置き。左は細く、右は採否が折れない幅。幅は広げない。
+            return SplitColumnPlan(sidebarMin: 172, sidebarIdeal: 184, sidebarMax: 196,
+                                   detailMin: 248, detailIdeal: 260, detailMax: 272,
+                                   contentMin: 460, showsSidebar: true)
         }
         // 縦置き。左は出さない。右は浮く板で、地図はその下まで端まで塗る。
         // 11インチ縦は採否の理由文が収まる幅にし、印は板の左へ寄せる。
         let wide = width >= 1_000
-        let detailIdeal = wide ? 260.0 : 252.0
+        let detailIdeal = wide ? 248.0 : 248.0
         return SplitColumnPlan(sidebarMin: 188, sidebarIdeal: 216, sidebarMax: 240,
                                detailMin: wide ? 200 : 220,
                                detailIdeal: detailIdeal,

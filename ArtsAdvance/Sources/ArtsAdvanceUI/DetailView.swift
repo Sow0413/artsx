@@ -40,6 +40,7 @@ struct DetailView: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .commandInlineNavigationTitle()
         .padding(.horizontal, 4)
         .accessibilityElement(children: .contain)
@@ -147,9 +148,9 @@ struct ReviewQueueView: View {
     @EnvironmentObject private var vm: AdvanceViewModel
     var body: some View {
         let _ = vm.track()
-        List {
+        VStack(alignment: .leading, spacing: 8) {
             if !store.unsent.isEmpty {
-                Section { CommandButton(title: "未送信 \(store.unsent.count) 件を送り直す") { Task { await store.retryUnsent() } } }
+                CommandButton(title: "未送信 \(store.unsent.count) 件を送り直す") { Task { await store.retryUnsent() } }
             }
             ForEach(store.rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
@@ -177,15 +178,15 @@ struct ReviewQueueView: View {
                         VStack(alignment: .leading, spacing: 6) { reviewActions(row) }
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 12))
-                .listRowBackground(Color.clear)
+                .padding(.vertical, 4)
             }
             if !store.mismatched.isEmpty {
-                Section("食い違い（同じ観測番号で中身が違う）") { ForEach(store.mismatched) { Text("\($0.pointName) \($0.roverNo) \($0.obsID)") } }
+                Text("食い違い（同じ観測番号で中身が違う）").font(.caption.weight(.semibold))
+                ForEach(store.mismatched) { Text("\($0.pointName) \($0.roverNo) \($0.obsID)") }
             }
             if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
         }
-        .scrollContentBackground(.hidden)
+        .padding(.horizontal, 4)
         .navigationTitle("採否 \(store.pendingCount)")
     }
 
