@@ -30,11 +30,11 @@ final class CommandTowerLayoutTests: XCTestCase {
             "-AppleLocale", "ja_JP",
         ]
         // 向きは起動してから変える。アプリが前に無い時に向きを変えると、シミュレーターが確認を返さず止まる。
+        // 起動直後は合成の現場の読み込みでメインが詰まり、回転の確認がタイムアウトすることがあるので、先に画面の用意を待つ。
         app.launch()
-        XCUIDevice.shared.orientation = orientation
-
         let ready = app.descendants(matching: .any)["advance-ready"]
         XCTAssertTrue(ready.waitForExistence(timeout: 25), "合成の現場が開かない")
+        setOrientation(orientation, app: app)
         let landscape = name == "landscape"
         add(uprightAttachment(name: "\(name)-opened", landscape: landscape))
 
@@ -114,6 +114,21 @@ final class CommandTowerLayoutTests: XCTestCase {
         let leave = app.descendants(matching: .any)["command-leave-field"]
         let leaveByLabel = app.buttons["現場の画面へ戻る"]
         XCTAssertTrue(leave.waitForExistence(timeout: 5) || leaveByLabel.waitForExistence(timeout: 2), "現場へ戻るボタンが無い")
+    }
+
+    /// 回転の確認が一度遅れても、画面の幅と高さで向きを確かめてから進む。
+    private func setOrientation(_ orientation: UIDeviceOrientation, app: XCUIApplication) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch
+        let wantsLandscape = orientation == .landscapeLeft || orientation == .landscapeRight
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            if window.exists {
+                let wide = window.frame.width > window.frame.height
+                if wantsLandscape == wide { return }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
     }
 
     private func uprightAttachment(name: String, landscape: Bool) -> XCTAttachment {

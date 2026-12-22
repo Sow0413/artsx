@@ -13,8 +13,11 @@ struct SidebarView: View {
             SiteHeaderSection(header: store.header)
             RequestsSection(store: store)
             Section("子機") {
-                CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
-                CommandButton(title: "基準点", identifier: "control-points-sidebar") { store.show(.controlPoints) }
+                // 11インチ横では縦に積むと灰色の子機（受信なし）が下のボタンの下へ隠れる。
+                HStack(spacing: 6) {
+                    CommandButton(title: "接続状況", identifier: "devices-overview-sidebar") { store.show(.devices) }
+                    CommandButton(title: "基準点", identifier: "control-points-sidebar") { store.show(.controlPoints) }
+                }
                 ForEach(store.roverRows) { row in
                     RoverRowView(row: row)
                         .contentShape(Rectangle())
@@ -165,25 +168,25 @@ struct BottomButtons: View {
 
     var body: some View {
         let _ = vm.track()
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { buttonContents }
-            VStack(alignment: .leading, spacing: 6) { buttonContents }
+        // 細い左欄では1列に積むと高さが足りず、灰色の子機の「受信なし」が隠れる。短いボタンは横に並べる。
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                CommandButton(title: "参加 QR") { store.show(.joinQR) }
+                CommandButton(title: "接続状況") { store.show(.devices) }
+            }
+            HStack(spacing: 6) {
+                CommandButton(title: "基準点") { store.show(.controlPoints) }
+                CommandButton(title: "採否 \(store.reviewBadge)") { store.show(.reviewQueue) }
+            }
+            CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
+            CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
+                Task { await store.saveAssignment() }
+            }
+            CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial)
-    }
-
-    @ViewBuilder private var buttonContents: some View {
-        CommandButton(title: "参加 QR") { store.show(.joinQR) }
-        CommandButton(title: "接続状況") { store.show(.devices) }
-        CommandButton(title: "基準点") { store.show(.controlPoints) }
-        CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
-        CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
-            Task { await store.saveAssignment() }
-        }
-        CommandButton(title: "採否 \(store.reviewBadge)") { store.show(.reviewQueue) }
-        CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
     }
 }
 #endif
