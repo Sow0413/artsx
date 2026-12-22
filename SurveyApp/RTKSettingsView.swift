@@ -111,7 +111,6 @@ struct RTKSettingsView: View {
                 if session.receiverModel.profile.searchesPort, session.mode == .rtk, !session.deviceConnected {
                     NearbyReceiverSection(session: session)
                 }
-                ReceiverAbilitySection(session: session)
 
                 Section {
                     if session.mode == .rtk {
@@ -127,6 +126,8 @@ struct RTKSettingsView: View {
                         .disabled(enabled && (user.isEmpty || password.isEmpty))
                     }
                 }
+
+                ReceiverAbilitySection(session: session)
 
                 if !session.ntripLine.isEmpty, session.ntripLine != "未接続", session.ntripLine != "認証中", !session.ntripLine.hasPrefix("補正受信中"), !session.ntripLine.hasPrefix("NTRIP 接続") {
                     Section {
