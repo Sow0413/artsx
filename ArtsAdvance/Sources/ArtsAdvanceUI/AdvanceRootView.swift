@@ -73,7 +73,7 @@ public struct AdvanceRootView: View {
     }
 
     /// 板は中身の高さで止める。`maxHeight` だけだと親の提案いっぱいに伸びて地図を隠す。
-    private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: () -> V) -> some View {
+    private func floatingPanel<V: View>(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: @escaping () -> V) -> some View {
         HuggingPanel(width: width, maxHeight: maxHeight, style: style, content: content)
     }
 }
@@ -93,6 +93,12 @@ private struct HuggingPanel<V: View>: View {
     let maxHeight: CGFloat
     let style: PanelStyle
     @ViewBuilder var content: () -> V
+    init(width: CGFloat, maxHeight: CGFloat, style: PanelStyle, @ViewBuilder content: @escaping () -> V) {
+        self.width = width
+        self.maxHeight = maxHeight
+        self.style = style
+        self.content = content
+    }
     @State private var contentHeight: CGFloat = 0
 
     var body: some View {
