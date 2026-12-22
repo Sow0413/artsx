@@ -189,11 +189,19 @@ public enum TicketVerificationResult: Equatable, Sendable {
 
 /// Ed25519 の検証口。公開鍵とテストベクトルが決まるまで、本番の鍵はここに置かない。
 public protocol EntitlementTicketVerifier: Sendable {
+    /// 公開鍵が入り、署名を確かめられるとき true。空の鍵は false。
+    var isConfigured: Bool { get }
     func verify(signedPayload: Data, signature: Data) -> TicketVerificationResult
+}
+
+extension EntitlementTicketVerifier {
+    public var isConfigured: Bool { true }
 }
 
 public struct UnconfiguredTicketVerifier: EntitlementTicketVerifier {
     public init() {}
+
+    public var isConfigured: Bool { false }
 
     public func verify(signedPayload: Data, signature: Data) -> TicketVerificationResult {
         .rejected(.verifierNotConfigured)
@@ -240,11 +248,19 @@ public enum SeatSyncError: Error, Equatable, Sendable {
 
 /// 座席の同期口。サーバー仕様が決まったら、この先に実装を差す。
 public protocol SeatSyncing: Sendable {
+    /// サーバーへ権利票を取りに行けるとき true。未接続は false。
+    var isConfigured: Bool { get }
     func fetchTicket(_ request: SeatSyncRequest) async throws -> SignedTicketEnvelope
+}
+
+extension SeatSyncing {
+    public var isConfigured: Bool { true }
 }
 
 public struct UnconfiguredSeatSync: SeatSyncing {
     public init() {}
+
+    public var isConfigured: Bool { false }
 
     public func fetchTicket(_ request: SeatSyncRequest) async throws -> SignedTicketEnvelope {
         throw SeatSyncError.notConfigured

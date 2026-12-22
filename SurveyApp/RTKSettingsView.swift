@@ -8,7 +8,9 @@ import SurveyCore
 struct RTKSettingsView: View {
     @ObservedObject var session: RTKPositionSession
     let siteDirectory: URL
+    @EnvironmentObject private var billing: BillingController
     @Environment(\.dismiss) private var dismiss
+    @State private var showsPaywall = false
 
     @State private var enabled = true
     @State private var host = "d-gnss.jp"
@@ -61,7 +63,15 @@ struct RTKSettingsView: View {
                             guard !trimmed.isEmpty, visibleMount != trimmed else { return }
                             visibleMount = trimmed
                         }
-                    Button(action: fetchMounts) {
+                    Button {
+                        Task {
+                            if await billing.confirmAccess(to: .ntripRTK) {
+                                fetchMounts()
+                            } else {
+                                showsPaywall = true
+                            }
+                        }
+                    } label: {
                         Text(listing ? "一覧を取得中" : "マウント一覧を取得")
                             .font(SurveyType(16, .heavy))
                     }
@@ -135,6 +145,9 @@ struct RTKSettingsView: View {
                 Button("閉じる", role: .cancel) {}
             } message: {
                 Text(note)
+            }
+            .sheet(isPresented: $showsPaywall) {
+                PaywallView()
             }
         }
         .modifier(SurveyScheme())
@@ -221,6 +234,20 @@ struct RTKSettingsView: View {
     }
 
     private func connect() {
+        Task { await connectIfAllowed() }
+    }
+
+    private func connectIfAllowed() async {
+        guard await billing.confirmAccess(to: .externalReceiver) else {
+            showsPaywall = true
+            return
+        }
+        if enabled {
+            guard await billing.confirmAccess(to: .ntripRTK) else {
+                showsPaywall = true
+                return
+            }
+        }
         let port = UInt16(portText) ?? 2101
         let typed = password.isEmpty ? RTKKeychain.load(user: user) : password
         password = typed

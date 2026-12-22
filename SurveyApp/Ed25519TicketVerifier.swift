@@ -11,6 +11,8 @@ struct Ed25519TicketVerifier: EntitlementTicketVerifier, Sendable {
         self.rawPublicKeys = rawPublicKeys
     }
 
+    var isConfigured: Bool { !rawPublicKeys.isEmpty }
+
     func verify(signedPayload: Data, signature: Data) -> TicketVerificationResult {
         if rawPublicKeys.isEmpty { return .rejected(.verifierNotConfigured) }
         guard let ticket = try? EntitlementTicket.decode(signedPayload) else {

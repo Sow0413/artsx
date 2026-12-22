@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 struct DrawingTabView: View {
     @ObservedObject var field: FieldModel
     @ObservedObject var drawing: DrawingSession
+    @EnvironmentObject private var billing: BillingController
     @State private var importing = false
+    @State private var showsPaywall = false
     @State private var projectName = ""
     @State private var recordName = "起点"
     @State private var radiusDraft = ""
@@ -54,6 +56,9 @@ struct DrawingTabView: View {
                 }
             }
             .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $showsPaywall) {
+            PaywallView()
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: drawingTypes) { result in
             switch result {
@@ -426,7 +431,15 @@ struct DrawingTabView: View {
                     .foregroundStyle(SurveyColor.text)
                     .lineLimit(1)
                 Spacer()
-                Button("図面を読む") { importing = true }
+                Button("図面を読む") {
+                    Task {
+                        if await billing.confirmAccess(to: .drawingsOverlay) {
+                            importing = true
+                        } else {
+                            showsPaywall = true
+                        }
+                    }
+                }
                     .buttonStyle(SurveyPlainButton())
             }
             if let progress = drawing.importProgress {
