@@ -10,6 +10,7 @@ struct ControlPointListView: View {
     var body: some View {
         let _ = vm.track()
         List {
+            CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
             if let summary = store.controls.activeCorrectionSummary(now: store.clock.now()) {
                 Text(summary).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("control-correction-summary")

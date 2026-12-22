@@ -12,7 +12,9 @@ struct RootView: View {
     @StateObject private var field: FieldModel
     @StateObject private var appearance = SurveyAppearance()
     @State private var showsDrawingImport = false
+    @State private var showsSnapshotReceive = false
     var onOpenCommandTower: (() -> Void)? = nil
+    var incomingSnapshotURL: URL? = nil
 
     init(
         source: any PositionSource,
@@ -21,9 +23,11 @@ struct RootView: View {
         controlPoints: [ControlPoint] = [],
         controlPointNotice: String? = nil,
         siteDirectory: URL,
-        onOpenCommandTower: (() -> Void)? = nil
+        onOpenCommandTower: (() -> Void)? = nil,
+        incomingSnapshotURL: URL? = nil
     ) {
         self.onOpenCommandTower = onOpenCommandTower
+        self.incomingSnapshotURL = incomingSnapshotURL
         _field = StateObject(wrappedValue: FieldModel(
             source: source,
             tiles: tiles,
@@ -117,7 +121,22 @@ struct RootView: View {
             field.start()
             field.setSightForeground(scenePhase == .active)
             syncVolume()
+            #if canImport(ArtsAdvance)
+            if SnapshotReceiveLaunch.requested || incomingSnapshotURL != nil {
+                showsSnapshotReceive = true
+            }
+            #endif
         }
+        .onChange(of: incomingSnapshotURL) { _, url in
+            if url != nil { showsSnapshotReceive = true }
+        }
+        #if canImport(ArtsAdvance)
+        .sheet(isPresented: $showsSnapshotReceive) {
+            SnapshotReceiveView(field: field, incomingURL: incomingSnapshotURL) {
+                showsSnapshotReceive = false
+            }
+        }
+        #endif
         .onDisappear {
             field.stop()
             VolumeConfirmWatcher.stop()
