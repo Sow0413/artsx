@@ -57,6 +57,7 @@ final class ChildGuideModel: ObservableObject {
         guard !observing else { return }
         if store.phase == .guiding { _ = await store.flushQueue() }
         await store.refresh()
+        if store.phase != .guiding { lastPosition = nil }
         await ensureGeoid()
     }
 
@@ -123,7 +124,11 @@ final class ChildGuideModel: ObservableObject {
             sats: p?.satelliteCount, hAccM: p?.horizontalAccuracyMeters, vAccM: p?.verticalAccuracyMeters,
             crs: m.crs, lat: p?.latitudeDegrees, lon: p?.longitudeDegrees, ellH: p?.ellipsoidalHeightMeters)
         o.apply(span: span)
-        await store.submit(o)
+        guard let placed = await store.place(o, point: m.point(row.pid)) else {
+            store.note("\(row.name) の観測は、この現場の座標系の外です。送っていません。")
+            return
+        }
+        await store.submit(placed)
     }
 
     /// 向かう点までの距離（m）と方角。点に緯度経度が無い・測位が無い時は nil。
@@ -243,6 +248,16 @@ struct ChildGuideView: View {
             if let site = model.store.siteNo ?? model.store.siteID {
                 Text("現場 \(site)" + (model.store.roverNo.map { "　\($0)" } ?? ""))
                     .font(SurveyType(20, .heavy))
+            }
+            if let crs = SiteCRS.zoneLabel(model.store.manifest?.crs) {
+                Text(crs)
+                    .font(SurveyType(15, .heavy))
+                    .accessibilityIdentifier("child-crs")
+            }
+            if let p = field.reading.position {
+                Text(CoordinateText.siteHeight(p, zone: SiteCRS.planeZone(model.store.manifest?.crs) ?? field.drawing.zone))
+                    .font(SurveyType(15, .semibold))
+                    .accessibilityIdentifier("child-height")
             }
             Text(fixLine)
                 .font(SurveyType(15, .semibold))

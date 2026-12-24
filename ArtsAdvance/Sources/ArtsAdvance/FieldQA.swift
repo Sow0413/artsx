@@ -96,6 +96,8 @@ public struct CommonObservation: Equatable, Sendable {
     public var lat: Double?
     public var lon: Double?
     public var ellH: Double?
+    /// 現場の座標系で出した高さ。世界の座標系の現場だけ入れる。
+    public var h: Double?
     public var receiverModel: String?
     public var profileVersion: Int?
     /// 換算前の値（記録用）
@@ -134,6 +136,7 @@ public struct CommonObservation: Equatable, Sendable {
         self.receiverModel = receiverModel; self.profileVersion = profileVersion; self.rawAcc = rawAcc
         self.assignmentID = nil; self.assignVersion = nil; self.packSHA256 = nil; self.deviceVerdict = nil
         self.startedAt = nil; self.endedAt = nil
+        self.h = nil
     }
     public static func == (a: Self, b: Self) -> Bool { NSDictionary(dictionary: a.toJSON()).isEqual(to: b.toJSON()) }
 
@@ -158,7 +161,7 @@ public struct CommonObservation: Equatable, Sendable {
                                 "solution": solution, "acc_basis": AccuracyNormalizer.basis]
         func put(_ k: String, _ v: Any?) { if let v { j[k] = v } }
         put("fix_ratio", fixRatio); put("pdop", pdop); put("sats", sats); put("h_acc_m", hAccM); put("v_acc_m", vAccM)
-        put("n", n); put("e", e); put("crs", crs); put("lat", lat); put("lon", lon); put("ell_h", ellH); put("raw_acc", rawAcc?.toJSON())
+        put("n", n); put("e", e); put("h", h); put("crs", crs); put("lat", lat); put("lon", lon); put("ell_h", ellH); put("raw_acc", rawAcc?.toJSON())
         put("assignment_id", assignmentID); put("assign_version", assignVersion); put("pack_sha256", packSHA256)
         put("started_at", startedAt.map { Self.isoFormatter.string(from: $0) }); put("ended_at", endedAt.map { Self.isoFormatter.string(from: $0) })
         if let d = deviceVerdict { j["device_verdict"] = ["stage": "provisional", "pass": d.pass, "reasons": d.reasons] }

@@ -45,6 +45,14 @@ final class ChildGuideTests: XCTestCase {
         return (s, { cues })
     }
 
+    static func manifest(crs: String) -> (String, String) {
+        let base = FieldQATests.manifestJSON()
+        var object = (try! JSONSerialization.jsonObject(with: Data(base.0.utf8))) as! [String: Any]
+        object["crs"] = crs
+        let text = String(data: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), encoding: .utf8)!
+        return (text, SHA256Hex.of(Data(text.utf8)))
+    }
+
     func obs(_ id: String, pid: String) -> CommonObservation {
         CommonObservation(obsID: id, siteID: "S-1", pointID: pid, packVersion: 3, workClass: "stakeout",
                           observedAt: Date(timeIntervalSince1970: 1_800_000_000), durationS: 20, solution: "fix",
@@ -188,6 +196,87 @@ final class ChildGuideTests: XCTestCase {
         let clip = StubServer.hits.last { $0.path.contains("/clip") }
         XCTAssertEqual(clip?.query, "w=138.994&s=34.995&e=139.006&n=35.005", "一覧の radiusKm で狭く聞く")
         XCTAssertGreaterThanOrEqual(StubServer.hits.filter { $0.path.contains("/clip") }.count, 2, "503 のあと聞き直す")
+    }
+
+    func testWorldSiteChecksCrsAndPlacesObservation() async throws {
+        WorldSiteCRS.forget()
+        defer { WorldSiteCRS.forget() }
+        let label = "artsx-crs/1:EPSG:3123:v1"
+        let manila = #"{"schema":"artsx-crs/1","id":10000001,"epsg":3123,"name":"PRS92 / Philippines zone 3","country":"PH","datum":"Philippine Reference System 1992","axes":"EN","proj":{"m":"tm","p":{"lat0":0,"lon0":121,"k0":0.99995,"fe":500000,"fn":0},"ell":[6378206.4,294.9786982138982],"unit":1},"datumOp":{"op":15708,"name":"PRS92 to WGS 84 (1)","accM":0.05,"p":[-127.62,-67.24,-47.04,-3.068,4.903,1.578,-1.06]},"refH":60,"gnssFrame":"ITRF2020","geoid":null,"calib":null}"#
+        let worldManifest = Self.manifest(crs: label)
+        StubServer.set { method, path, _ in
+            switch (method, path) {
+            case ("GET", "/v1/me"):
+                return (200, ["mode": "child", "site_id": "S-1", "site_no": "123456", "rover_no": "R02", "crs": label] as [String: Any])
+            case ("GET", "/v1/sites/S-1/manifest"):
+                return (200, ["version": 3, "manifest_json": worldManifest.0, "manifest_sha256": worldManifest.1] as [String: Any])
+            case ("GET", "/v1/sites/S-1/assignment"):
+                return (200, ["rover_no": "R02", "version": 4, "pack_version": 3, "crs": label, "items": [["pid": "P1", "state": "assigned", "attempt": 0, "assignment_id": "A-1"]]] as [String: Any])
+            case ("GET", "/v1/sites/S-1/crs"):
+                return (200, ["site_id": "S-1", "version": 1, "label": label, "sha256": SHA256Hex.of(Data(manila.utf8)), "crs_json": manila] as [String: Any])
+            default:
+                return (200, ["ok": true] as [String: Any])
+            }
+        }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let client = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c-world", token: { "t" }), session: URLSession(configuration: cfg))
+        let store = ChildGuideStore(child: Child(client: client))
+        await store.refresh()
+        XCTAssertEqual(store.phase, .guiding)
+        XCTAssertEqual(store.siteDefinition?.name, "PRS92 / Philippines zone 3")
+        XCTAssertEqual(StubServer.count("GET", "/v1/sites/S-1/crs"), 1)
+        var observation = obs("w1", pid: "P1")
+        observation.lat = 14.6; observation.lon = 121.0; observation.ellH = 20
+        let placed = await store.place(observation, point: store.manifest?.point("P1"))
+        let want = try XCTUnwrap(SiteCrs(JSONDecoder().decode(SiteCrsDefinition.self, from: Data(manila.utf8))).forward(latitude: 14.6, longitude: 121.0, height: 20))
+        XCTAssertEqual(try XCTUnwrap(placed?.n), want.north, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(placed?.e), want.east, accuracy: 1e-6)
+        XCTAssertEqual(placed?.h, want.height)
+        XCTAssertEqual(placed?.toJSON()["h"] as? Double, want.height)
+    }
+
+    func testWorldSiteStopsWhenCrsLabelDiffers() async {
+        WorldSiteCRS.forget()
+        defer { WorldSiteCRS.forget() }
+        let label = "artsx-crs/1:EPSG:3123:v1"
+        let other = "artsx-crs/1:EPSG:3123:v2"
+        let manila = #"{"schema":"artsx-crs/1","id":10000001,"epsg":3123,"name":"PRS92 / Philippines zone 3","country":"PH","datum":"Philippine Reference System 1992","axes":"EN","proj":{"m":"tm","p":{"lat0":0,"lon0":121,"k0":0.99995,"fe":500000,"fn":0},"ell":[6378206.4,294.9786982138982],"unit":1},"datumOp":{"op":15708,"name":"PRS92 to WGS 84 (1)","accM":0.05,"p":[-127.62,-67.24,-47.04,-3.068,4.903,1.578,-1.06]},"refH":60,"gnssFrame":"ITRF2020","geoid":null,"calib":null}"#
+        let world = Self.manifest(crs: label)
+        let text = world.0
+        let hash = world.1
+        StubServer.set { method, path, _ in
+            switch (method, path) {
+            case ("GET", "/v1/me"):
+                return (200, ["mode": "child", "site_id": "S-1", "site_no": "123456", "rover_no": "R02", "crs": label] as [String: Any])
+            case ("GET", "/v1/sites/S-1/manifest"):
+                return (200, ["version": 3, "manifest_json": text, "manifest_sha256": hash] as [String: Any])
+            case ("GET", "/v1/sites/S-1/assignment"):
+                return (200, ["rover_no": "R02", "version": 4, "pack_version": 3, "crs": label, "items": []] as [String: Any])
+            case ("GET", "/v1/sites/S-1/crs"):
+                return (200, ["site_id": "S-1", "version": 2, "label": other, "sha256": SHA256Hex.of(Data(manila.utf8)), "crs_json": manila] as [String: Any])
+            default:
+                return (200, ["ok": true] as [String: Any])
+            }
+        }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let client = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c-mismatch", token: { "t" }), session: URLSession(configuration: cfg))
+        let store = ChildGuideStore(child: Child(client: client))
+        await store.refresh()
+        XCTAssertNotEqual(store.phase, .guiding)
+        XCTAssertEqual(store.crsProblem, "座標系の設定が食い違っています。司令塔に現場パックの出し直しを頼んでください。")
+    }
+
+    func testClosedSiteClearsChildState() async {
+        let srv = Srv(); srv.approved = true
+        let (store, _) = make(srv)
+        await store.refresh()
+        XCTAssertEqual(store.phase, .guiding)
+        XCTAssertEqual(store.siteID, "S-1")
+        srv.lock.lock(); srv.approved = false; srv.lock.unlock()
+        await store.refresh()
+        XCTAssertEqual(store.phase, .refused("この現場は閉じられました"))
+        XCTAssertNil(store.siteID)
+        XCTAssertTrue(store.rows.isEmpty)
     }
 
     /// 業務口は base の道（/field）の後ろにつなぐ。relativeTo だと /field が消えていた。
