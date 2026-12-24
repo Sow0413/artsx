@@ -49,6 +49,7 @@ struct AppShell: View {
     @State private var showsCommandTower = false
     @State private var showsPaywall = false
     @State private var checkingAccess = false
+    @State private var incomingSnapshotURL: URL?
 
     var body: some View {
         Group {
@@ -92,8 +93,18 @@ struct AppShell: View {
             controlPoints: controlPoints,
             controlPointNotice: controlPointNotice,
             siteDirectory: siteDirectory,
-            onOpenCommandTower: isPad ? { Task { await openCommandTower() } } : nil
+            onOpenCommandTower: isPad ? { Task { await openCommandTower() } } : nil,
+            incomingSnapshotURL: incomingSnapshotURL
         )
+        .onOpenURL { url in
+            guard isSnapshotFile(url) else { return }
+            showsCommandTower = false
+            incomingSnapshotURL = url
+        }
+    }
+
+    private func isSnapshotFile(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "artsxsnap"
     }
 
     private var isPad: Bool {

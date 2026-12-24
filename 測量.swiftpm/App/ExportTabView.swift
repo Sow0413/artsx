@@ -7,6 +7,7 @@ private enum DeliverPage: Hashable {
     case localize
     case cad
     case restore
+    case snapshot
     case coordinate
 
     var identifier: String {
@@ -16,6 +17,7 @@ private enum DeliverPage: Hashable {
         case .localize: return "open-localize"
         case .cad: return "open-cad"
         case .restore: return "open-restore-points"
+        case .snapshot: return "open-snapshot-receive"
         case .coordinate: return "open-coordinate"
         }
     }
@@ -63,6 +65,9 @@ struct ExportTabView: View {
                         .font(SurveyType(18, .heavy))
                         .padding(.top, 8)
                     stepTile(order: nil, title: "データから点の復元", systemImage: "arrow.uturn.backward", page: .restore, status: "書き出しから", locked: false, later: false)
+                    #if canImport(ArtsAdvance)
+                    stepTile(order: nil, title: "スナップショットを受け取る", systemImage: "square.and.arrow.down", page: .snapshot, status: "ファイルで受け取る", locked: false, later: false)
+                    #endif
                     Text("測設")
                         .font(SurveyType(18, .heavy))
                         .padding(.top, 8)
@@ -135,7 +140,7 @@ struct ExportTabView: View {
             return .localization
         case .cad, .coordinate:
             return .cadStakeout
-        case .restore:
+        case .restore, .snapshot:
             return nil
         }
     }
@@ -177,6 +182,15 @@ struct ExportTabView: View {
                 .navigationTitle("点の復元")
                 .navigationBarTitleDisplayMode(.inline)
                 .deliverBack { deliverPath.removeLast() }
+        case .snapshot:
+            #if canImport(ArtsAdvance)
+            SnapshotReceiveView(field: field, incomingURL: nil) {
+                deliverPath.removeLast()
+            }
+            .deliverBack { deliverPath.removeLast() }
+            #else
+            Text("このビルドでは受け取れません")
+            #endif
         }
     }
 

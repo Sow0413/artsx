@@ -1,4 +1,5 @@
 import Foundation
+import SurveyCore
 
 /// 右に出す物（左や中で選んだ物で変わる）。何も選んでいなければ採否の列。
 public enum DetailTarget: Equatable, Sendable {
@@ -11,6 +12,12 @@ public enum DetailTarget: Equatable, Sendable {
     case closeSite
     /// 複数端末の接続状況一覧（機能2）。
     case devices
+    /// 基準点の一覧（機能1）。
+    case controlPoints
+    /// 基準点1点。値は `ControlPoint.id`。
+    case controlPoint(String)
+    /// 測量データのスナップショット（機能3）。
+    case snapshot
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -28,6 +35,7 @@ public final class AdvanceStore {
     public let joinQR: JoinQRStore
     public let login: SurveyorLoginStore
     public let site: SiteLifecycleStore
+    public let controls: ControlPointStore
 
     public private(set) var board: BoardState?
     public private(set) var boardError: String?
@@ -40,9 +48,15 @@ public final class AdvanceStore {
     public var deviceOverviewFilter: DeviceOverviewFilter = .all { didSet { changed() } }
     private var tracker = BoardTracker()
     public private(set) var schedule = PollSchedule()
+    /// 直前に作ったスナップショット。共有シートへ渡す前に件数と時刻を見せる。
+    public private(set) var lastSnapshot: SurveySnapshot?
+    public private(set) var lastSnapshotData: Data?
+    public private(set) var lastSnapshotURL: URL?
+    public private(set) var snapshotMessage: String?
 
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
-                plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil) {
+                plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
+                controlPoints: [ControlPoint] = []) {
         self.commander = commander; self.clock = clock
         requests = RequestsStore(commander: commander)
         points = PointListStore(plan: plan, observations: observations)
@@ -51,10 +65,12 @@ public final class AdvanceStore {
         joinQR = JoinQRStore(commander: commander, clock: clock)
         login = SurveyorLoginStore(commander: commander, clock: clock)
         site = SiteLifecycleStore(commander: commander)
+        controls = ControlPointStore()
         assignment.setPlan(plan)
+        if !controlPoints.isEmpty { controls.replace(points: controlPoints, source: "seed") }
         let f: () -> Void = { [weak self] in self?.onChange?() }
         requests.onChange = f; points.onChange = f; assignment.onChange = f; review.onChange = f
-        joinQR.onChange = f; login.onChange = f; site.onChange = f
+        joinQR.onChange = f; login.onChange = f; site.onChange = f; controls.onChange = f
     }
 
     // MARK: 左・中の見え方（ボードから作るだけ）
@@ -62,8 +78,41 @@ public final class AdvanceStore {
         SiteHeaderModel.make(board: board, progress: points.plan.isEmpty ? nil : points.progress, boardError: boardError, lastOK: lastBoardOK, now: clock.now())
     }
     public var roverRows: [RoverRowModel] { board.map { RoverRowModel.rows($0, selected: selectedRover) } ?? [] }
-    public var roverMarks: [RoverMark] { MapMarks.rovers(board) }
+    public var roverMarks: [RoverMark] {
+        MapMarks.rovers(board, now: clock.now(), correction: controls.activeCorrection,
+                        applyCorrection: controls.applyCorrectionToDisplay)
+    }
     public var planMarks: [PlanMark] { MapMarks.plan(points.progress, assignment: assignment.draft) }
+    public var controlMarks: [ControlMark] { MapMarks.controls(controls.points, crs: board?.crs ?? commander.crs) }
+    public var mapOverlay: [MapOverlaySample] {
+        MapOverlay.samples(plan: planMarks, rovers: roverMarks, controls: controlMarks)
+    }
+    public var roverDisplays: [RoverDisplay] {
+        (board?.rovers ?? []).compactMap {
+            RoverDisplayBuilder.make(tile: $0, crs: board?.crs, correction: controls.activeCorrection,
+                                     applyCorrection: controls.applyCorrectionToDisplay, now: clock.now())
+        }
+    }
+    public func roverDisplay(_ roverNo: String) -> RoverDisplay? {
+        roverDisplays.first { $0.roverNo == roverNo }
+    }
+    public var controlRows: [ControlPointRow] {
+        controls.rows(crs: board?.crs ?? commander.crs, now: clock.now())
+    }
+    private var siteCRSError: String?
+    /// 系が決まらず、子機を平面に置けないとき。
+    public var projectionNotice: String? {
+        let crs = board?.crs ?? commander.crs
+        if WorldSiteCRS.isWorld(crs), SiteCRS.planeZone(crs) == nil {
+            return "この現場の座標系をまだ取得できていません" + (siteCRSError.map { "（\($0)）" } ?? "")
+        }
+        if SiteCRS.planeZone(crs) == nil {
+            if (board?.rovers.contains { $0.latitude != nil && $0.longitude != nil } ?? false) || !controls.points.isEmpty {
+                return "座標系が平面直角ではないので、子機と基準点は地図に置けません"
+            }
+        }
+        return nil
+    }
     public var selectedTile: RoverTile? { selectedRover.flatMap { r in board?.rovers.first { $0.roverNo == r } } }
     /// 下のボタンの［採否 (n)］。
     public var reviewBadge: Int { review.pendingCount }
@@ -80,7 +129,9 @@ public final class AdvanceStore {
     /// 既にある現場を開き直す（/v1/me の site_id）。
     public func open(siteID: String) async {
         do { try await commander.adoptSite(siteID); site.adopted(siteID); boardError = nil; await assignment.load()
-            _ = try? await commander.loadPack() }   // 版がまだ無い現場もある（無ければ版は見ない）
+            _ = try? await commander.loadPack()    // 版がまだ無い現場もある（無ければ版は見ない）
+            if let files = try? await commander.fetchPackFiles() { controls.loadPackFiles(files) }
+        }
         catch { boardError = advanceMessage(error) }
         schedule.fetchSoon(); await tick()
     }
@@ -95,6 +146,7 @@ public final class AdvanceStore {
             do {
                 let j = try await commander.rawBoard()
                 let b = tracker.ingest(j, now: clock.now())
+                do { try await commander.followSiteCRS(b.crs); siteCRSError = nil } catch { siteCRSError = advanceMessage(error) }   // 次のボードでまた取りに行く
                 apply(b); boardError = nil; lastBoardOK = clock.now()
             } catch {
                 boardError = advanceMessage(error)
@@ -124,6 +176,15 @@ public final class AdvanceStore {
         changed()
     }
     public func show(_ d: DetailTarget) { detail = d; changed() }
+    public func selectControlPoint(_ id: String?) {
+        if let point = controls.select(id) { detail = .controlPoint(point.id) }
+        else { detail = .controlPoints }
+        changed()
+    }
+    public func setApplyControlCorrection(_ on: Bool) {
+        controls.applyCorrectionToDisplay = on
+        changed()
+    }
 
     // MARK: 操作（成功したら次の1秒でボードを取り直す）
     public func approve(_ rid: String) async { if await requests.approve(rid) != nil { schedule.fetchSoon() }; changed() }
@@ -143,8 +204,44 @@ public final class AdvanceStore {
     public var closeWarning: String? { site.closeWarning(unreviewed: review.pendingCount) }
     public func closeSite(confirmed: Bool) async -> Bool {
         let ok = await site.close(unreviewed: review.pendingCount, confirmed: confirmed)
-        if ok { joinQR.reset(); detail = .reviewQueue; selectedRover = nil }
+        if ok { joinQR.reset(); detail = .reviewQueue; selectedRover = nil; controls.select(nil) }
         changed(); return ok
+    }
+
+    /// 今の計画点・観測・採否・保存済みの割り振り・基準点・補正をひとまとめにする。下書きの割り振りは入れない。
+    @discardableResult
+    public func createSnapshot() -> SurveySnapshot? {
+        do {
+            let snap = try SnapshotBuilder.build(from: self)
+            let data = try SurveySnapshotCodec.encode(snap)
+            lastSnapshot = snap
+            lastSnapshotData = data
+            lastSnapshotURL = try writeSnapshotFile(data, named: SurveySnapshotCodec.fileName(for: snap))
+            snapshotMessage = nil
+            detail = .snapshot
+            changed()
+            return snap
+        } catch let reject as SnapshotReject {
+            snapshotMessage = reject.reason
+            lastSnapshot = nil; lastSnapshotData = nil; lastSnapshotURL = nil
+            detail = .snapshot
+            changed()
+            return nil
+        } catch {
+            snapshotMessage = "スナップショットを作れませんでした"
+            lastSnapshot = nil; lastSnapshotData = nil; lastSnapshotURL = nil
+            detail = .snapshot
+            changed()
+            return nil
+        }
+    }
+
+    private func writeSnapshotFile(_ data: Data, named name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("artsx-snapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func apply(_ b: BoardState) {

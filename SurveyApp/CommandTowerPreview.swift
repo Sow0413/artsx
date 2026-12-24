@@ -1,6 +1,7 @@
 #if canImport(ArtsAdvance)
 import Foundation
 import ArtsAdvance
+import SurveyCore
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -34,11 +35,13 @@ enum CommandTowerPreview {
         let client = GatewayClient(
             config: GatewayConfig(baseURL: URL(string: "https://preview.invalid")!, deviceID: "preview-pad", token: { "preview-token" }),
             session: session)
-        return AdvanceStore(commander: Commander(client: client), surveyor: "preview-surveyor", clock: CommandTowerPreviewGateway.clock,
-                            plan: plan, observations: observations)
+        let store = AdvanceStore(commander: Commander(client: client), surveyor: "preview-surveyor", clock: CommandTowerPreviewGateway.clock,
+                            plan: plan, observations: observations, controlPoints: controlPoints)
+        seedControlRecords(store)
+        return store
     }
 
-    /// 仮の平面（メートル）。緯度経度は PreviewMapProjection で 0 付近に戻す。
+    /// 合成の現場の平面（メートル）。9系の原点付近。緯度経度は PlaneRectangular.inverse で戻す。
     private static let plan: [PlannedPoint] = [
         PlannedPoint(name: "P1", northing: 20, easting: 24),
         PlannedPoint(name: "P2", northing: 48, easting: 36),
@@ -68,6 +71,37 @@ enum CommandTowerPreview {
                                                  solution: .float, horizontalAccuracyMeters: 0.18, northing: 120.04, easting: 40.03, deltaMeters: 0.05))
         _ = store.review.receive(ReviewCandidate(obsID: "obs-preview-3", pointUUID: "pt-p11", pointName: "P11", roverNo: "R03",
                                                  solution: .standalone, horizontalAccuracyMeters: 1.4, northing: 176.2, easting: 30.4, deltaMeters: 0.45))
+    }
+
+    private static let controlPoints: [ControlPoint] = [
+        control("CP1", name: "基準点A", kind: "三角点", grade: "四等", northing: 40, easting: 60),
+        control("CP2", name: "基準点B", kind: "水準点", grade: "二等", northing: 110, easting: 100),
+    ]
+
+    private static func control(_ id: String, name: String, kind: String, grade: String, northing: Double, easting: Double) -> ControlPoint {
+        let geo = PlaneRectangular.inverse(northingMeters: northing, eastingMeters: easting, zone: 9)
+        return ControlPoint(id: id, name: name, kind: kind, grade: grade,
+                            latitudeDegrees: geo?.latitudeDegrees ?? 36, longitudeDegrees: geo?.longitudeDegrees ?? 139.833333,
+                            heightMeters: 20, ellipsoidalHeightMeters: 56.4, heightKind: .ellipsoidal,
+                            sourceNote: "合成の現場の見本。実在の基準点ではない。")
+    }
+
+    private static func seedControlRecords(_ store: AdvanceStore) {
+        let now = CommandTowerPreviewGateway.clock.now()
+        if let point = store.controls.points.first {
+            let sample = GeodeticPosition(
+                latitudeDegrees: point.latitudeDegrees, longitudeDegrees: point.longitudeDegrees,
+                ellipsoidalHeightMeters: 56.41, horizontalAccuracyMeters: 0.015, verticalAccuracyMeters: 0.03,
+                timestamp: now, stage: .rtk, fixQuality: .rtkFix, receiver: .rtk)
+            store.controls.setSamples([BenchmarkSample(loggedAt: now, position: sample)], for: point.id)
+        }
+        let correction = ControlCorrection(
+            pointID: "CP1", pointName: "基準点A",
+            instrument: InstrumentState(receiver: .rtk, stage: .rtk, fixQuality: .rtkFix),
+            acquiredAt: now.addingTimeInterval(-600),
+            eastMeters: 0.04, northMeters: -0.02, verticalMeters: 0.01,
+            horizontalScatterMeters: 0.01, verticalScatterMeters: 0.01, roundCount: 3, active: true)
+        store.controls.setCorrectionStore(CorrectionStore(corrections: [correction]))
     }
 }
 
@@ -136,22 +170,25 @@ final class CommandTowerPreviewGateway: URLProtocol {
         return [
             "site_id": siteID,
             "site_no": "000000",
-            "crs": "LOCAL-GRID",
+            "crs": "JGD2011/9",
             "assign_version": 3,
             "rovers": [
-                rover("R01", device: "dev-r01", fix: "FIX", lat: 0.0070, lon: 0.0050, heading: 28, hacc: 0.012, battery: 86,
+                rover("R01", device: "dev-r01", fix: "FIX", planeN: 70, planeE: 50, heading: 28, hacc: 0.012, battery: 86,
                       source: "NTRIP", age: 1.2, ok: true, at: live, stale: false, assigned: 3, done: 2, adopted: 1),
-                rover("R02", device: "dev-r02", fix: "FLOAT", lat: 0.0120, lon: 0.0040, heading: 160, hacc: 0.18, battery: 54,
+                rover("R02", device: "dev-r02", fix: "FLOAT", planeN: 120, planeE: 40, heading: 160, hacc: 0.18, battery: 54,
                       source: "NTRIP", age: 14.0, ok: false, at: live, stale: false, assigned: 3, done: 1, adopted: 0),
-                rover("R03", device: "dev-r03", fix: "単独", lat: 0.0030, lon: 0.0140, heading: 300, hacc: 1.4, battery: 41,
+                rover("R03", device: "dev-r03", fix: "単独", planeN: 30, planeE: 140, heading: 300, hacc: 1.4, battery: 41,
                       source: nil, age: nil, ok: false, at: live, stale: false, assigned: 2, done: 0, adopted: 0),
-                rover("R04", device: "dev-r04", fix: "FIX", lat: 0.0080, lon: 0.0160, heading: 90, hacc: 0.02, battery: 22,
+                rover("R04", device: "dev-r04", fix: "FIX", planeN: 80, planeE: 160, heading: 90, hacc: 0.02, battery: 22,
                       source: "BASE", age: 4.0, ok: true, at: "2026-01-01T00:00:00Z", stale: true, assigned: 1, done: 1, adopted: 0),
             ],
         ]
     }
 
-    private static func rover(_ no: String, device: String, fix: String, lat: Double, lon: Double, heading: Double, hacc: Double, battery: Int, source: String?, age: Double?, ok: Bool, at: String, stale: Bool, assigned: Int, done: Int, adopted: Int) -> [String: Any] {
+    private static func rover(_ no: String, device: String, fix: String, planeN: Double, planeE: Double, heading: Double, hacc: Double, battery: Int, source: String?, age: Double?, ok: Bool, at: String, stale: Bool, assigned: Int, done: Int, adopted: Int) -> [String: Any] {
+        let geo = PlaneRectangular.inverse(northingMeters: planeN, eastingMeters: planeE, zone: 9)
+        let lat = geo?.latitudeDegrees ?? 36
+        let lon = geo?.longitudeDegrees ?? 139.833333
         var status: [String: Any] = ["fix": fix, "lat": lat, "lon": lon, "heading": heading, "hacc": hacc, "battery": battery]
         var correction: [String: Any] = ["ok": ok]
         if let source { correction["source"] = source }

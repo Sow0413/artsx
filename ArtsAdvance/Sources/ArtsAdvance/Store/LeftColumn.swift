@@ -1,4 +1,5 @@
 import Foundation
+import SurveyCore
 
 // 左（sidebar）：現場の頭・子機の列。どちらもボードから作るだけ（通信しない）。
 
@@ -55,9 +56,22 @@ public struct RoverMark: Equatable, Sendable, Identifiable {
     public var roverNo: String
     public var latitude: Double
     public var longitude: Double
+    /// 現場の平面。系が決まらないときは nil（地図に置かない）。
+    public var northing: Double?
+    public var easting: Double?
     public var heading: Double?
     public var tone: BoardTone
     public var colorIndex: Int
+    public var solutionText: String
+    public var accuracyText: String
+    public var correctionText: String
+    public var mapCaption: String
+    public var staleText: String?
+    public var healthText: String?
+    public var silentSeconds: Double
+    public var isGray: Bool
+    public var correctionApplied: Bool
+    public var correctionOffsetText: String?
     public var id: String { roverNo }
 }
 
@@ -82,10 +96,40 @@ public enum MapMarks {
         return n - 1
     }
     /// 位置の無い子機は印を出さない（灰色でも位置があれば最後の位置に灰色で出す）。
-    public static func rovers(_ b: BoardState?) -> [RoverMark] {
+    /// 平面は `SitePlane`（`PlaneRectangular.forward`）。系が決まらないときは平面を持たない。
+    public static func rovers(
+        _ b: BoardState?,
+        now: Date = Date(),
+        correction: ControlCorrection? = nil,
+        applyCorrection: Bool = false
+    ) -> [RoverMark] {
         (b?.rovers ?? []).compactMap { t in
-            guard let la = t.latitude, let lo = t.longitude else { return nil }
-            return RoverMark(roverNo: t.roverNo, latitude: la, longitude: lo, heading: t.heading, tone: t.tone, colorIndex: colorIndex(t.roverNo))
+            guard let display = RoverDisplayBuilder.make(
+                tile: t, crs: b?.crs, correction: correction, applyCorrection: applyCorrection, now: now
+            ) else { return nil }
+            return RoverMark(
+                roverNo: t.roverNo,
+                latitude: display.rawLatitude, longitude: display.rawLongitude,
+                northing: display.displayNorthing, easting: display.displayEasting,
+                heading: t.heading, tone: t.tone, colorIndex: colorIndex(t.roverNo),
+                solutionText: display.solutionText, accuracyText: display.accuracyText,
+                correctionText: display.correctionText, mapCaption: display.mapCaption,
+                staleText: display.staleText, healthText: display.healthText,
+                silentSeconds: display.silentSeconds, isGray: display.isGray,
+                correctionApplied: display.correctionApplied,
+                correctionOffsetText: display.correctionOffsetText
+            )
+        }
+    }
+
+    public static func controls(_ points: [ControlPoint], crs: String?) -> [ControlMark] {
+        points.map { p in
+            let plane = SitePlane.project(latitude: p.latitudeDegrees, longitude: p.longitudeDegrees, crs: crs)
+            return ControlMark(
+                id: p.id, name: p.name, kind: p.kind,
+                latitude: p.latitudeDegrees, longitude: p.longitudeDegrees,
+                northing: plane?.northing, easting: plane?.easting
+            )
         }
     }
     public static func plan(_ p: PointProgress?, assignment: [String: String]) -> [PlanMark] {

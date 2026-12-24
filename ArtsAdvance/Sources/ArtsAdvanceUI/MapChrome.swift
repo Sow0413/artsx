@@ -35,19 +35,56 @@ extension View {
 
     /// RTK ボタンと同じ字と余白。これより小さくしない。
     func rtkControlChrome(prominent: Bool = false, destructive: Bool = false) -> some View {
-        font(RTKControlMetrics.font)
+        modifier(RTKControlChromeModifier(prominent: prominent, destructive: destructive))
+    }
+}
+
+/// 詳しい所の薄い板の上でも、ボタンの字が屋外で読める濃さ。
+private struct RTKControlChromeModifier: ViewModifier {
+    var prominent: Bool
+    var destructive: Bool
+    @Environment(\.commandReadableChrome) private var readable
+
+    func body(content: Content) -> some View {
+        content
+            .font(RTKControlMetrics.font)
             .foregroundStyle(destructive ? Color.red : Color.primary)
             .padding(.horizontal, RTKControlMetrics.horizontalPadding)
             .padding(.vertical, RTKControlMetrics.verticalPadding)
             .background {
-                RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
-                    .fill(.ultraThinMaterial)
+                if readable {
+                    RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
+                        .fill(.regularMaterial)
+                } else {
+                    RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                }
             }
             .overlay(
                 RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
-                    .stroke(Color.primary.opacity(prominent ? 0.55 : 0.22), lineWidth: RTKControlMetrics.lineWidth)
+                    .stroke(Color.primary.opacity(prominent ? 0.55 : (readable ? 0.38 : 0.22)), lineWidth: RTKControlMetrics.lineWidth)
             )
             .fixedSize()
+    }
+}
+
+private struct CommandReadableChromeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var commandReadableChrome: Bool {
+        get { self[CommandReadableChromeKey.self] }
+        set { self[CommandReadableChromeKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// 薄い詳しい所の上で、文字と数値の後ろだけ少し濃くする。
+    func commandReadablePlate() -> some View {
+        padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -179,7 +216,8 @@ extension EnvironmentValues {
     }
 }
 
-/// 合成プレビューの平面。測量の投影ではない。緯度経度は 0 付近の仮の数。
+/// 以前の合成プレビュー用。測量の投影ではない。司令塔の地図は `SitePlane` を使う。
+@available(*, deprecated, message: "測量の投影ではない。SitePlane を使う。")
 public enum PreviewMapProjection {
     public static let metersPerDegree: Double = 10_000
     public static func meters(latitude: Double, longitude: Double) -> (northing: Double, easting: Double) {

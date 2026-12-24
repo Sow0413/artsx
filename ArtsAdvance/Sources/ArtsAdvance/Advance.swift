@@ -79,10 +79,15 @@ public final class Commander: @unchecked Sendable {
         return false
     }
     /// 既にある自分の現場を開き直す（アプリの再起動・別の画面）。
-    public func adoptSite(_ sid: String) async throws { siteID = sid; assignBaseVersion = nil; pack = nil; let b = try await board(); assignVersion = b.assignVersion; crs = b.crs }
+    public func adoptSite(_ sid: String) async throws {
+        if sid != siteID { WorldSiteCRS.forget() }
+        siteID = sid; assignBaseVersion = nil; pack = nil; let b = try await board(); assignVersion = b.assignVersion; crs = b.crs
+    }
+    /// 座標系の設定が変わった時（WorldSiteCRS.swift）。
+    func setCRS(_ label: String?) { crs = label }
     public func createSite(caseCode: String, crs: String, name: String, cap: Int = 10) async throws {
         let j = try await client.call("POST", "/v1/sites", json: ["case_code": caseCode, "crs": crs, "name": name, "cap": cap])
-        siteID = j["site_id"] as? String; siteNo = j["site_no"] as? String; self.crs = crs; assignBaseVersion = nil; pack = nil
+        siteID = j["site_id"] as? String; siteNo = j["site_no"] as? String; self.crs = crs; WorldSiteCRS.forget(); assignBaseVersion = nil; pack = nil
     }
     public func issueJoinQR() async throws -> (qr: JoinQR, tid: String, expiresAt: String) {
         let j = try await client.call("POST", "/v1/sites/\(siteID!)/tickets")
@@ -157,6 +162,20 @@ public final class Commander: @unchecked Sendable {
         guard let s = j["manifest_json"] as? String, let h = j["manifest_sha256"] as? String else { throw GatewayError.badResponse(-2) }
         let m = try PackManifest.verify(manifestJSON: s, sha256: h)
         let p = PackRef(version: m.version, sha256: m.sha256); pack = p; return p
+    }
+    /// 現場パックのファイルを全部取り、sha256 を確かめる（子機の `fetchPack` と同じ）。
+    public func fetchPackFiles() async throws -> [String: Data] {
+        let sid = try requireSite()
+        let j = try await client.call("GET", "/v1/sites/\(sid)/pack")
+        var out: [String: Data] = [:]
+        for f in j["files"] as? [[String: Any]] ?? [] {
+            guard let name = f["name"] as? String else { continue }
+            let enc = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))!
+            let d = try await client.download("/v1/sites/\(sid)/pack/\(enc)")
+            if let want = f["sha256"] as? String, SHA256Hex.of(d) != want.lowercased() { throw GatewayError.badResponse(-1) }
+            out[name] = d
+        }
+        return out
     }
     func notePack(_ p: PackRef) { pack = p }
     public func close() async throws { try await client.call("POST", "/v1/sites/\(siteID!)/close", json: [String: Any]()) }

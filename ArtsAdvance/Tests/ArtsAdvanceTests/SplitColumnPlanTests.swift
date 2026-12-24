@@ -27,7 +27,7 @@ final class SplitColumnPlanTests: XCTestCase {
             let map = plan.mapWidth(screenWidth: width)
             XCTAssertGreaterThan(map, plan.sidebarIdeal)
             XCTAssertGreaterThan(map, plan.detailIdeal)
-            XCTAssertGreaterThan(map, width * 0.5)
+            XCTAssertGreaterThan(map, width * 0.58)
             XCTAssertLessThan(plan.sidebarMax + plan.detailMax, width)
         }
     }
@@ -46,7 +46,7 @@ final class SplitColumnPlanTests: XCTestCase {
             XCTAssertFalse(plan.showsSidebar, "\(size) は左を畳む")
             let map = plan.mapWidth(screenWidth: size.0)
             XCTAssertGreaterThan(map, plan.detailIdeal)
-            XCTAssertGreaterThan(map, size.0 * 0.6)
+            XCTAssertGreaterThan(map, size.0 * 0.68)
             XCTAssertLessThan(plan.detailMin + plan.contentMin, size.0)
             XCTAssertGreaterThanOrEqual(plan.plotTrailingInset, plan.detailIdeal)
             if size.0 < 1_000 {

@@ -8,8 +8,8 @@ public enum SitePlaneText {
             longitudeDegrees: longitudeDegrees,
             zone: zone
         ) else {
-            return "\(zone)系"
+            return WorldCrsRegistry.label(zone)
         }
-        return String(format: "%d系　北 %.3f　東 %.3f", zone, plane.northingMeters, plane.eastingMeters)
+        return WorldCrsRegistry.label(zone) + String(format: "　北 %.3f　東 %.3f", plane.northingMeters, plane.eastingMeters)
     }
 }

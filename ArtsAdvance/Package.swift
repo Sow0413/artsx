@@ -10,9 +10,25 @@ let package = Package(
         // iPad 司令塔の画面（SwiftUI）。Linux では中身が空になる（全部 #if canImport(SwiftUI)）。
         .library(name: "ArtsAdvanceUI", targets: ["ArtsAdvanceUI"]),
     ],
+    dependencies: [
+        // 平面直角・基準点・補正は SurveyCore の既存の型を使う。SurveyCore は ArtsAdvance に依存しないので循環しない。
+        .package(path: "../SurveyCore"),
+    ],
     targets: [
-        .target(name: "ArtsAdvance"),
+        .target(
+            name: "ArtsAdvance",
+            dependencies: [
+                .product(name: "SurveyCore", package: "SurveyCore"),
+            ]
+        ),
         .target(name: "ArtsAdvanceUI", dependencies: ["ArtsAdvance"]),
-        .testTarget(name: "ArtsAdvanceTests", dependencies: ["ArtsAdvance"], exclude: ["Fixtures"]),
+        .testTarget(
+            name: "ArtsAdvanceTests",
+            dependencies: [
+                "ArtsAdvance",
+                .product(name: "SurveyCore", package: "SurveyCore"),
+            ],
+            exclude: ["Fixtures"]
+        ),
     ]
 )
