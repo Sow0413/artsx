@@ -70,7 +70,10 @@ public struct SiteCrsReply: Equatable, Sendable {
         guard version > 0 else { return SiteCrsReply(version: 0, label: label, definition: nil) }
         guard let text = j["crs_json"] as? String, let want = j["sha256"] as? String, label != nil,
               SHA256Hex.of(Data(text.utf8)) == want.lowercased() else { throw GatewayError.badResponse(-7) }
-        let definition = try JSONDecoder().decode(SiteCrsDefinition.self, from: Data(text.utf8))
+        guard var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw GatewayError.badResponse(-7) }
+        // 端末の中だけの番号。管理側で作った設定には無いことがある。
+        if !(fields["id"] is NSNumber) { fields["id"] = WorldCrsRegistry.newID() }
+        let definition = try JSONDecoder().decode(SiteCrsDefinition.self, from: JSONSerialization.data(withJSONObject: fields))
         _ = try SiteCrs(definition)
         return SiteCrsReply(version: version, label: label, definition: definition)
     }

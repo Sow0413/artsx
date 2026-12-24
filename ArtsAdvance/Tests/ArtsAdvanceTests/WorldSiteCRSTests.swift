@@ -58,6 +58,14 @@ final class WorldSiteCRSTests: XCTestCase {
         XCTAssertEqual(store.commander.crs, "JGD2011/6")
     }
 
+    func testDefinitionWithoutDeviceNumberIsAccepted() throws {
+        let text = manila.replacingOccurrences(of: #""id":10000001,"#, with: "")
+        let definition = try XCTUnwrap(SiteCrsReply.parse(reply(text, label: label)).definition)
+        XCTAssertGreaterThanOrEqual(definition.id, SiteCrsDefinition.firstID)
+        XCTAssertEqual(definition.datumOp?.p, [-127.62, -67.24, -47.04, -3.068, 4.903, 1.578, -1.06], "書き直しで値が変わらない")
+        XCTAssertEqual(definition.proj.ell, [6378206.4, 294.9786982138982])
+    }
+
     func testSameNumberOnAnotherSiteIsKeptApart() throws {
         var mine = try JSONDecoder().decode(SiteCrsDefinition.self, from: Data(manila.utf8))
         mine.id = 10_000_777

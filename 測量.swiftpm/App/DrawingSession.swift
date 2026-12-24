@@ -216,7 +216,7 @@ final class DrawingSession: ObservableObject {
         inspection = nil
         pendingAlignment = nil
         zoneConflict = nil
-        let active = AlignmentChoice.current(alignments, lastUsedID: stored.lastAlignmentID)
+        let active = AlignmentChoice.current(AlignmentChoice.usable(alignments, zone: committedZone), lastUsedID: stored.lastAlignmentID)
         let choice = ZoneConflict.onSelect(projectZone: committedZone, alignmentZone: active?.zone)
         zoneConflict = choice.notice
         if let active, choice.usesAlignment {
@@ -503,6 +503,8 @@ final class DrawingSession: ObservableObject {
             message = (error as? CrsError)?.message ?? "座標系を保存できませんでした。"
             return false
         }
+        // 前の座標系で作った図面の合わせは使えない。記録は残し、使うのをやめる。
+        let dropped = dropAlignment()
         guard noteCommittedZone(definition.id, source: .chosen) else { return false }
         project?.crs = definition
         persistProject()
@@ -510,7 +512,18 @@ final class DrawingSession: ObservableObject {
         placementNote = "\(definition.name)で確定しています。"
         refresh()
         rebuildStationLine()
-        message = "\(definition.name)に決めました。"
+        message = "\(definition.name)に決めました。" + (dropped ? "前の座標系で作った図面の合わせは使っていません。合わせ直してください。" : "")
+        return true
+    }
+
+    /// 使っている図面の合わせを外す。合わせが無ければ false。
+    private func dropAlignment() -> Bool {
+        guard activeAlignmentID != nil || !pairs.isEmpty else { return false }
+        releaseFreeze()
+        activeAlignmentID = nil
+        pairs = []
+        fit = nil
+        project?.lastAlignmentID = nil
         return true
     }
 
@@ -1603,7 +1616,7 @@ final class DrawingSession: ObservableObject {
         if !placementFrozen, fit != nil {
             fitZone = zone
         }
-        suggestion = pairs.isEmpty ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
+        suggestion = pairs.isEmpty || zone >= SiteCrsDefinition.firstID ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
             (drawingX: $0.drawingX, drawingY: $0.drawingY, latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees)
         })
         refreshWarning()

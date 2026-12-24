@@ -177,4 +177,17 @@ final class WorldCrsStoreTests: XCTestCase {
         XCTAssertEqual(before, try Data(contentsOf: file))
         XCTAssertFalse(String(decoding: before, as: UTF8.self).contains("\"crs\""))
     }
+
+    func testAlignmentOfAnotherWorldSystemIsNotUsed() {
+        func record(_ zone: Int) -> AlignmentRecord {
+            AlignmentRecord(
+                name: "合わせ\(zone)", version: 1, createdAt: Date(timeIntervalSince1970: 1_700_000_000), zone: zone, axis: .cadEastNorth, lockScale: true,
+                transform: Similarity2D(scale: 1, rotationDegrees: 0, translationEasting: 0, translationNorthing: 0), pairs: [], residualsMeters: [], rmsMeters: 0,
+                accuracyTag: .mapGrade, stakeoutNotice: AlignmentAccuracy.stakeoutNotice, drawingFileName: "site.dxf")
+        }
+        let all = [record(7), record(9), record(10_000_001), record(10_000_002)]
+        XCTAssertEqual(AlignmentChoice.usable(all, zone: 7).map(\.zone), [7, 9])
+        XCTAssertEqual(AlignmentChoice.usable(all, zone: 10_000_002).map(\.zone), [10_000_002])
+        XCTAssertEqual(AlignmentChoice.usable(all, zone: nil).count, 4)
+    }
 }

@@ -132,6 +132,13 @@ public enum ZoneConflict {
 }
 
 public enum AlignmentChoice {
+    /// 日本の系どうしは今までどおり全部。世界の座標系が絡む時は、同じ座標系で作った合わせだけを使う。
+    public static func usable(_ records: [AlignmentRecord], zone: Int?) -> [AlignmentRecord] {
+        guard let zone else { return records }
+        let first = SiteCrsDefinition.firstID
+        return records.filter { $0.zone == zone || ($0.zone < first && zone < first) }
+    }
+
     /// 最後に使った id。無ければ createdAt が最新。
     public static func current(_ records: [AlignmentRecord], lastUsedID: String?) -> AlignmentRecord? {
         if let lastUsedID, let match = records.first(where: { $0.id == lastUsedID }) {
