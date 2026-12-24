@@ -67,6 +67,9 @@ public enum PlaneRectangular {
         return zones[number - 1]
     }
 
+    /// 座標にできる番号か。1〜19系か、現場で確定した世界の座標系。
+    public static func isKnown(_ number: Int) -> Bool { zone(number) != nil || WorldCrsRegistry.find(number) != nil }
+
     /// 緯度経度を、指定した系の平面直角座標にする。範囲外の系番号は nil。
     public static func forward(
         latitudeDegrees: Double,

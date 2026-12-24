@@ -361,7 +361,7 @@ public enum ProjectStore {
 
     public static func save(_ project: SurveyProject, at root: URL) throws {
         let directory = try projectDirectory(project.name, at: root)
-        try write(project, to: directory.appendingPathComponent("project.json"))
+        try write(SiteCrsStore.aligned(project), to: directory.appendingPathComponent("project.json"))
     }
 
     /// フォルダごと名前を変える。座標簿の中身はそのまま。

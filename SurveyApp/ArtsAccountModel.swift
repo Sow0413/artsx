@@ -79,6 +79,8 @@ final class ArtsAccountModel: ObservableObject {
     @Published private(set) var lastMessage = ""
     @Published private(set) var busy = false
     private var started = false
+    /// 国ごとの座標系。選んだ国の分だけをサーバーから取り、端末に残す。
+    let crs: CrsLibrary
 
     /// 画面試験（`-surveyUITest`）では本番へ名乗りに行かない。
     nonisolated static var networkAllowed: Bool {
@@ -96,6 +98,11 @@ final class ArtsAccountModel: ObservableObject {
         #endif
         let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         account = ArtsAccount(store: store, kind: kind, base: base, http: URLSessionServerHTTP())
+        let account = account
+        crs = CrsLibrary(folder: CrsLibrary.defaultFolder()) { path, etag in
+            guard Self.networkAllowed else { return (0, Data()) }
+            return await account.download(path, etag: etag)
+        }
         self.gate = gate
         ticket = account.ticket
         registered = account.identity != nil

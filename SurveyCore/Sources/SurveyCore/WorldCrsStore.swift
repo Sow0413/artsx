@@ -233,20 +233,20 @@ extension ArtsAccount {
 
 /// 確定した現場の座標系。設定は project.json に、ジオイドの切り出しは現場のフォルダに置く。圏外でもそのまま開ける。
 public enum SiteCrsStore {
-    private static func geoidFile(_ directory: URL, id: Int) -> URL {
-        directory.appendingPathComponent("座標系", isDirectory: true).appendingPathComponent("ジオイド_\(id).json")
-    }
+    private static func folder(_ directory: URL) -> URL { directory.appendingPathComponent("座標系", isDirectory: true) }
+    private static func geoidFile(_ directory: URL, id: Int) -> URL { folder(directory).appendingPathComponent("ジオイド_\(id).json") }
+    private static func definitionFile(_ directory: URL, id: Int) -> URL { folder(directory).appendingPathComponent("定義_\(id).json") }
 
     /// 利用者が確認して確定した時だけ呼ぶ。GPS の位置が変わっても自動では呼ばない。
     /// 変えるたびに新しい番号になるので、前の番号で残した記録が違う座標に化けない。
     public static func confirm(_ project: SurveyProject, definition: SiteCrsDefinition, geoid: CrsGeoidGrid?, directory: URL) throws -> SurveyProject {
         if definition.geoid != nil, geoid == nil { throw CrsError("ジオイドのデータがありません") }
         let site = try SiteCrs(definition, geoid: geoid)
+        try FileManager.default.createDirectory(at: folder(directory), withIntermediateDirectories: true)
         if let geoid {
-            let file = geoidFile(directory, id: definition.id)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(geoid).write(to: file, options: .atomic)
+            try JSONEncoder().encode(geoid).write(to: geoidFile(directory, id: definition.id), options: .atomic)
         }
+        try JSONEncoder().encode(definition).write(to: definitionFile(directory, id: definition.id), options: .atomic)
         try WorldCrsRegistry.register(site)
         var next = project
         next.zone = definition.id
@@ -254,14 +254,35 @@ public enum SiteCrsStore {
         return next
     }
 
-    /// 現場の一覧を読む時に呼ぶ。壊れた設定は登録しない（違う座標を出さず、座標が出ない状態で止まる）。
+    /// 現場の一覧を読む時に呼ぶ。前に確定した座標系も登録し、その番号で残した図面の合わせなどを読めるようにする。
+    /// 壊れた設定は登録しない（違う座標を出さず、座標が出ない状態で止まる）。
     public static func activate(_ project: SurveyProject, directory: URL) {
-        guard let definition = project.crs else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder(directory), includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("定義_") {
+            guard let data = try? Data(contentsOf: file), let definition = try? JSONDecoder().decode(SiteCrsDefinition.self, from: data) else { continue }
+            if definition.id != project.crs?.id { register(definition, directory: directory) }
+        }
+        if let definition = project.crs { register(definition, directory: directory) }
+    }
+
+    private static func register(_ definition: SiteCrsDefinition, directory: URL) {
         if let current = WorldCrsRegistry.find(definition.id), current.definition == definition, definition.geoid == nil || current.hasGeoid { return }
         var geoid: CrsGeoidGrid?
         if definition.geoid != nil, let data = try? Data(contentsOf: geoidFile(directory, id: definition.id)) {
             geoid = try? JSONDecoder().decode(CrsGeoidGrid.self, from: data).checked()
         }
         if let site = try? SiteCrs(definition, geoid: geoid) { try? WorldCrsRegistry.register(site) }
+    }
+
+    /// 保存する前に、系の番号と設定の中身をそろえる。日本の系へ戻した現場には残さない。
+    static func aligned(_ project: SurveyProject) -> SurveyProject {
+        guard project.crs != nil || (project.zone ?? 0) >= SiteCrsDefinition.firstID else { return project }
+        var next = project
+        if let zone = project.zone, zone >= SiteCrsDefinition.firstID {
+            if zone != project.crs?.id, let site = WorldCrsRegistry.find(zone) { next.crs = site.definition }
+        } else {
+            next.crs = nil
+        }
+        return next
     }
 }

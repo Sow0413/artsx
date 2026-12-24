@@ -488,12 +488,19 @@ public struct CrsSitePoint: Equatable, Sendable {
 
 public struct SiteCrs: Sendable {
     public let definition: SiteCrsDefinition
-    private let geoid: CrsGeoidGrid?
+    public let geoid: CrsGeoidGrid?
     private let el: CrsEllipsoid
     private let projection: any CrsProjection
     private let shift: [Double]?
 
     public var hasGeoid: Bool { geoid != nil }
+
+    /// 現場合わせを外した同じ座標系。合わせ直す時に、前の合わせを重ねないために使う。
+    public func withoutCalibration() throws -> SiteCrs {
+        var plain = definition
+        plain.calib = nil
+        return try SiteCrs(plain, geoid: geoid)
+    }
 
     public init(_ definition: SiteCrsDefinition, geoid: CrsGeoidGrid? = nil) throws {
         guard definition.schema == SiteCrsDefinition.schema else { throw CrsError("座標系の設定の形式が違います") }

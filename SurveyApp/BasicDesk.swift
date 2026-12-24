@@ -269,6 +269,7 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("site-result")
             }
             if field.drawing.project != nil {
+                SiteCrsRow(field: field)
                 guideButton(title: "地図で記録", systemImage: "location.fill", identifier: "go-map-from-site", prominent: true) {
                     field.tab = .map
                 }
@@ -325,7 +326,7 @@ struct BasicDesk: View {
                 Text("系を選んでください。")
                     .font(SurveyType(16, .semibold))
                 ForEach(field.bookZoneChoices, id: \.self) { zone in
-                    Button("\(zone)系") { field.acceptBookZone(zone) }
+                    Button(WorldCrsRegistry.label(zone)) { field.acceptBookZone(zone) }
                         .accessibilityIdentifier("book-zone-\(zone)")
                 }
             }

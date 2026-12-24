@@ -170,7 +170,7 @@ public enum CoordinateDelivery {
         var lines = ["G00,02,"]
         for (index, entry) in entries.enumerated() {
             let plane = projected(entry, zone: zone)
-            let labelled = Self.heightFields(entry)
+            let labelled = Self.heightFields(entry, zone: zone)
             lines.append("A01,\(index + 1),\(entry.name),\(number(plane?.northing)),\(number(plane?.easting)),\(labelled.orthometric),楕円体高,\(labelled.ellipsoidal),標高,\(labelled.orthometricLabel),")
         }
         lines.append("A99,")
@@ -209,7 +209,7 @@ public enum CoordinateDelivery {
         """
         for entry in entries {
             guard let plane = projected(entry, zone: zone) else { continue }
-            let height = entry.ellipsoidalHeightMeters ?? 0
+            let height = siteHeight(entry, zone: zone)?.meters ?? entry.ellipsoidalHeightMeters ?? 0
             body += """
             0
             POINT
@@ -362,21 +362,33 @@ public enum CoordinateDelivery {
             String(format: "%.0f", entry.fixDurationSeconds),
             epochs,
             entry.receiverLabel ?? "",
-            Self.heightFields(entry).orthometricLabel,
-            Self.heightFields(entry).kind
+            Self.heightFields(entry, zone: zone).orthometricLabel,
+            Self.heightFields(entry, zone: zone).kind
         ]
         return columns.joined(separator: ",")
     }
 
     /// 楕円体高と標高を、種類の名前つきで並べる。無い標高は未計算。
-    static func heightFields(_ entry: CoordinateBookEntry) -> (ellipsoidal: String, orthometric: String, orthometricLabel: String, kind: String) {
+    static func heightFields(_ entry: CoordinateBookEntry, zone: Int) -> (ellipsoidal: String, orthometric: String, orthometricLabel: String, kind: String) {
         let ellipsoidal = entry.ellipsoidalHeightMeters.map { String(format: "%.3f", $0) } ?? ""
+        if let site = siteHeight(entry, zone: zone) {
+            let text = String(format: "%.3f", site.meters)
+            return (ellipsoidal, text, text, "楕円体高・\(site.kind == .site ? "現場の高さ" : "標高")")
+        }
         if let orthometric = entry.orthometricHeightMeters, orthometric.isFinite {
             let text = String(format: "%.3f", orthometric)
             let kind = ellipsoidal.isEmpty ? "標高" : "楕円体高・標高"
             return (ellipsoidal, text, text, kind)
         }
         return (ellipsoidal, "", "未計算", ellipsoidal.isEmpty ? "未計算" : "楕円体高")
+    }
+
+    /// 世界の座標系で、ジオイドか現場合わせから決まる高さ。楕円体高のままなら nil。
+    private static func siteHeight(_ entry: CoordinateBookEntry, zone: Int) -> (meters: Double, kind: CrsHeightKind)? {
+        guard let site = WorldCrsRegistry.find(zone), let ellipsoidal = entry.ellipsoidalHeightMeters,
+              let point = site.forward(latitude: entry.latitudeDegrees, longitude: entry.longitudeDegrees, height: ellipsoidal),
+              let height = point.height, let kind = point.heightKind, kind == .orthometric || kind == .site else { return nil }
+        return (height, kind)
     }
 
     private static func projected(_ entry: CoordinateBookEntry, zone: Int) -> (northing: Double, easting: Double)? {

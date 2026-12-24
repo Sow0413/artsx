@@ -610,7 +610,7 @@ struct MapTabView: View {
                 if !field.bookZoneChoices.isEmpty {
                     HStack {
                         ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
-                            Button("\(zone)系") { field.acceptBookZone(zone) }
+                            Button(WorldCrsRegistry.label(zone)) { field.acceptBookZone(zone) }
                                 .accessibilityIdentifier("coord-zone-\(zone)")
                         }
                     }
@@ -644,8 +644,11 @@ struct MapTabView: View {
                         .accessibilityIdentifier("placement-readout")
                 }
             }
+            if let hit = field.crsSuggestion {
+                SiteCrsSuggestionButton(field: field, hit: hit)
+            }
             if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
-                Text("\(field.drawing.zone)系")
+                Text(WorldCrsRegistry.label(field.drawing.zone))
                     .font(SurveyType(18, .heavy))
                     .foregroundStyle(SurveyColor.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -821,7 +824,7 @@ struct MapLoadMenu: View {
             Button("座標を読み込む") { CoordinateImport.start(field: field) }
                 .accessibilityIdentifier("import-coordinates")
             Menu(field.zoneChoiceLabel) {
-                ForEach(PlaneZoneLabel.pickerZones(), id: \.self) { zone in
+                ForEach(PlaneZoneLabel.pickerZones(site: field.drawing.zone), id: \.self) { zone in
                     Button(PlaneZoneLabel.button(zone)) {
                         field.chooseCoordinateZone(zone)
                     }

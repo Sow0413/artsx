@@ -56,6 +56,7 @@ public enum FieldPackPlacement {
         longitude: Double?,
         trustedZone: Int?
     ) -> (zone: Int?, choices: [Int]) {
+        if let trustedZone, trustedZone >= SiteCrsDefinition.firstID { return (trustedZone, [trustedZone]) }
         if let latitude, let longitude {
             let placement = PlanePlacementChooser.choose(
                 x: easting,

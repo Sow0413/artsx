@@ -136,6 +136,36 @@ final class WorldCrsStoreTests: XCTestCase {
         XCTAssertTrue(csv.contains(",16.000,楕円体高・標高"), csv)
     }
 
+    func testOlderDefinitionsStayReadableAndJapanDropsTheSetting() throws {
+        let root = folder.appendingPathComponent("two", isDirectory: true)
+        let project = try ProjectStore.create(name: "Cebu", at: root)
+        let directory = try ProjectStore.projectDirectory("Cebu", at: root)
+        let entry = try XCTUnwrap(CrsChooser.utm(latitude: 10.3, longitude: 123.9))
+        let first = try SiteCrsDefinition.make(entry: entry, pack: nil, id: WorldCrsRegistry.newID())
+        var second = first
+        second.id = WorldCrsRegistry.newID()
+        second.calib = try CrsCalib.solve([CrsCalibPair(name: "1", n: 0, e: 0, designN: 10, designE: 20)])
+        var held = try SiteCrsStore.confirm(project, definition: first, geoid: nil, directory: directory)
+        held = try SiteCrsStore.confirm(held, definition: second, geoid: nil, directory: directory)
+        try ProjectStore.save(held, at: root)
+        WorldCrsRegistry.clear()
+        var opened = try XCTUnwrap(ProjectStore.list(at: root).first)
+        XCTAssertEqual(opened.crs, second)
+        let a = try XCTUnwrap(PlaneRectangular.forward(latitudeDegrees: 10.3, longitudeDegrees: 123.9, zone: first.id))
+        let b = try XCTUnwrap(PlaneRectangular.forward(latitudeDegrees: 10.3, longitudeDegrees: 123.9, zone: second.id))
+        XCTAssertEqual(b.northingMeters - a.northingMeters, 10, accuracy: 1e-6)
+        XCTAssertEqual(b.eastingMeters - a.eastingMeters, 20, accuracy: 1e-6)
+
+        opened.zone = first.id
+        try ProjectStore.save(opened, at: root)
+        XCTAssertEqual(try ProjectStore.list(at: root).first?.crs, first, "番号と中身がそろう")
+        opened.zone = 7
+        try ProjectStore.save(opened, at: root)
+        XCTAssertNil(try ProjectStore.list(at: root).first?.crs)
+        XCTAssertEqual(PlaneZoneLabel.pickerZones(site: first.id), [first.id])
+        XCTAssertEqual(PlaneZoneLabel.pickerZones(site: 7).count, 19)
+    }
+
     func testJapaneseProjectFileStaysTheSame() throws {
         let root = folder.appendingPathComponent("japan", isDirectory: true)
         var project = try ProjectStore.create(name: "Nagoya", at: root)

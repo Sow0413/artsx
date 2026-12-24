@@ -170,6 +170,9 @@ final class FieldModel: ObservableObject {
     private var heldSidecarData: Data?
     private var trustedZone: Int?
     private var trustedZoneSource: ZoneSource?
+    /// 最初の位置から仮に当てた国。日本のときは nil。
+    @Published private(set) var crsSuggestion: CrsCountryHit?
+    private var crsSuggestedProject: String?
     private var sheetZoneCandidate: Int?
     private var sheetZoneSource: ZoneSource?
     var sheetZonePending: Bool { pendingSheet?.declaredZone != nil && drawing.zoneConflict != nil }
@@ -2648,7 +2651,7 @@ final class FieldModel: ObservableObject {
         let site = drawing.project?.name ?? "現場なし"
         let names = mapMarks().map(\.name).sorted().joined(separator: " ")
         let place = drawing.placementReadout ?? "配置なし"
-        return "\(site) \(drawing.zone)系 \(names) \(place)"
+        return "\(site) \(WorldCrsRegistry.label(drawing.zone)) \(names) \(place)"
     }
 
     func nearestShownMark() -> ControlPoint? {
@@ -2727,6 +2730,7 @@ final class FieldModel: ObservableObject {
     }
 
     private func adoptSavedZone() {
+        if crsSuggestedProject != drawing.project?.id { crsSuggestion = nil }
         if let zone = drawing.project?.zone {
             trustedZone = zone
             trustedZoneSource = SiteZoneFlow.resolved(drawing.project?.zoneSource)
@@ -2823,7 +2827,7 @@ final class FieldModel: ObservableObject {
         importBasic(data: data, filename: filename)
         coordinateMessage = bookNote ?? exportMessage
         if trustedZone == nil {
-            coordinateZoneChoices = PlaneZoneLabel.pickerZones()
+            coordinateZoneChoices = PlaneZoneLabel.pickerZones(site: drawing.zone)
             bookNote = "系を選んでください。奈良の現場は第VI系です。"
             zoneIsExplicit = false
         }
@@ -2831,7 +2835,7 @@ final class FieldModel: ObservableObject {
     }
 
     func chooseCoordinateZone(_ zone: Int) {
-        guard (1...19).contains(zone) else { return }
+        guard PlaneRectangular.isKnown(zone) else { return }
         applyExplicitZone(zone)
         coordinateZoneChoices = []
         let count = basicPoints().count
@@ -2841,13 +2845,18 @@ final class FieldModel: ObservableObject {
         coordinateMessage = note
     }
 
+    private static func zoneName(_ zone: Int) -> String {
+        if zone >= SiteCrsDefinition.firstID { return WorldCrsRegistry.label(zone) }
+        return zone == 6 ? "第VI系" : "第\(zone)系"
+    }
+
     private static func placedNote(zone: Int) -> String {
-        let name = zone == 6 ? "第VI系" : "第\(zone)系"
+        let name = Self.zoneName(zone)
         return "図面を座標で置きました（\(name)）"
     }
 
     private static func readNote(count: Int, zone: Int) -> String {
-        let name = zone == 6 ? "第VI系" : "第\(zone)系"
+        let name = Self.zoneName(zone)
         return "\(count)点を読みました（\(name)）"
     }
 
@@ -2864,6 +2873,31 @@ final class FieldModel: ObservableObject {
         trustedZone = zone
         trustedZoneSource = source
         zoneIsExplicit = SiteZoneFlow.looksConfirmed(source)
+    }
+
+    /// 国と座標系の画面で確定した物を、現場の系として覚える。
+    func confirmCrs(_ definition: SiteCrsDefinition, geoid: CrsGeoidGrid?) -> Bool {
+        guard drawing.confirmCrs(definition, geoid: geoid) else { return false }
+        adoptSavedZone()
+        coordinateZoneChoices = []
+        bookZoneChoices = []
+        crsSuggestion = nil
+        reloadProjectMarks()
+        return true
+    }
+
+    /// 最初に観測した位置で、一度だけ国を仮に当てる。日本と、もう系が決まっている現場では何も出さない。
+    private func suggestCountry(at position: GeodeticPosition) {
+        guard let id = drawing.project?.id, crsSuggestedProject != id else { return }
+        guard position.isPlottable, drawing.zone < SiteCrsDefinition.firstID, !zoneIsExplicit else { return }
+        crsSuggestedProject = id
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let hit = CrsLibrary.borders.locate(latitude: position.latitudeDegrees, longitude: position.longitudeDegrees).first
+            DispatchQueue.main.async {
+                guard let self, self.crsSuggestedProject == id, !self.zoneIsExplicit else { return }
+                self.crsSuggestion = hit.flatMap { $0.iso == "JP" ? nil : $0 }
+            }
+        }
     }
 
     var sameNameOffsetLine: String? {
@@ -3828,7 +3862,7 @@ final class FieldModel: ObservableObject {
     }
 
     func acceptSheetZone(_ zone: Int) {
-        guard let pending = pendingSheet, (1...19).contains(zone) else { return }
+        guard let pending = pendingSheet, PlaneRectangular.isKnown(zone) else { return }
         stageForPlacement(pending, zone: zone, source: .chosen)
     }
 
@@ -3910,7 +3944,7 @@ final class FieldModel: ObservableObject {
     }
 
     func acceptBookZone(_ zone: Int) {
-        guard (1...19).contains(zone) else { return }
+        guard PlaneRectangular.isKnown(zone) else { return }
         guard let pending = pendingBook else {
             bookZoneChoices = []
             chooseCoordinateZone(zone)
@@ -3938,6 +3972,16 @@ final class FieldModel: ObservableObject {
             sheetUsesCoordinates = false
             sheetMessage = "\(fileName) を読めませんでした。\(reason)"
         case let .success(document):
+            // 世界の座標系で確定した現場では、図面の値をその座標系で読む。日本の系の推定は使わない。
+            if meta?.zone == nil, drawing.zone >= SiteCrsDefinition.firstID {
+                stageForPlacement(
+                    PendingDrawingSheet(data: data, fileName: fileName, document: document, kind: kind, axis: meta?.drawingAxis ?? .cadEastNorth, books: books),
+                    zone: drawing.zone,
+                    source: .chosen,
+                    sidecarWasAttached: sidecarWasAttached
+                )
+                return
+            }
             let here = placementSample()
             let decision = FieldPackPlacement.resolve(
                 sidecar: meta,
@@ -3957,7 +4001,7 @@ final class FieldModel: ObservableObject {
                     axis: axis,
                     books: books
                 )
-                sheetZoneChoices = PlaneZoneLabel.pickerZones()
+                sheetZoneChoices = PlaneZoneLabel.pickerZones(site: drawing.zone)
                 canPlaceOnSite = false
                 sheetUsesCoordinates = false
                 sheetMessage = "meta.json が読めません。系を選んでください。奈良の現場は第VI系です。\n" + document.importCensus
@@ -4038,7 +4082,7 @@ final class FieldModel: ObservableObject {
     }
 
     private func placeDrawing(_ pending: PendingDrawingSheet, zone: Int, axis: DrawingAxis) {
-        let epsg = 6668 + zone
+        let epsg = WorldCrsRegistry.find(zone).map { $0.definition.epsg.map(String.init) ?? "番号なし" } ?? String(6668 + zone)
         var note = drawing.installParsed(
             pending.document,
             data: pending.data,
@@ -4048,7 +4092,7 @@ final class FieldModel: ObservableObject {
         )
         let names = SiteDXF.controlNames(in: pending.document)
         let axisLabel = axis == .surveyNorthEast ? "X北 Y東" : "X東 Y北"
-        note += "\(zone)系（EPSG \(epsg)）。\(axisLabel)。"
+        note += "\(WorldCrsRegistry.label(zone))（EPSG \(epsg)）。\(axisLabel)。"
         if pending.kind == "dxf", !names.isEmpty {
             let bad = SiteDXF.mismatches(drawing: names, ledger: basicPoints().map(\.name))
             note += bad.isEmpty ? "測設_基準点は台帳と一致。" : "台帳と違う: \(bad.joined(separator: " "))。"
@@ -4943,6 +4987,7 @@ final class FieldModel: ObservableObject {
     /// 画面へ出す位置は秒10回まで。方位のたびに全体を描き直すと、タップが届かなくなる。
     private func commit(_ reading: PositionReading) {
         self.reading = reading
+        if let position = reading.position { suggestCountry(at: position) }
         if stakeoutCamera || cadStaking { followCad() }
         refreshPrecisionGate()
         if let position = reading.position {

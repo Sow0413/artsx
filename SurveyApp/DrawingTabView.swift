@@ -203,7 +203,7 @@ struct DrawingTabView: View {
             }
             .buttonStyle(SurveyPlainButton())
             if let line = drawing.stationLine {
-                Text("\(line.name)　\(line.zone)系　\(String(format: "%.0f", abs(line.lengthMeters)))m　間隔 \(String(format: "%g", line.intervalMeters))m　起点 No.\(line.originStation)")
+                Text("\(line.name)　\(WorldCrsRegistry.label(line.zone))　\(String(format: "%.0f", abs(line.lengthMeters)))m　間隔 \(String(format: "%g", line.intervalMeters))m　起点 No.\(line.originStation)")
                     .font(SurveyType(12, .semibold))
                     .foregroundStyle(SurveyColor.muted)
             } else {
@@ -483,6 +483,7 @@ struct DrawingTabView: View {
                 SiteAidEditor(field: field)
             }
             eyeSection
+            SiteCrsRow(field: field)
             Picker("都道府県", selection: prefectureBinding) {
                 Text("未選択").tag(Optional<String>.none)
                 ForEach(PlaneZoneCatalog.prefectures) { prefecture in
@@ -493,7 +494,7 @@ struct DrawingTabView: View {
             .tint(SurveyColor.text)
             Picker("系", selection: zoneBinding) {
                 ForEach(drawing.zoneChoices, id: \.self) { number in
-                    Text("\(number)系").tag(number)
+                    Text(WorldCrsRegistry.label(number)).tag(number)
                 }
             }
             .pickerStyle(.menu)
@@ -682,7 +683,7 @@ struct DrawingTabView: View {
                 Text(String(format: "図面 X %.3f　Y %.3f", inspection.drawingX, inspection.drawingY))
                     .font(SurveyType(15, .heavy))
                 if let east = inspection.eastingMeters, let north = inspection.northingMeters {
-                    Text("\(drawing.zone)系　東 \(StakeoutText.meters(east, precision: stakeoutPrecision))　北 \(StakeoutText.meters(north, precision: stakeoutPrecision))")
+                    Text("\(WorldCrsRegistry.label(drawing.zone))　東 \(StakeoutText.meters(east, precision: stakeoutPrecision))　北 \(StakeoutText.meters(north, precision: stakeoutPrecision))")
                         .font(SurveyType(14, .semibold))
                 }
                 if let latitude = inspection.latitudeDegrees, let longitude = inspection.longitudeDegrees {
@@ -750,7 +751,7 @@ struct DrawingTabView: View {
     private func suggestionBlock(_ suggestion: ZoneSuggestion) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if suggestion.matchesDrawingNumbers, let best = suggestion.fromDrawingNumbers.first {
-                Text("対応点の数値は \(best.zone)系（\(best.axis.label)）に載っています。ずれ \(formatMeters(best.rmsMeters))。")
+                Text("対応点の数値は \(WorldCrsRegistry.label(best.zone))（\(best.axis.label)）に載っています。ずれ \(formatMeters(best.rmsMeters))。")
                     .font(SurveyType(14, .heavy))
                     .foregroundStyle(SurveyColor.text)
                 candidateButtons(suggestion.fromDrawingNumbers, title: "数値の合う系", applyAxis: true)
@@ -770,8 +771,8 @@ struct DrawingTabView: View {
                 .foregroundStyle(SurveyColor.muted)
             ForEach(Array(candidates.prefix(3))) { candidate in
                 Button(applyAxis
-                    ? "\(candidate.zone)系　\(candidate.axis.label)　\(formatMeters(candidate.distanceMeters))"
-                    : "\(candidate.zone)系　原点まで \(formatMeters(candidate.distanceMeters))"
+                    ? "\(WorldCrsRegistry.label(candidate.zone))　\(candidate.axis.label)　\(formatMeters(candidate.distanceMeters))"
+                    : "\(WorldCrsRegistry.label(candidate.zone))　原点まで \(formatMeters(candidate.distanceMeters))"
                 ) {
                     drawing.setZone(candidate.zone)
                     if applyAxis {

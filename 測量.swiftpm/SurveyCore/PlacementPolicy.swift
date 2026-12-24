@@ -113,7 +113,7 @@ public struct ZoneSelection: Equatable, Sendable {
 
 public enum ZoneConflict {
     public static func notice(alignmentZone: Int, projectZone: Int) -> String {
-        "合わせは\(alignmentZone)系で作りました。現場は\(projectZone)系になっています。"
+        "合わせは\(WorldCrsRegistry.label(alignmentZone))で作りました。現場は\(WorldCrsRegistry.label(projectZone))になっています。"
     }
 
     /// 系が違うときは知らせて、合わせをまだ適用しない。

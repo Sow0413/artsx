@@ -328,12 +328,14 @@ public enum DrawingSidecarNames {
 
 public enum PlaneZoneLabel {
     public static func button(_ zone: Int) -> String {
-        zone == 6 ? "第VI系" : "\(zone)系"
+        WorldCrsRegistry.find(zone)?.definition.name ?? (zone == 6 ? "第VI系" : "\(zone)系")
     }
 
     /// 第VI系を先頭にする。meta が無いときのピッカー。
-    public static func pickerZones() -> [Int] {
-        [6] + (1...19).filter { $0 != 6 }
+    /// 世界の座標系で確定した現場では、その座標系だけを出す。
+    public static func pickerZones(site: Int? = nil) -> [Int] {
+        if let site, site >= SiteCrsDefinition.firstID { return [site] }
+        return [6] + (1...19).filter { $0 != 6 }
     }
 }
 

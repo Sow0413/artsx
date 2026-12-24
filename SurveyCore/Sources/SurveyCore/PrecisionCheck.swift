@@ -332,8 +332,10 @@ public enum PlaneZoneLabel {
     }
 
     /// 第VI系を先頭にする。meta が無いときのピッカー。
-    public static func pickerZones() -> [Int] {
-        [6] + (1...19).filter { $0 != 6 }
+    /// 世界の座標系で確定した現場では、その座標系だけを出す。
+    public static func pickerZones(site: Int? = nil) -> [Int] {
+        if let site, site >= SiteCrsDefinition.firstID { return [site] }
+        return [6] + (1...19).filter { $0 != 6 }
     }
 }
 
