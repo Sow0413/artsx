@@ -236,7 +236,7 @@ struct LocationPanel: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-                Text("\(CoordinateText.previewNote)　\(CoordinateText.storageNote)")
+                Text("\(height.map { CoordinateText.previewNote(zone: $0.zone) } ?? CoordinateText.previewNote)　\(CoordinateText.storageNote)")
                     .font(SurveyType(12, .medium))
                     .foregroundStyle(SurveyColor.muted)
                     .lineLimit(1)

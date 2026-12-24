@@ -3,6 +3,11 @@ import Foundation
 public enum CoordinateText {
     /// モックと同じ注記。表示は下見であり、保存した JGD2024 の成果ではない。
     public static let previewNote = "JGD2024・下見／概略用"
+
+    /// 世界の座標系で決めた現場では、その座標系の名前を出す。
+    public static func previewNote(zone: Int) -> String {
+        zone < SiteCrsDefinition.firstID ? previewNote : "\(WorldCrsRegistry.label(zone))・下見／概略用"
+    }
     public static let storageNote = "保持は WGS84/ITRF。変換は出口で一回"
 
     public static func latitude(_ degrees: Double) -> String {

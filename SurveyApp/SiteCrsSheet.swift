@@ -53,6 +53,8 @@ struct SiteHeightText: View {
     @EnvironmentObject private var account: ArtsAccountModel
     @State private var shows = false
 
+    var zone: Int { field.drawing.zone }
+
     private var text: String {
         guard let position = field.navigationReading.position else { return CoordinateText.orthometricHeight(nil) }
         return CoordinateText.siteHeight(position, zone: field.drawing.zone)
@@ -176,8 +178,21 @@ final class SiteCrsModel: ObservableObject {
         }
     }
 
+    /// 日本では、都道府県で決まっている平面直角の系を先頭に出す。
+    private func japaneseFirst(_ found: [CrsEntry]) -> [CrsEntry] {
+        guard iso == "JP", let position else { return found }
+        let zones = PlaneZoneCatalog.likelyZones(latitude: position.latitudeDegrees, longitude: position.longitudeDegrees)
+        // JGD2011 の系だけを動かす。古い測地系と UTM の順は変えない。
+        var first: [CrsEntry] = []
+        for zone in zones {
+            first += found.filter { ($0.rank ?? 0) == 0 && SiteDXF.zone(forEPSG: $0.epsg) == zone }
+        }
+        let moved = Set(first.map(\.epsg))
+        return first + found.filter { !moved.contains($0.epsg) }
+    }
+
     var entries: [CrsEntry] {
-        let near = CrsChooser.candidates(pack, latitude: position?.latitudeDegrees, longitude: position?.longitudeDegrees)
+        let near = japaneseFirst(CrsChooser.candidates(pack, latitude: position?.latitudeDegrees, longitude: position?.longitudeDegrees))
         guard showsAll, position != nil else { return near }
         let known = Set(near.map(\.epsg))
         return near + CrsChooser.candidates(pack, latitude: nil, longitude: nil).filter { !known.contains($0.epsg) }
