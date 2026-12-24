@@ -296,6 +296,26 @@ public enum SiteCrsStore {
         if let site = try? SiteCrs(definition, geoid: geoid) { try? WorldCrsRegistry.register(site) }
     }
 
+    private static func heightsFile(_ directory: URL) -> URL { folder(directory).appendingPathComponent("標高.json") }
+
+    /// 日本の平面直角の現場で使う標高のデータ。決めていない・壊れている時は nil。
+    public static func heights(_ directory: URL) -> SiteHeights? {
+        guard let data = try? Data(contentsOf: heightsFile(directory)), let held = try? JSONDecoder().decode(SiteHeights.self, from: data),
+              held.grids.allSatisfy({ (try? $0.checked()) != nil }) else { return nil }
+        return held
+    }
+
+    /// nil なら外す。
+    public static func saveHeights(_ heights: SiteHeights?, directory: URL) throws {
+        let file = heightsFile(directory)
+        guard let heights else {
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            return
+        }
+        try FileManager.default.createDirectory(at: folder(directory), withIntermediateDirectories: true)
+        try JSONEncoder().encode(heights).write(to: file, options: .atomic)
+    }
+
     /// 保存する前に、系の番号と設定の中身をそろえる。日本の系へ戻した現場には残さない。
     static func aligned(_ project: SurveyProject) -> SurveyProject {
         guard project.crs != nil || (project.zone ?? 0) >= SiteCrsDefinition.firstID else { return project }

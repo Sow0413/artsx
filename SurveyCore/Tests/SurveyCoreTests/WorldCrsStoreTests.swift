@@ -161,6 +161,26 @@ final class WorldCrsStoreTests: XCTestCase {
         )
         XCTAssertEqual(CoordinateText.siteHeight(here, zone: zone), "標高 16.000 m")
         XCTAssertEqual(CoordinateText.siteHeight(here, zone: 9), "標高 未計算")
+        // 日本の系は番号を変えずに、国のジオイドだけを足す。切り出しは増やせて、範囲の外は出さない。
+        func moved(_ latitude: Double) -> CrsGeoidGrid {
+            var next = grid
+            next.lat0 = latitude
+            next.lon0 = 136
+            return next
+        }
+        let held = SiteHeights(geoid: CrsGeoidRef(id: "jp", name: "試験"), grids: [moved(35), moved(36)])
+        try SiteCrsStore.saveHeights(held, directory: directory)
+        XCTAssertEqual(SiteCrsStore.heights(directory), held)
+        WorldCrsRegistry.heights = held
+        defer { WorldCrsRegistry.heights = nil }
+        var japan = here
+        japan.latitudeDegrees = 36.5
+        japan.longitudeDegrees = 136.5
+        XCTAssertEqual(CoordinateText.siteHeight(japan, zone: 7), "標高 16.000 m")
+        japan.latitudeDegrees = 40
+        XCTAssertEqual(CoordinateText.siteHeight(japan, zone: 7), "標高 未計算")
+        try SiteCrsStore.saveHeights(nil, directory: directory)
+        XCTAssertNil(SiteCrsStore.heights(directory))
     }
 
     func testOlderDefinitionsStayReadableAndJapanDropsTheSetting() throws {

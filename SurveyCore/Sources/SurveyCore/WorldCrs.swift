@@ -571,6 +571,26 @@ public struct SiteCrs: Sendable {
     }
 }
 
+/// 日本の平面直角（1〜19）の現場の標高。系の番号も式も変えず、国のジオイドだけを足す。
+/// 広く動く現場では、切り出しが増えていく。
+public struct SiteHeights: Codable, Equatable, Sendable {
+    public var geoid: CrsGeoidRef
+    public var grids: [CrsGeoidGrid]
+
+    public init(geoid: CrsGeoidRef, grids: [CrsGeoidGrid]) {
+        self.geoid = geoid
+        self.grids = grids
+    }
+
+    /// ジオイド高。持っている範囲の外は nil。
+    public func undulation(latitude: Double, longitude: Double) -> Double? {
+        for grid in grids {
+            if let height = grid.height(latitude: latitude, longitude: longitude) { return height }
+        }
+        return nil
+    }
+}
+
 /// 系番号（1〜19）と同じ所で、世界の座標系も番号で引けるようにする。
 /// 1000万以上=現場の座標系。知らない番号は nil のまま（違う座標を黙って出さない）。
 public enum WorldCrsRegistry {
@@ -596,7 +616,42 @@ public enum WorldCrsRegistry {
         return table.with { $0[id] }
     }
 
-    static func clear() { table.with { $0 = [:] } }
+    static func clear() {
+        table.with { $0 = [:] }
+        heights = nil
+    }
+
+    private final class Held: @unchecked Sendable {
+        let lock = NSLock()
+        var heights: SiteHeights?
+    }
+
+    private static let held = Held()
+
+    /// 開いている現場の標高。日本の平面直角の現場でだけ使う。
+    public static var heights: SiteHeights? {
+        get {
+            held.lock.lock()
+            defer { held.lock.unlock() }
+            return held.heights
+        }
+        set {
+            held.lock.lock()
+            defer { held.lock.unlock() }
+            held.heights = newValue
+        }
+    }
+
+    /// 測った楕円体高から、標高か現場の高さを出す。決めていない・範囲の外は nil（黙って楕円体高にしない）。
+    public static func siteHeight(zone: Int, latitude: Double, longitude: Double, ellipsoidal: Double?) -> (meters: Double, kind: CrsHeightKind)? {
+        guard let ellipsoidal, ellipsoidal.isFinite else { return nil }
+        if zone < SiteCrsDefinition.firstID {
+            return heights?.undulation(latitude: latitude, longitude: longitude).map { (ellipsoidal - $0, .orthometric) }
+        }
+        guard let point = find(zone)?.forward(latitude: latitude, longitude: longitude, height: ellipsoidal),
+              let height = point.height, let kind = point.heightKind, kind == .orthometric || kind == .site else { return nil }
+        return (height, kind)
+    }
 
     /// 今ある番号と重ならない新しい番号。Android と同じ 32bit に収める。
     public static func newID() -> Int {

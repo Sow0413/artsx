@@ -699,7 +699,7 @@ struct MapTabView: View {
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
                         rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil,
-                        zone: field.drawing.zone
+                        height: SiteHeightText(field: field)
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)

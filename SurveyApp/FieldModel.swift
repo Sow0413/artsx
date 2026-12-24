@@ -130,6 +130,9 @@ final class FieldModel: ObservableObject {
     @Published private(set) var observations: FieldObservationLog
     @Published var showsWorkSettings = false
     @Published private(set) var captureMessage: String?
+    /// 標高のデータを取っている間は true。
+    @Published private(set) var fetchingHeights = false
+    private var heightsAskedAt: Date?
     /// 測設を仮置きしたときの設計差。画面に残す。
     @Published private(set) var stakeResult: String?
     @Published var plannedRounds = 3
@@ -2889,6 +2892,53 @@ final class FieldModel: ObservableObject {
         exportMessage = label
         coordinateMessage = label
         return true
+    }
+
+    /// 地図の「標高 未計算」を押した時に、その場で国のジオイドを足せるか。だめなら国と座標系の画面で決める。
+    var canAskHeights: Bool {
+        drawing.zone < SiteCrsDefinition.firstID && drawing.project?.zone != nil && reading.position?.isPlottable == true
+    }
+
+    func askHeights(_ library: CrsLibrary) {
+        guard canAskHeights, let position = reading.position else { return }
+        fetchHeights(library, at: position, first: true)
+    }
+
+    /// 標高を決めた日本の現場で、持っている範囲の外へ出たら続きを取る。1分に1回まで。
+    func extendHeights(_ library: CrsLibrary) {
+        guard canAskHeights, !fetchingHeights, let held = drawing.heights, let position = reading.position,
+              held.undulation(latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) == nil else { return }
+        let now = Date()
+        if let asked = heightsAskedAt, now.timeIntervalSince(asked) < 60 { return }
+        heightsAskedAt = now
+        fetchHeights(library, at: position, first: false)
+    }
+
+    private func fetchHeights(_ library: CrsLibrary, at position: GeodeticPosition, first: Bool) {
+        guard !fetchingHeights, let project = drawing.project?.id else { return }
+        let held = drawing.heights
+        let latitude = position.latitudeDegrees
+        let longitude = position.longitudeDegrees
+        fetchingHeights = true
+        Task { [weak self] in
+            defer { self?.fetchingHeights = false }
+            if library.geoids == nil { await library.refresh() }
+            let choices = library.geoids?.candidates(iso: "JP", latitude: latitude, longitude: longitude) ?? []
+            let info = choices.first { info in
+                guard let held else { return info.country == "JP" }
+                return info.id == held.geoid.id && (info.sha256 ?? "") == held.geoid.sha256
+            }
+            var grid: CrsGeoidGrid?
+            if let info { grid = await library.geoid(info, latitude: latitude, longitude: longitude) }
+            guard let self, self.drawing.project?.id == project, self.drawing.zone < SiteCrsDefinition.firstID else { return }
+            guard let info, let grid else {
+                if first { self.captureMessage = "標高のデータを取得できませんでした。電波の良い所でもう一度押してください。" }
+                return
+            }
+            let ref = held?.geoid ?? CrsGeoidRef(id: info.id, name: info.name, frame: info.frame ?? "", sha256: info.sha256 ?? "")
+            let grids = (self.drawing.heights?.grids ?? []) + [grid]
+            if self.drawing.setHeights(SiteHeights(geoid: ref, grids: grids)), first { self.captureMessage = "\(ref.name)で標高を出しています。" }
+        }
     }
 
     /// 最初に観測した位置で、一度だけ国を仮に当てる。日本と、もう系が決まっている現場では何も出さない。

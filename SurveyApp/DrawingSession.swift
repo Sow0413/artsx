@@ -19,7 +19,15 @@ struct DrawingCamera: Equatable {
 /// 図面タブの状態。DXF の原本は設計フォルダに置き、合わせは別の版として足す。
 final class DrawingSession: ObservableObject {
     @Published private(set) var projects: [SurveyProject] = []
-    @Published private(set) var project: SurveyProject?
+    @Published private(set) var project: SurveyProject? {
+        didSet {
+            // 前の現場の標高を持ち込まない。
+            guard project?.name != oldValue?.name else { return }
+            showHeights(project.flatMap { try? ProjectStore.projectDirectory($0.name, at: projectsRoot) }.flatMap { SiteCrsStore.heights($0) })
+        }
+    }
+    /// 日本の平面直角の現場で使う標高のデータ。
+    @Published private(set) var heights: SiteHeights?
     @Published private(set) var document: DrawingDocument?
     @Published private(set) var fileName: String?
     @Published var zone = 9
@@ -491,6 +499,28 @@ final class DrawingSession: ObservableObject {
     }
 
     /// 国と座標系の画面で、人が確かめて確定した。位置が変わっても、ここ以外では変えない。
+    private func showHeights(_ next: SiteHeights?) {
+        heights = next
+        WorldCrsRegistry.heights = next
+    }
+
+    /// 日本の平面直角の現場の標高を決める。nil なら楕円体高のまま。
+    @discardableResult
+    func setHeights(_ next: SiteHeights?) -> Bool {
+        guard let current = project else {
+            message = "先にプロジェクトを作ってください。"
+            return false
+        }
+        do {
+            try SiteCrsStore.saveHeights(next, directory: ProjectStore.projectDirectory(current.name, at: projectsRoot))
+        } catch {
+            message = "標高のデータを保存できませんでした。"
+            return false
+        }
+        showHeights(next)
+        return true
+    }
+
     func confirmCrs(_ definition: SiteCrsDefinition, geoid: CrsGeoidGrid?) -> Bool {
         guard let current = project else {
             message = "先にプロジェクトを作ってください。"

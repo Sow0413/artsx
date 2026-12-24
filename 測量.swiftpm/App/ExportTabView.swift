@@ -263,6 +263,7 @@ struct ExportTabView: View {
                     .buttonStyle(.plain)
                 }
                 Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。")
+                if let heights = field.drawing.heights { Text("高さは \(heights.geoid.name) で出した標高を付けます。") }
                     .font(SurveyType(13, .semibold))
                     .foregroundStyle(SurveyColor.muted)
                     .fixedSize(horizontal: false, vertical: true)

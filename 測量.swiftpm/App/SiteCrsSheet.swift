@@ -47,6 +47,33 @@ struct SiteCrsSuggestionButton: View {
     }
 }
 
+/// 地図の標高の欄。まだ出せない時は、押すとその場で国のジオイドを取るか、国と座標系の画面を開く。
+struct SiteHeightText: View {
+    @ObservedObject var field: FieldModel
+    @EnvironmentObject private var account: ArtsAccountModel
+    @State private var shows = false
+
+    private var text: String {
+        guard let position = field.navigationReading.position else { return CoordinateText.orthometricHeight(nil) }
+        return CoordinateText.siteHeight(position, zone: field.drawing.zone)
+    }
+
+    var body: some View {
+        let height = text
+        let missing = height == CoordinateText.orthometricHeight(nil)
+        Text(missing ? (field.fetchingHeights ? "標高 取得中" : "\(height)（押して出す）") : height)
+            .foregroundStyle(missing ? SurveyColor.blue : SurveyColor.text)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard missing, !field.fetchingHeights else { return }
+                if field.canAskHeights { field.askHeights(account.crs) } else { shows = true }
+            }
+            .accessibilityIdentifier("height-orthometric")
+            .onChange(of: field.navigationReading.position?.timestamp) { _, _ in field.extendHeights(account.crs) }
+            .sheet(isPresented: $shows) { SiteCrsSheet(field: field, library: account.crs) }
+    }
+}
+
 /// 国と座標系の選択の状態。計算と保存は SurveyCore にある。
 @MainActor
 final class SiteCrsModel: ObservableObject {
@@ -67,7 +94,8 @@ final class SiteCrsModel: ObservableObject {
     /// 測地系変換の番号。nil は、補正が現地の測地系で届く場合。
     @Published var shift: Int?
     @Published var heightText = ""
-    @Published var geoidID: String?
+    @Published private(set) var geoidID: String?
+    private var heightChosen = false
     @Published var message: String?
 
     init(library: CrsLibrary, position: GeodeticPosition?) {
@@ -93,6 +121,7 @@ final class SiteCrsModel: ObservableObject {
         entry = nil
         shift = nil
         geoidID = nil
+        heightChosen = false
         showsAll = false
         message = nil
         await load(next)
@@ -126,6 +155,14 @@ final class SiteCrsModel: ObservableObject {
     private func refreshGeoids() {
         guard let position else { return }
         geoids = library.geoids?.candidates(iso: iso, latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) ?? []
+        // 標高が出る形を初めから選んでおく。国の物を先に使い、日本では世界モデルを勝手に選ばない。
+        if !heightChosen, geoidID == nil { geoidID = geoids.first { $0.country == iso || iso != "JP" }?.id }
+    }
+
+    /// 高さの種類を人が選んだ。nil は楕円体高のまま。
+    func chooseHeight(_ id: String?) {
+        heightChosen = true
+        geoidID = id
     }
 
     var originText: String {
@@ -159,9 +196,9 @@ final class SiteCrsModel: ObservableObject {
     var referenceHeight: Double? { Double(heightText.trimmingCharacters(in: .whitespaces)) }
     var geoid: CrsGeoidInfo? { geoids.first { $0.id == geoidID } }
 
-    /// 日本の平面直角は今までの系で扱い、式も保存の形も変えない。ジオイドを選んだ時だけは nil にして、標高を出せる形で決める。
+    /// 日本の平面直角は今までの系で扱い、番号も式も変えない。ジオイドを選んだ時は、標高だけを足す。
     var japaneseZone: Int? {
-        guard iso == "JP", geoid == nil, let entry else { return nil }
+        guard iso == "JP", let entry else { return nil }
         return SiteDXF.zone(forEPSG: entry.epsg)
     }
 
@@ -227,6 +264,7 @@ struct SiteCrsSheet: View {
     private var currentSection: some View {
         Section("いまの現場") {
             LabeledContent("座標系", value: field.zoneChoiceLabel)
+            if current == nil { LabeledContent("高さ", value: field.drawing.heights?.geoid.name ?? "楕円体高") }
             if let current {
                 if let op = current.datumOp { LabeledContent("測地系の変換", value: op.name) }
                 LabeledContent("高さ", value: current.geoid?.name ?? "楕円体高")
@@ -310,7 +348,7 @@ struct SiteCrsSheet: View {
 
     private var heightSection: some View {
         Section {
-            Picker("高さ", selection: $model.geoidID) {
+            Picker("高さ", selection: Binding(get: { model.geoidID }, set: { model.chooseHeight($0) })) {
                 Text("楕円体高のまま").tag(Optional<String>.none)
                 ForEach(model.geoids) { info in Text("\(info.name) で標高にする").tag(Optional(info.id)) }
             }
@@ -354,17 +392,26 @@ struct SiteCrsSheet: View {
         model.pick(entry)
     }
 
+    private func choose(_ zone: Int, heights: SiteHeights?) {
+        field.chooseCoordinateZone(zone)
+        if field.drawing.zone == zone, field.drawing.setHeights(heights) { dismiss() } else { model.message = field.drawing.message }
+    }
+
     private func confirm() {
         guard model.entry != nil else { return }
-        if let zone = model.japaneseZone {
-            field.chooseCoordinateZone(zone)
-            if field.drawing.zone == zone { dismiss() } else { model.message = field.drawing.message }
+        let japanese = model.japaneseZone
+        if let japanese, model.geoid == nil {
+            choose(japanese, heights: nil)
             return
         }
         working = true
         Task {
             defer { working = false }
             guard let (definition, geoid) = await model.build() else { return }
+            if let japanese {
+                choose(japanese, heights: definition.geoid.flatMap { ref in geoid.map { SiteHeights(geoid: ref, grids: [$0]) } })
+                return
+            }
             if field.confirmCrs(definition, geoid: geoid) { dismiss() } else { model.message = field.drawing.message }
         }
     }
