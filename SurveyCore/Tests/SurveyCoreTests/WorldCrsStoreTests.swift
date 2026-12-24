@@ -157,7 +157,7 @@ final class WorldCrsStoreTests: XCTestCase {
 
         let here = GeodeticPosition(
             latitudeDegrees: 14.6, longitudeDegrees: 121, ellipsoidalHeightMeters: 60, horizontalAccuracyMeters: 0.01, verticalAccuracyMeters: 0.02,
-            timestamp: Date(timeIntervalSince1970: 0), stage: .rtk, fixQuality: .fixed, receiver: .rtk
+            timestamp: Date(timeIntervalSince1970: 0), stage: .rtk, fixQuality: .rtkFix, receiver: .rtk
         )
         XCTAssertEqual(CoordinateText.siteHeight(here, zone: zone), "標高 16.000 m")
         XCTAssertEqual(CoordinateText.siteHeight(here, zone: 9), "標高 未計算")
