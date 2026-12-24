@@ -38,6 +38,7 @@ struct SurveyApp: App {
 /// 現場アプリはそのまま。iPad だけ司令塔へ入り、Advance の権利で開く。
 struct AppShell: View {
     @EnvironmentObject private var billing: BillingController
+    @EnvironmentObject private var account: ArtsAccountModel
     @Environment(\.scenePhase) private var scenePhase
     let source: any PositionSource
     let tiles: TileStore
