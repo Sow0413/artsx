@@ -383,12 +383,11 @@ public enum CoordinateDelivery {
         return (ellipsoidal, "", "未計算", ellipsoidal.isEmpty ? "未計算" : "楕円体高")
     }
 
-    /// 世界の座標系で、ジオイドか現場合わせから決まる高さ。楕円体高のままなら nil。
+    /// ジオイドか現場合わせから決まる高さ。楕円体高のままなら nil。
     private static func siteHeight(_ entry: CoordinateBookEntry, zone: Int) -> (meters: Double, kind: CrsHeightKind)? {
-        guard let site = WorldCrsRegistry.find(zone), let ellipsoidal = entry.ellipsoidalHeightMeters,
-              let point = site.forward(latitude: entry.latitudeDegrees, longitude: entry.longitudeDegrees, height: ellipsoidal),
-              let height = point.height, let kind = point.heightKind, kind == .orthometric || kind == .site else { return nil }
-        return (height, kind)
+        WorldCrsRegistry.siteHeight(
+            zone: zone, latitude: entry.latitudeDegrees, longitude: entry.longitudeDegrees, ellipsoidal: entry.ellipsoidalHeightMeters
+        )
     }
 
     private static func projected(_ entry: CoordinateBookEntry, zone: Int) -> (northing: Double, easting: Double)? {
