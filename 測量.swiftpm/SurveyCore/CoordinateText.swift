@@ -3,6 +3,11 @@ import Foundation
 public enum CoordinateText {
     /// モックと同じ注記。表示は下見であり、保存した JGD2024 の成果ではない。
     public static let previewNote = "JGD2024・下見／概略用"
+
+    /// 世界の座標系で決めた現場では、その座標系の名前を出す。
+    public static func previewNote(zone: Int) -> String {
+        zone < SiteCrsDefinition.firstID ? previewNote : "\(WorldCrsRegistry.label(zone))・下見／概略用"
+    }
     public static let storageNote = "保持は WGS84/ITRF。変換は出口で一回"
 
     public static func latitude(_ degrees: Double) -> String {
@@ -22,6 +27,15 @@ public enum CoordinateText {
     public static func orthometricHeight(_ meters: Double?) -> String {
         guard let meters, meters.isFinite else { return "標高 未計算" }
         return "標高 \(FixedNumber.string(meters, fractionDigits: 3)) m"
+    }
+
+    /// いま測っている位置の標高。現場でジオイドか現場合わせを決めてあれば、その高さ。無ければ未計算。
+    public static func siteHeight(_ position: GeodeticPosition, zone: Int?) -> String {
+        guard let zone, let height = WorldCrsRegistry.siteHeight(
+            zone: zone, latitude: position.latitudeDegrees, longitude: position.longitudeDegrees, ellipsoidal: position.ellipsoidalHeightMeters
+        ) else { return orthometricHeight(nil) }
+        if height.kind == .site { return "現場の高さ \(FixedNumber.string(height.meters, fractionDigits: 3)) m" }
+        return orthometricHeight(height.meters)
     }
 
     /// 設計高より高ければ切り、低ければ盛り。同じ高さの種類どうしだけ。

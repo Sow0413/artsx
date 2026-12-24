@@ -62,6 +62,19 @@ public struct CrsGeoidInfo: Codable, Equatable, Sendable, Identifiable {
     /// 公式の配布元が1点ずつしか答えない国で、一度に取れる広さ(現場からの km)。普通の国は無い。
     public var radiusKm: Double?
 
+    public init(id: String, name: String, country: String? = nil, frame: String? = nil, license: String? = nil,
+                owner: String? = nil, sha256: String? = nil, area: [Double]? = nil, radiusKm: Double? = nil) {
+        self.id = id
+        self.name = name
+        self.country = country
+        self.frame = frame
+        self.license = license
+        self.owner = owner
+        self.sha256 = sha256
+        self.area = area
+        self.radiusKm = radiusKm
+    }
+
     func contains(latitude: Double, longitude: Double) -> Bool {
         guard let area, area.count == 4, latitude >= area[1], latitude <= area[3] else { return false }
         return area[2] - area[0] >= 359 || crsMod(longitude - area[0], 360) <= crsMod(area[2] - area[0], 360)
@@ -199,6 +212,18 @@ public final class CrsLibrary: @unchecked Sendable {
     /// 使わない国を消す。確定した現場は値を自分で持つので影響しない。
     public func remove(_ iso: String) throws {
         try? FileManager.default.removeItem(at: packFile(iso))
+    }
+
+    /// 一覧にあるジオイド。無ければ nil。広さの限り（radiusKm）もここに書いてある。
+    public func listedGeoid(_ id: String) -> CrsGeoidInfo? {
+        geoids?.geoids.first { $0.id == id }
+    }
+
+    /// 現場の設定が持つジオイド。一覧の広さの限りを使って取る。一覧に無ければ id と名前だけで聞く。
+    public func geoid(for ref: CrsGeoidRef, latitude: Double, longitude: Double) async -> CrsGeoidGrid? {
+        if geoids == nil { await refresh() }
+        let info = listedGeoid(ref.id) ?? CrsGeoidInfo(id: ref.id, name: ref.name)
+        return await geoid(info, latitude: latitude, longitude: longitude)
     }
 
     /// 現場のまわりだけのジオイド。範囲は 0.1 度の刻みに広げて送る。取れなければ nil。

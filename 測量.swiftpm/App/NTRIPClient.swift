@@ -69,7 +69,7 @@ public final class NTRIPClient: @unchecked Sendable {
         queue.async {
             self.running = true
             self.plan.correctionsEnabled = true
-            self.sink?.correctionSource = "docomo \(self.config.mountpoint)"
+            self.sink?.correctionSource = NTRIPExchange.correctionSourceLabel(host: self.config.host, mountpoint: self.config.mountpoint)
             self.post("認証中")
             if let id = self.plan.start() { self.open(id) }
             self.startStallTimer()

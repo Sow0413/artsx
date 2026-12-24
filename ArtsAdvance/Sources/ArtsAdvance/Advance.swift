@@ -16,6 +16,14 @@ public actor OfflineQueue {
             else if let v = try? JSONDecoder().decode([Item].self, from: d) { items = v }
         }
     }
+    /// 子機の送り損ね。画面を閉じても残し、開き直したら同じファイルから読む。
+    public static func childFile(deviceID: String) -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let folder = root.appendingPathComponent("child-queue", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = deviceID.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return folder.appendingPathComponent("\(safe.isEmpty ? "local" : safe).json")
+    }
     public var count: Int { items.count }
     /// 貯めるのは参加した後の観測・状態だけ。参加（/v1/join）は貯めない＝圏外での参加は認めない（captain 決定 2026-12-13）。
     @discardableResult

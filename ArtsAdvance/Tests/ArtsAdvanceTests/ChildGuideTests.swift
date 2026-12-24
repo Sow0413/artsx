@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import SurveyCore
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -122,6 +123,71 @@ final class ChildGuideTests: XCTestCase {
         let row = s.rows[0]
         let want = s.manifest?.criteria.classes["stakeout"]?.minDurationS ?? 10
         XCTAssertEqual(s.requiredSeconds(for: row), want)
+    }
+
+    func testQueuedObservationSurvivesGuideCloseAndResendsOnce() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("child-q-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        StubServer.set { method, path, _ in
+            if method == "POST", path.hasSuffix("/results") { return (503, ["error": "down"] as [String: Any]) }
+            return (200, ["ok": true] as [String: Any])
+        }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let client = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c1", token: { "t" }), session: URLSession(configuration: cfg))
+        let first = Child(client: client, queue: OfflineQueue(file: file))
+        let body = try JSONSerialization.data(withJSONObject: ["obs_id": "keep-1"])
+        await first.queue.push(.init(path: "/v1/sites/S-1/results", body: body, idem: "res:keep-1"))
+        await first.queue.push(.init(path: "/v1/sites/S-1/results", body: body, idem: "res:keep-1"))
+        let queued = await first.queue.count
+        XCTAssertEqual(queued, 1)
+
+        let again = Child(client: client, queue: OfflineQueue(file: file))
+        let restored = await again.queue.count
+        XCTAssertEqual(restored, 1, "画面を閉じても貯めた観測は残る")
+
+        StubServer.set { _, _, _ in (200, ["ok": true] as [String: Any]) }
+        let sent = await again.queue.flush(client).sent
+        XCTAssertEqual(sent, 1)
+        let leftover = await again.queue.count
+        XCTAssertEqual(leftover, 0)
+        let third = Child(client: client, queue: OfflineQueue(file: file))
+        let empty = await third.queue.count
+        XCTAssertEqual(empty, 0, "送った観測は開き直しても残らない")
+        let resent = await third.queue.flush(client).sent
+        XCTAssertEqual(resent, 0, "送り直しても二重にしない")
+    }
+
+    func testStatusSendsWhileParticipatingAndStopsOnBreak() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(ChildGuideStatus.shouldSend(guiding: true, paused: false, last: nil, now: t))
+        XCTAssertFalse(ChildGuideStatus.shouldSend(guiding: true, paused: true, last: nil, now: t), "休憩中は送らない")
+        XCTAssertFalse(ChildGuideStatus.shouldSend(guiding: false, paused: false, last: nil, now: t))
+        XCTAssertFalse(ChildGuideStatus.shouldSend(guiding: true, paused: false, last: t, now: t.addingTimeInterval(9)))
+        XCTAssertTrue(ChildGuideStatus.shouldSend(guiding: true, paused: false, last: t, now: t.addingTimeInterval(10)))
+        XCTAssertFalse(ChildGuideStatus.shouldSend(guiding: true, paused: true, last: t, now: t.addingTimeInterval(10)))
+    }
+
+    func testChildGeoidUsesListedRadius() async throws {
+        var busyLeft = 1
+        StubServer.set { method, path, _ in
+            if method == "GET", path.hasSuffix("/crs/geoids") {
+                return (200, Data(#"{"schema":"artsx-geoid-index/1","geoids":[{"id":"jp_point","name":"試験ジオイド","country":"JP","area":[120,20,150,50],"radiusKm":0.5}]}"#.utf8))
+            }
+            if method == "GET", path.contains("/crs/geoids/") {
+                if busyLeft > 0 { busyLeft -= 1; return (503, Data()) }
+                return (200, Data(#"{"schema":"artsx-geoid/1","name":"試験","lat0":34.9,"lon0":138.9,"dlat":0.2,"dlon":0.2,"nlat":2,"nlon":2,"unit":0.0001,"values":[360000,360000,360000,360000]}"#.utf8))
+            }
+            return (404, ["error": "no_route"] as [String: Any])
+        }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubServer.self]
+        let client = GatewayClient(config: .init(baseURL: URL(string: "http://stub.invalid/")!, deviceID: "c-geoid", token: { "t" }), session: URLSession(configuration: cfg))
+        let store = ChildGuideStore(child: Child(client: client))
+        store.geoidRetryNanoseconds = 0
+        let grid = await store.fetchGeoid(ref: CrsGeoidRef(id: "jp_point", name: "試験ジオイド"), latitude: 35.0, longitude: 139.0)
+        XCTAssertNotNil(grid, "1点ずつの配布元でも、準備中のあと標高の格子が取れる")
+        let clip = StubServer.hits.last { $0.path.contains("/clip") }
+        XCTAssertEqual(clip?.query, "w=138.994&s=34.995&e=139.006&n=35.005", "一覧の radiusKm で狭く聞く")
+        XCTAssertGreaterThanOrEqual(StubServer.hits.filter { $0.path.contains("/clip") }.count, 2, "503 のあと聞き直す")
     }
 
     /// 業務口は base の道（/field）の後ろにつなぐ。relativeTo だと /field が消えていた。

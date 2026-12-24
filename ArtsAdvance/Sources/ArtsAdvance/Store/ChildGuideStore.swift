@@ -1,4 +1,5 @@
 import Foundation
+import SurveyCore
 
 /// 子機（iPhone）の誘導。Android の AdvanceChildModel と同じ順で業務口を呼ぶ。
 /// 承認を確かめる（/v1/me）→ 現場パック（目録・ファイル・ack）→ 割り振り → 誘導・観測 → 結果の送信。
@@ -188,6 +189,19 @@ public final class ChildGuideStore {
                                         correctionAge: correctionAge, battery: battery, point: target?.pid)
     }
 
+    /// 準備中の返事のあと、聞き直すまでの時間。試験では 0 にする。
+    public var geoidRetryNanoseconds: UInt64 = 1_000_000_000
+
+    /// 現場のジオイド。一覧の広さの限りを使って取る。取れなければ nil。
+    public func fetchGeoid(ref: CrsGeoidRef, latitude: Double, longitude: Double) async -> CrsGeoidGrid? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("child-crs-\(child.client.config.deviceID)", isDirectory: true)
+        let client = child.client
+        let library = CrsLibrary(folder: folder, retryNanoseconds: geoidRetryNanoseconds) { path, _ in
+            await client.downloadReply("/v1/\(path)")
+        }
+        return await library.geoid(for: ref, latitude: latitude, longitude: longitude)
+    }
+
     nonisolated static func refusalText(_ e: Error) -> String {
         switch e as? Child.SubmitRefusal {
         case .notGuiding?: return "現場パックの版が合っていません。取り直してください"
@@ -201,4 +215,14 @@ public final class ChildGuideStore {
     }
 
     private func changed() { onChange?() }
+}
+
+/// 子機が位置を送るか。参加中は送り、休憩中は送らない。
+public enum ChildGuideStatus {
+    public static let interval: TimeInterval = 10
+
+    public static func shouldSend(guiding: Bool, paused: Bool, last: Date?, now: Date) -> Bool {
+        guard guiding, !paused else { return false }
+        return last.map { now.timeIntervalSince($0) >= interval } ?? true
+    }
 }

@@ -93,4 +93,12 @@ public final class GatewayClient: @unchecked Sendable {
         if let want = h.value(forHTTPHeaderField: "X-SHA256"), want.lowercased() != SHA256Hex.of(data) { throw GatewayError.badResponse(-1) }
         return data
     }
+
+    /// 状態コードと本文。座標系の切り出しは 503（準備中）を聞き直すので、失敗でもコードを返す。
+    public func downloadReply(_ path: String) async -> (Int, Data) {
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: makeRequest("GET", path)) }
+        catch { return (0, Data()) }
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
 }

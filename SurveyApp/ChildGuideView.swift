@@ -12,6 +12,7 @@ final class ChildGuideModel: ObservableObject {
     static let joinedKey = "arts.child.joined"
 
     let store: ChildGuideStore
+    private weak var field: FieldModel?
     @Published private(set) var observing = false
     @Published private(set) var fixSeconds: TimeInterval = 0
     @Published private(set) var requiredSeconds: TimeInterval = 10
@@ -22,13 +23,15 @@ final class ChildGuideModel: ObservableObject {
     private var lastPosition: GeodeticPosition?
     private var timer: Timer?
 
-    init(account: ArtsAccount) {
+    init(account: ArtsAccount, field: FieldModel) {
+        self.field = field
         let id = account.identity
         var base = account.base
         while base.hasSuffix("/") { base.removeLast() }
         let token = id?.token ?? ""
         let config = GatewayConfig(baseURL: URL(string: base + "/field")!, deviceID: id?.deviceId ?? "", token: { token })
-        store = ChildGuideStore(child: Child(client: GatewayClient(config: config)))
+        let queue = OfflineQueue(file: OfflineQueue.childFile(deviceID: id?.deviceId ?? ""))
+        store = ChildGuideStore(child: Child(client: GatewayClient(config: config), queue: queue))
         store.onChange = { [weak self] in self?.objectWillChange.send() }
         store.onCue = { ChildGuideCue.play($0) }
     }
@@ -54,10 +57,20 @@ final class ChildGuideModel: ObservableObject {
         guard !observing else { return }
         if store.phase == .guiding { _ = await store.flushQueue() }
         await store.refresh()
+        await ensureGeoid()
+    }
+
+    /// 持っている範囲の外なら、一覧の広さの限りでジオイドを取り、標高に使う。
+    func ensureGeoid() async {
+        guard let field, let held = field.drawing.heights, let p = lastPosition ?? field.reading.position else { return }
+        if held.undulation(latitude: p.latitudeDegrees, longitude: p.longitudeDegrees) != nil { return }
+        guard let grid = await store.fetchGeoid(ref: held.geoid, latitude: p.latitudeDegrees, longitude: p.longitudeDegrees) else { return }
+        _ = field.drawing.setHeights(SiteHeights(geoid: held.geoid, grids: held.grids + [grid]))
     }
 
     /// 測位が来るたびに呼ぶ。FIX の秒を数え、観測中なら拍子の音を鳴らす。
-    func feed(_ p: GeodeticPosition?, now: Date = Date()) {
+    /// 位置は参加中だけ送り、休憩中は送らない。
+    func feed(_ p: GeodeticPosition?, paused: Bool = false, now: Date = Date()) {
         lastPosition = p
         let fix = p?.isTrustedRTKFix ?? false
         if fix { if fixSince == nil { fixSince = p?.timestamp ?? now } } else { fixSince = nil }
@@ -70,7 +83,7 @@ final class ChildGuideModel: ObservableObject {
                 if e == .done { Task { await finishObservation() } }
             }
         }
-        if store.phase == .guiding, let p, lastStatus.map({ now.timeIntervalSince($0) >= 10 }) ?? true {
+        if ChildGuideStatus.shouldSend(guiding: store.phase == .guiding, paused: paused, last: lastStatus, now: now), let p {
             lastStatus = now
             let fixText = CommonObservation.solution(fromFixQuality: p.fixQuality.rawValue)
             let battery = Self.batteryPercent
@@ -102,6 +115,7 @@ final class ChildGuideModel: ObservableObject {
         observing = false
         guard let span = window.end(at: Date()) else { return }
         let p = lastPosition
+        await ensureGeoid()
         var o = CommonObservation(
             obsID: UUID().uuidString.lowercased(), siteID: site, pointID: row.pid, packVersion: m.version,
             workClass: row.workClass, observedAt: span.endedAt, durationS: span.durationS ?? 0,
@@ -182,7 +196,7 @@ struct ChildGuideView: View {
 
     init(field: FieldModel, account: ArtsAccount) {
         self.field = field
-        _model = StateObject(wrappedValue: ChildGuideModel(account: account))
+        _model = StateObject(wrappedValue: ChildGuideModel(account: account, field: field))
     }
 
     var body: some View {
@@ -216,9 +230,12 @@ struct ChildGuideView: View {
             }
         }
         .modifier(SurveyScheme())
-        .onAppear { model.start(); model.feed(field.reading.position) }
+        .onAppear { model.start(); model.feed(field.reading.position, paused: field.sharePaused) }
         .onDisappear { model.stop() }
-        .onChange(of: field.reading) { _, r in model.feed(r.position) }
+        .onChange(of: field.reading) { _, r in model.feed(r.position, paused: field.sharePaused) }
+        .onChange(of: field.sharePaused) { _, paused in
+            if !paused { model.feed(field.reading.position, paused: false) }
+        }
     }
 
     private var header: some View {

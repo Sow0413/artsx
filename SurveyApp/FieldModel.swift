@@ -2929,7 +2929,12 @@ final class FieldModel: ObservableObject {
                 return info.id == held.geoid.id && (info.sha256 ?? "") == held.geoid.sha256
             }
             var grid: CrsGeoidGrid?
-            if let info { grid = await library.geoid(info, latitude: latitude, longitude: longitude) }
+            if let info {
+                // 一覧の広さの限りを使う。id だけで組み直すと、1点ずつの配布元では取れない。
+                grid = await library.geoid(library.listedGeoid(info.id) ?? info, latitude: latitude, longitude: longitude)
+            } else if let held {
+                grid = await library.geoid(for: held.geoid, latitude: latitude, longitude: longitude)
+            }
             guard let self, self.drawing.project?.id == project, self.drawing.zone < SiteCrsDefinition.firstID else { return }
             guard let info, let grid else {
                 if first { self.captureMessage = "標高のデータを取得できませんでした。電波の良い所でもう一度押してください。" }

@@ -59,6 +59,21 @@ public struct CrsGeoidInfo: Codable, Equatable, Sendable, Identifiable {
     public var owner: String?
     public var sha256: String?
     public var area: [Double]?
+    /// 公式の配布元が1点ずつしか答えない国で、一度に取れる広さ(現場からの km)。普通の国は無い。
+    public var radiusKm: Double?
+
+    public init(id: String, name: String, country: String? = nil, frame: String? = nil, license: String? = nil,
+                owner: String? = nil, sha256: String? = nil, area: [Double]? = nil, radiusKm: Double? = nil) {
+        self.id = id
+        self.name = name
+        self.country = country
+        self.frame = frame
+        self.license = license
+        self.owner = owner
+        self.sha256 = sha256
+        self.area = area
+        self.radiusKm = radiusKm
+    }
 
     func contains(latitude: Double, longitude: Double) -> Bool {
         guard let area, area.count == 4, latitude >= area[1], latitude <= area[3] else { return false }
@@ -95,6 +110,8 @@ public final class CrsLibrary: @unchecked Sendable {
 
     private let folder: URL
     private let download: Download
+    /// 準備中の返事のあと、聞き直すまでの時間。
+    private let retryNanoseconds: UInt64
     private let lock = NSLock()
     private var heldIndex: CrsIndex?
     private var heldGeoids: CrsGeoidIndex?
@@ -105,8 +122,9 @@ public final class CrsLibrary: @unchecked Sendable {
         return borders
     }()
 
-    public init(folder: URL, download: @escaping Download) {
+    public init(folder: URL, retryNanoseconds: UInt64 = 1_000_000_000, download: @escaping Download) {
         self.folder = folder
+        self.retryNanoseconds = retryNanoseconds
         self.download = download
         heldIndex = (try? Data(contentsOf: folder.appendingPathComponent("index.json"))).flatMap { try? CrsIndex.parse($0) }
         heldGeoids = (try? Data(contentsOf: folder.appendingPathComponent("geoids.json"))).flatMap { try? CrsGeoidIndex.parse($0) }
@@ -196,6 +214,18 @@ public final class CrsLibrary: @unchecked Sendable {
         try? FileManager.default.removeItem(at: packFile(iso))
     }
 
+    /// 一覧にあるジオイド。無ければ nil。広さの限り（radiusKm）もここに書いてある。
+    public func listedGeoid(_ id: String) -> CrsGeoidInfo? {
+        geoids?.geoids.first { $0.id == id }
+    }
+
+    /// 現場の設定が持つジオイド。一覧の広さの限りを使って取る。一覧に無ければ id と名前だけで聞く。
+    public func geoid(for ref: CrsGeoidRef, latitude: Double, longitude: Double) async -> CrsGeoidGrid? {
+        if geoids == nil { await refresh() }
+        let info = listedGeoid(ref.id) ?? CrsGeoidInfo(id: ref.id, name: ref.name)
+        return await geoid(info, latitude: latitude, longitude: longitude)
+    }
+
     /// 現場のまわりだけのジオイド。範囲は 0.1 度の刻みに広げて送る。取れなければ nil。
     public func geoid(_ info: CrsGeoidInfo, latitude: Double, longitude: Double, radiusKm: Int = 50) async -> CrsGeoidGrid? {
         guard info.id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }) else { return nil }
@@ -205,8 +235,25 @@ public final class CrsLibrary: @unchecked Sendable {
         let north = min(ceil((latitude + dLat) * 10) / 10, 90)
         let west = crsWrapDegrees(floor((longitude - dLon) * 10) / 10)
         let east = crsWrapDegrees(ceil((longitude + dLon) * 10) / 10)
-        let query = String(format: "w=%.1f&s=%.1f&e=%.1f&n=%.1f", west, south, east, north)
-        let (code, data) = await download("crs/geoids/\(info.id)/clip?\(query)", nil)
+        var query = String(format: "w=%.1f&s=%.1f&e=%.1f&n=%.1f", west, south, east, north)
+        if let narrow = info.radiusKm {
+            let a = min(max(narrow, 0.1), 100) / 111
+            let o = min(a / max(cos(crsRad(latitude)), 0.05), 20)
+            query = String(
+                format: "w=%.3f&s=%.3f&e=%.3f&n=%.3f",
+                crsWrapDegrees(floor((longitude - o) * 1000) / 1000), max(floor((latitude - a) * 1000) / 1000, -90),
+                crsWrapDegrees(ceil((longitude + o) * 1000) / 1000), min(ceil((latitude + a) * 1000) / 1000, 90)
+            )
+        }
+        let path = "crs/geoids/\(info.id)/clip?\(query)"
+        var (code, data) = await download(path, nil)
+        // 配布元が1点ずつ答える国は、集め終わるまで 503（準備中）が返る。聞き直すと続きから進む。
+        var left = info.radiusKm == nil ? 0 : 5
+        while code == 503, left > 0, !Task.isCancelled {
+            left -= 1
+            try? await Task.sleep(nanoseconds: retryNanoseconds)
+            (code, data) = await download(path, nil)
+        }
         guard code == 200, let grid = try? JSONDecoder().decode(CrsGeoidGrid.self, from: data).checked(),
               grid.height(latitude: latitude, longitude: longitude) != nil else { return nil }
         return grid
@@ -272,6 +319,26 @@ public enum SiteCrsStore {
             geoid = try? JSONDecoder().decode(CrsGeoidGrid.self, from: data).checked()
         }
         if let site = try? SiteCrs(definition, geoid: geoid) { try? WorldCrsRegistry.register(site) }
+    }
+
+    private static func heightsFile(_ directory: URL) -> URL { folder(directory).appendingPathComponent("標高.json") }
+
+    /// 日本の平面直角の現場で使う標高のデータ。決めていない・壊れている時は nil。
+    public static func heights(_ directory: URL) -> SiteHeights? {
+        guard let data = try? Data(contentsOf: heightsFile(directory)), let held = try? JSONDecoder().decode(SiteHeights.self, from: data),
+              held.grids.allSatisfy({ (try? $0.checked()) != nil }) else { return nil }
+        return held
+    }
+
+    /// nil なら外す。
+    public static func saveHeights(_ heights: SiteHeights?, directory: URL) throws {
+        let file = heightsFile(directory)
+        guard let heights else {
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            return
+        }
+        try FileManager.default.createDirectory(at: folder(directory), withIntermediateDirectories: true)
+        try JSONEncoder().encode(heights).write(to: file, options: .atomic)
     }
 
     /// 保存する前に、系の番号と設定の中身をそろえる。日本の系へ戻した現場には残さない。
