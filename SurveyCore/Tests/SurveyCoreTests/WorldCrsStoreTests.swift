@@ -1,0 +1,150 @@
+import Foundation
+import XCTest
+@testable import SurveyCore
+
+final class WorldCrsStoreTests: XCTestCase {
+    /// 試験用のサーバー。
+    private actor Server {
+        var online = true
+        var body: Data
+        let good: Data
+        var calls: [String] = []
+
+        init(_ pack: Data) {
+            good = pack
+            body = pack
+        }
+
+        func set(online: Bool) { self.online = online }
+        func damage() { body[body.count / 2] ^= 1 }
+        func get(_ path: String, _ etag: String?) -> (Int, Data) {
+            calls.append(path)
+            guard online else { return (0, Data()) }
+            if path == "crs/countries" {
+                if etag == "v1" { return (304, Data()) }
+                return (200, Data("""
+                {"schema":"artsx-crs-index/1","version":"v1","countries":{
+                "PH":{"ja":"フィリピン","en":"Philippines","sha256":"\(SHA256.hex(good))","status":{"crs":{"status":"yes"},"geoid":{"status":"pending"}}},
+                "XX":{"ja":"データの無い国","en":"No data","status":{"crs":{"status":"no"}}}}}
+                """.utf8))
+            }
+            if path == "crs/countries/PH" { return (200, body) }
+            if path.hasPrefix("crs/geoids/") {
+                return (200, Data(#"{"schema":"artsx-geoid/1","name":"試験","lat0":14.0,"lon0":120.0,"dlat":1.0,"dlon":1.0,"nlat":2,"nlon":2,"unit":0.0001,"values":[440000,440000,440000,440000]}"#.utf8))
+            }
+            return (404, Data())
+        }
+    }
+
+    private var folder: URL!
+    private var server: Server!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("crs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pack = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("crs_cases/packs/PH.json")
+        server = Server(try Data(contentsOf: pack))
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    private func library() -> CrsLibrary {
+        let server = server!
+        return CrsLibrary(folder: folder.appendingPathComponent("crs")) { await server.get($0, $1) }
+    }
+
+    func testTakesOnlyTheChosenCountryAndKeepsItOffline() async throws {
+        let first = library()
+        let ready = await first.refresh()
+        XCTAssertTrue(ready)
+        XCTAssertEqual(first.search("フィリ").map(\.iso), ["PH"])
+        XCTAssertEqual(first.index?.countries["PH"]?.status?["geoid"]?.label, "許諾待ち")
+        XCTAssertEqual(first.index?.countries["XX"]?.onlyUtm, true)
+        let taken = try await first.country("PH")
+        XCTAssertEqual(taken?.origin, .server)
+        XCTAssertEqual(first.savedCountries(), ["JP", "PH"])
+        let before = await server.calls.count
+        let again = try await first.country("PH")
+        XCTAssertEqual(again?.origin, .saved)
+        let after = await server.calls.count
+        XCTAssertEqual(before, after, "変わっていなければ取り直さない")
+
+        await server.set(online: false)
+        let offline = library()
+        let stillReady = await offline.refresh()
+        XCTAssertTrue(stillReady)
+        XCTAssertEqual(offline.locate(latitude: 14.6, longitude: 121).first?.iso, "PH")
+        let ph = try await offline.country("PH"), jp = try await offline.country("JP"), none = try await offline.country("XX")
+        XCTAssertEqual(ph?.origin, .saved)
+        XCTAssertEqual(jp?.origin, .bundled)
+        XCTAssertNil(none)
+        XCTAssertEqual(CrsChooser.candidates(nil, latitude: 14.6, longitude: 121).map(\.epsg), [32651])
+    }
+
+    func testRejectsBrokenDataAndBadCodes() async throws {
+        let library = library()
+        await library.refresh()
+        await server.damage()
+        let broken = try await library.country("PH")
+        XCTAssertNil(broken)
+        XCTAssertEqual(library.savedCountries(), ["JP"])
+        do {
+            _ = try await library.country("../../a")
+            XCTFail("国の記号でない文字を通した")
+        } catch {}
+    }
+
+    func testWorksWithoutTheIndex() {
+        let library = library()
+        XCTAssertNil(library.index)
+        XCTAssertGreaterThan(library.search("").count, 200)
+        XCTAssertEqual(library.search("philippines").map(\.iso), ["PH"])
+    }
+
+    func testConfirmedSiteSurvivesReopenWithoutNetwork() async throws {
+        let library = library()
+        await library.refresh()
+        let taken = try await library.country("PH")
+        let pack = try XCTUnwrap(taken).pack
+        let entry = try XCTUnwrap(CrsChooser.candidates(pack, latitude: 14.6, longitude: 121).first { $0.epsg == 3123 })
+        let shift = try XCTUnwrap(pack.shifts(for: entry).first).op
+        let info = CrsGeoidInfo(id: "test", name: "試験", country: "world", area: [-180, -90, 180, 90])
+        let clip = await library.geoid(info, latitude: 14.6123, longitude: 120.9876)
+        let grid = try XCTUnwrap(clip)
+        let last = await server.calls.last
+        XCTAssertEqual(last, "crs/geoids/test/clip?w=120.5&s=14.1&e=121.5&n=15.1")
+
+        let root = folder.appendingPathComponent("projects", isDirectory: true)
+        let project = try ProjectStore.create(name: "Manila", at: root)
+        let directory = try ProjectStore.projectDirectory("Manila", at: root)
+        var definition = try SiteCrsDefinition.make(entry: entry, pack: pack, id: WorldCrsRegistry.newID(), shift: shift, referenceHeight: 60)
+        definition.geoid = CrsGeoidRef(id: info.id, name: info.name)
+        XCTAssertThrowsError(try SiteCrsStore.confirm(project, definition: definition, geoid: nil, directory: directory))
+        try ProjectStore.save(SiteCrsStore.confirm(project, definition: definition, geoid: grid, directory: directory), at: root)
+        let expected = try XCTUnwrap(PlaneRectangular.forward(latitudeDegrees: 14.6, longitudeDegrees: 121, zone: definition.id))
+
+        WorldCrsRegistry.clear()
+        XCTAssertNil(PlaneRectangular.forward(latitudeDegrees: 14.6, longitudeDegrees: 121, zone: definition.id), "知らない番号では座標を出さない")
+        let opened = try XCTUnwrap(ProjectStore.list(at: root).first)
+        let zone = try XCTUnwrap(opened.zone)
+        XCTAssertEqual(opened.crs, definition)
+        XCTAssertEqual(PlaneRectangular.forward(latitudeDegrees: 14.6, longitudeDegrees: 121, zone: zone), expected)
+        XCTAssertEqual(PlaneZoneLabel.button(zone), entry.name)
+
+        let book = CoordinateBookEntry(name: "1", latitudeDegrees: 14.6, longitudeDegrees: 121, ellipsoidalHeightMeters: 60, horizontalAccuracyMeters: 0.01, verticalAccuracyMeters: 0.02, satelliteCount: 20, fixDurationSeconds: 10, recordedAt: Date(timeIntervalSince1970: 0))
+        let csv = CoordinateDelivery.csv([book], zone: zone)
+        XCTAssertTrue(csv.contains(",16.000,楕円体高・標高"), csv)
+    }
+
+    func testJapaneseProjectFileStaysTheSame() throws {
+        let root = folder.appendingPathComponent("japan", isDirectory: true)
+        var project = try ProjectStore.create(name: "Nagoya", at: root)
+        project.zone = 7
+        try ProjectStore.save(project, at: root)
+        let file = try ProjectStore.projectDirectory("Nagoya", at: root).appendingPathComponent("project.json")
+        let before = try Data(contentsOf: file)
+        try ProjectStore.save(XCTUnwrap(ProjectStore.list(at: root).first), at: root)
+        XCTAssertEqual(before, try Data(contentsOf: file))
+        XCTAssertFalse(String(decoding: before, as: UTF8.self).contains("\"crs\""))
+    }
+}

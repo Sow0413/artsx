@@ -73,6 +73,11 @@ public enum PlaneRectangular {
         longitudeDegrees: Double,
         zone number: Int
     ) -> PlaneCoordinate? {
+        // 1〜19系は下の式のまま。1000万以上は現場で確定した世界の座標系。
+        if let site = WorldCrsRegistry.find(number) {
+            return site.forward(latitude: latitudeDegrees, longitude: longitudeDegrees)
+                .map { PlaneCoordinate(northingMeters: $0.north, eastingMeters: $0.east) }
+        }
         guard let zone = zone(number) else { return nil }
         guard latitudeDegrees.isFinite, longitudeDegrees.isFinite, abs(latitudeDegrees) < 90 else { return nil }
         let projected = GaussKruger.forward(
@@ -90,6 +95,9 @@ public enum PlaneRectangular {
         eastingMeters: Double,
         zone number: Int
     ) -> (latitudeDegrees: Double, longitudeDegrees: Double)? {
+        if let site = WorldCrsRegistry.find(number) {
+            return site.inverse(north: northingMeters, east: eastingMeters).map { ($0.latitude, $0.longitude) }
+        }
         guard let zone = zone(number) else { return nil }
         guard northingMeters.isFinite, eastingMeters.isFinite else { return nil }
         return GaussKruger.inverse(

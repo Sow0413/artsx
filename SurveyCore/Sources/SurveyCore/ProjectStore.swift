@@ -70,6 +70,8 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
     public var zoneSource: ZoneSource?
     /// 最後に使った合わせ。無いときは createdAt が最新の記録。
     public var lastAlignmentID: String?
+    /// 日本の平面直角でない現場の座標系。値を全部持つので、一覧の版が上がっても変わらない。zone にはこの番号が入る。
+    public var crs: SiteCrsDefinition?
 
     public init(
         id: String = UUID().uuidString,
@@ -130,7 +132,7 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         case machinePreset, machineRadiusMeters, eyeHeightMeters, sightDatum, phoneAtEyes
         case stationIntervalMeters, stationOrigin, stationLine
         case cautionMeters, proximityMarginMeters, approachLeadMeters, approachRepeatSeconds, weather
-        case siteAid, siteFence, workHours, zoneSource, lastAlignmentID
+        case siteAid, siteFence, workHours, zoneSource, lastAlignmentID, crs
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +162,7 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         workHours = try container.decodeIfPresent(WorkHours.self, forKey: .workHours)
         zoneSource = try container.decodeIfPresent(ZoneSource.self, forKey: .zoneSource)
         lastAlignmentID = try container.decodeIfPresent(String.self, forKey: .lastAlignmentID)
+        crs = try container.decodeIfPresent(SiteCrsDefinition.self, forKey: .crs)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -189,6 +192,7 @@ public struct SurveyProject: Codable, Equatable, Sendable, Identifiable {
         try container.encodeIfPresent(workHours, forKey: .workHours)
         try container.encodeIfPresent(zoneSource, forKey: .zoneSource)
         try container.encodeIfPresent(lastAlignmentID, forKey: .lastAlignmentID)
+        try container.encodeIfPresent(crs, forKey: .crs)
     }
 }
 
@@ -349,7 +353,9 @@ public enum ProjectStore {
         return try urls.compactMap { url in
             let json = url.appendingPathComponent("project.json")
             guard FileManager.default.fileExists(atPath: json.path) else { return nil }
-            return try read(SurveyProject.self, from: json)
+            let project = try read(SurveyProject.self, from: json)
+            SiteCrsStore.activate(project, directory: url)
+            return project
         }.sorted { $0.name < $1.name }
     }
 
