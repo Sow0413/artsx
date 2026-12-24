@@ -488,7 +488,11 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ntrip-status"].waitForExistence(timeout: 5), "NTRIP の行が無い")
         shot("03-rtk")
         let freeSearch = app.buttons["free-stations-search"]
+        for _ in 0..<8 where !freeSearch.exists {
+            app.swipeUp()
+        }
         XCTAssertTrue(freeSearch.waitForExistence(timeout: 5), "無料基準局の案内が無い")
+        if !freeSearch.isHittable { app.swipeUp() }
         freeSearch.tap()
         let freeNote = app.staticTexts["free-stations-note"]
         XCTAssertTrue(freeNote.waitForExistence(timeout: 20), "無料基準局の結果が出ない")
