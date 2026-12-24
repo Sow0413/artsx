@@ -2904,9 +2904,24 @@ final class FieldModel: ObservableObject {
         fetchHeights(library, at: position, first: true)
     }
 
-    /// 標高を決めた日本の現場で、持っている範囲の外へ出たら続きを取る。1分に1回まで。
+    /// 地図の注記。海外で座標系が決まる前は JGD2024 と出さない。
+    var mapPreviewNote: String {
+        let decided = zoneIsExplicit || drawing.project?.zone != nil || drawing.zone >= SiteCrsDefinition.firstID
+        let overseas: Bool = {
+            if crsSuggestion != nil { return true }
+            guard let position = reading.position, position.isPlottable else { return false }
+            let lat = position.latitudeDegrees
+            let lon = position.longitudeDegrees
+            return !(lat >= 20 && lat <= 46 && lon >= 122 && lon <= 154.2)
+        }()
+        return CoordinateText.previewNote(zone: drawing.zone, coordinateSystemDecided: decided, overseas: overseas)
+    }
+
+    /// 標高を決めた現場で、持っている範囲の外へ出たら続きを取る。日本の系も、世界の座標系も。1分に1回まで。
     func extendHeights(_ library: CrsLibrary) {
-        guard canAskHeights, !fetchingHeights, let held = drawing.heights, let position = reading.position,
+        let world = drawing.zone >= SiteCrsDefinition.firstID
+        guard (canAskHeights || world), !fetchingHeights, let held = drawing.heights, let position = reading.position,
+              position.isPlottable,
               held.undulation(latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) == nil else { return }
         let now = Date()
         if let asked = heightsAskedAt, now.timeIntervalSince(asked) < 60 { return }
@@ -2923,6 +2938,21 @@ final class FieldModel: ObservableObject {
         Task { [weak self] in
             defer { self?.fetchingHeights = false }
             if library.geoids == nil { await library.refresh() }
+            let world = await MainActor.run { self?.drawing.zone ?? 0 >= SiteCrsDefinition.firstID }
+            if world {
+                guard let held else { return }
+                let grid = await library.geoid(for: held.geoid, latitude: latitude, longitude: longitude)
+                guard let self, self.drawing.project?.id == project else { return }
+                guard let grid else {
+                    if first { self.captureMessage = "標高のデータを取得できませんでした。電波の良い所でもう一度押してください。" }
+                    return
+                }
+                let grids = (self.drawing.heights?.grids ?? []) + [grid]
+                if self.drawing.setHeights(SiteHeights(geoid: held.geoid, grids: grids)), first {
+                    self.captureMessage = "\(held.geoid.name)で標高を出しています。"
+                }
+                return
+            }
             let choices = library.geoids?.candidates(iso: "JP", latitude: latitude, longitude: longitude) ?? []
             let info = choices.first { info in
                 guard let held else { return info.country == "JP" }

@@ -2,6 +2,9 @@ import Combine
 import Foundation
 import SwiftUI
 import SurveyCore
+#if canImport(ArtsAdvance)
+import ArtsAdvance
+#endif
 
 #if !SURVEY_PLAYGROUND && canImport(AVFoundation)
 import AVFoundation
@@ -10,6 +13,9 @@ import AVFoundation
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var field: FieldModel
+    #if canImport(ArtsAdvance)
+    @StateObject private var childWatch: ChildQueueWatcher
+    #endif
     @StateObject private var appearance = SurveyAppearance()
     @State private var showsDrawingImport = false
     @State private var showsSnapshotReceive = false
@@ -23,19 +29,24 @@ struct RootView: View {
         controlPoints: [ControlPoint] = [],
         controlPointNotice: String? = nil,
         siteDirectory: URL,
+        account: ArtsAccount,
         onOpenCommandTower: (() -> Void)? = nil,
         incomingSnapshotURL: URL? = nil
     ) {
         self.onOpenCommandTower = onOpenCommandTower
         self.incomingSnapshotURL = incomingSnapshotURL
-        _field = StateObject(wrappedValue: FieldModel(
+        let model = FieldModel(
             source: source,
             tiles: tiles,
             packDirectory: packDirectory,
             controlPoints: controlPoints,
             controlPointNotice: controlPointNotice,
             siteDirectory: siteDirectory
-        ))
+        )
+        _field = StateObject(wrappedValue: model)
+        #if canImport(ArtsAdvance)
+        _childWatch = StateObject(wrappedValue: ChildQueueWatcher(account: account, field: model))
+        #endif
     }
 
     var body: some View {
@@ -120,6 +131,9 @@ struct RootView: View {
         .onAppear {
             field.start()
             field.setSightForeground(scenePhase == .active)
+            #if canImport(ArtsAdvance)
+            childWatch.start()
+            #endif
             syncVolume()
             #if canImport(ArtsAdvance)
             if SnapshotReceiveLaunch.requested || incomingSnapshotURL != nil {
@@ -138,12 +152,24 @@ struct RootView: View {
         }
         #endif
         .onDisappear {
+            #if canImport(ArtsAdvance)
+            childWatch.stop()
+            #endif
             field.stop()
             VolumeConfirmWatcher.stop()
         }
+        #if canImport(ArtsAdvance)
+        .onChange(of: field.reading) { _, reading in
+            childWatch.feed(reading.position, paused: field.sharePaused)
+        }
+        .environmentObject(childWatch)
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 field.resumeGNSS()
+                #if canImport(ArtsAdvance)
+                childWatch.becameActive()
+                #endif
             } else {
                 field.pauseGNSS()
                 field.endRawCapture()
@@ -201,7 +227,12 @@ struct RootView: View {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
         .sheet(isPresented: $field.showsRTK) {
             if let session = field.rtkSession {
-                RTKSettingsView(session: session, siteDirectory: field.siteDirectory)
+                RTKSettingsView(
+                    session: session,
+                    siteDirectory: field.siteDirectory,
+                    latitude: field.reading.position?.latitudeDegrees,
+                    longitude: field.reading.position?.longitudeDegrees
+                )
             }
         }
         .onChange(of: field.showsRTK) { _, showing in

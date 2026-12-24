@@ -9,8 +9,10 @@ import SurveyCore
         packDirectory: environment.packs,
         controlPoints: environment.points,
         controlPointNotice: environment.notice,
-        siteDirectory: environment.site
+        siteDirectory: environment.site,
+        account: ArtsAccountModel(gate: nil).account
     )
+    .environmentObject(ArtsAccountModel(gate: nil))
 }
 
 #Preview("段階1 CLAS") {
@@ -21,8 +23,10 @@ import SurveyCore
         packDirectory: environment.packs,
         controlPoints: environment.points,
         controlPointNotice: environment.notice,
-        siteDirectory: environment.site
+        siteDirectory: environment.site,
+        account: ArtsAccountModel(gate: nil).account
     )
+    .environmentObject(ArtsAccountModel(gate: nil))
 }
 
 #Preview("段階2 RTK Fix") {
@@ -33,6 +37,8 @@ import SurveyCore
         packDirectory: environment.packs,
         controlPoints: environment.points,
         controlPointNotice: environment.notice,
-        siteDirectory: environment.site
+        siteDirectory: environment.site,
+        account: ArtsAccountModel(gate: nil).account
     )
+    .environmentObject(ArtsAccountModel(gate: nil))
 }

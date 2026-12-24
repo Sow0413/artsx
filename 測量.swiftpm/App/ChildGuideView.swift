@@ -172,6 +172,7 @@ struct ChildGuideButton: View {
     @EnvironmentObject private var account: ArtsAccountModel
     @AppStorage(ChildGuideModel.joinedKey) private var joined = false
     @State private var shows = false
+    @EnvironmentObject private var childWatch: ChildQueueWatcher
 
     var body: some View {
         if joined {
@@ -187,8 +188,9 @@ struct ChildGuideButton: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("open-child-guide")
+            .onAppear { childWatch.start() }
             .fullScreenCover(isPresented: $shows) {
-                ChildGuideView(field: field, account: account.account)
+                ChildGuideView(field: field, model: childWatch.guide)
             }
         }
     }
@@ -196,12 +198,13 @@ struct ChildGuideButton: View {
 
 struct ChildGuideView: View {
     @ObservedObject var field: FieldModel
-    @StateObject private var model: ChildGuideModel
+    @ObservedObject var model: ChildGuideModel
+    @EnvironmentObject private var childWatch: ChildQueueWatcher
     @Environment(\.dismiss) private var dismiss
 
-    init(field: FieldModel, account: ArtsAccount) {
+    init(field: FieldModel, model: ChildGuideModel) {
         self.field = field
-        _model = StateObject(wrappedValue: ChildGuideModel(account: account, field: field))
+        self.model = model
     }
 
     var body: some View {
@@ -235,8 +238,11 @@ struct ChildGuideView: View {
             }
         }
         .modifier(SurveyScheme())
-        .onAppear { model.start(); model.feed(field.reading.position, paused: field.sharePaused) }
-        .onDisappear { model.stop() }
+        .onAppear {
+            childWatch.guideVisible = true
+            model.feed(field.reading.position, paused: field.sharePaused)
+        }
+        .onDisappear { childWatch.guideVisible = false }
         .onChange(of: field.reading) { _, r in model.feed(r.position, paused: field.sharePaused) }
         .onChange(of: field.sharePaused) { _, paused in
             if !paused { model.feed(field.reading.position, paused: false) }

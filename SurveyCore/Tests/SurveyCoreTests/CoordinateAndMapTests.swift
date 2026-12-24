@@ -17,6 +17,8 @@ final class CoordinateAndMapTests: XCTestCase {
             "35.68123, 139.76712　楕円体高 12.4m"
         )
         XCTAssertEqual(CoordinateText.previewNote, "JGD2024・下見／概略用")
+        XCTAssertEqual(CoordinateText.previewNote(zone: 9, coordinateSystemDecided: false, overseas: true), "座標系はまだ決まっていません・下見／概略用")
+        XCTAssertEqual(CoordinateText.previewNote(zone: 9, coordinateSystemDecided: true, overseas: false), "JGD2024・下見／概略用")
         XCTAssertEqual(CoordinateText.storageNote, "保持は WGS84/ITRF。変換は出口で一回")
         XCTAssertEqual(CoordinateText.accuracyMeters(3.2), "±3.2m")
         XCTAssertEqual(CoordinateText.accuracyMeters(0.05), "±5cm")

@@ -71,6 +71,7 @@ public final class NTRIPClient: @unchecked Sendable {
             self.plan.correctionsEnabled = true
             self.sink?.correctionSource = NTRIPExchange.correctionSourceLabel(host: self.config.host, mountpoint: self.config.mountpoint)
             self.post("認証中")
+            ReceiverCommLog.shared.log(.ntrip, "接続 \(self.config.host) \(self.config.mountpoint)")
             if let id = self.plan.start() { self.open(id) }
             self.startStallTimer()
             self.startPathMonitor()
@@ -392,6 +393,7 @@ public final class NTRIPClient: @unchecked Sendable {
     }
 
     private func post(_ text: String) {
+        ReceiverCommLog.shared.log(.ntrip, text)
         onStatus?(text)
     }
 }

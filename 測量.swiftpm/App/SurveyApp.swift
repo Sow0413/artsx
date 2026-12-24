@@ -93,6 +93,7 @@ struct AppShell: View {
             controlPoints: controlPoints,
             controlPointNotice: controlPointNotice,
             siteDirectory: siteDirectory,
+            account: account.account,
             onOpenCommandTower: isPad ? { Task { await openCommandTower() } } : nil,
             incomingSnapshotURL: incomingSnapshotURL
         )

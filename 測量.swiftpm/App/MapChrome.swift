@@ -192,6 +192,8 @@ struct LocationPanel: View {
     var rawStatus: String? = nil
     /// 標高の欄。押すと標高を出せる。
     var height: SiteHeightText? = nil
+    /// 座標系の注記。渡さなければ、高さの系か日本の下見の文。
+    var previewNote: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -236,7 +238,7 @@ struct LocationPanel: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-                Text("\(height.map { CoordinateText.previewNote(zone: $0.zone) } ?? CoordinateText.previewNote)　\(CoordinateText.storageNote)")
+                Text("\(previewNote ?? height.map { CoordinateText.previewNote(zone: $0.zone) } ?? CoordinateText.previewNote)　\(CoordinateText.storageNote)")
                     .font(SurveyType(12, .medium))
                     .foregroundStyle(SurveyColor.muted)
                     .lineLimit(1)

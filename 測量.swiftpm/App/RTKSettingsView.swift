@@ -8,6 +8,8 @@ import SurveyCore
 struct RTKSettingsView: View {
     @ObservedObject var session: RTKPositionSession
     let siteDirectory: URL
+    var latitude: Double? = nil
+    var longitude: Double? = nil
     @EnvironmentObject private var billing: BillingController
     @Environment(\.dismiss) private var dismiss
     @State private var showsPaywall = false
@@ -26,6 +28,11 @@ struct RTKSettingsView: View {
     @State private var showsNote = false
     /// 手入力の欄は「詳しい設定」に畳む（ID が入っていれば畳んだまま）。
     @State private var showsDetail = false
+    @State private var freeStations: [FreeStation] = []
+    @State private var freeNote = ""
+    @State private var freeLoading = false
+    @State private var freeLoginOptional = false
+    @State private var freeTerms = ""
 
     var body: some View {
         NavigationStack {
@@ -59,8 +66,46 @@ struct RTKSettingsView: View {
                         Button(action: connect) {
                             Text("接続").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
                         }
-                        .disabled(enabled && (user.isEmpty || password.isEmpty))
+                        .disabled(enabled && !freeLoginOptional && (user.isEmpty || password.isEmpty))
                     }
+                }
+
+                Section {
+                    Button {
+                        Task { await loadFreeStations() }
+                    } label: {
+                        Text(freeLoading ? "近くの局を探しています" : "近くの無料基準局を探す")
+                            .font(SurveyType(16, .heavy))
+                    }
+                    .disabled(freeLoading)
+                    .accessibilityIdentifier("free-stations-search")
+                    if !freeNote.isEmpty {
+                        Text(freeNote)
+                            .font(SurveyType(13, .semibold))
+                            .foregroundStyle(SurveyColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("free-stations-note")
+                    }
+                    ForEach(freeStations) { station in
+                        Button {
+                            apply(station)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(station.network)　\(String(format: "%.1f", station.km)) km")
+                                    .font(SurveyType(16, .heavy))
+                                Text([station.place, station.mount, station.login].filter { !$0.isEmpty }.joined(separator: "　"))
+                                    .font(SurveyType(13, .semibold))
+                                    .foregroundStyle(SurveyColor.muted)
+                            }
+                        }
+                        .accessibilityIdentifier("free-station-\(station.mount)")
+                    }
+                    if let url = URL(string: freeTerms), !freeTerms.isEmpty {
+                        Link("利用条件", destination: url)
+                            .font(SurveyType(14, .heavy))
+                    }
+                } header: {
+                    Text("無料の基準局")
                 }
 
                 Section {
@@ -288,6 +333,51 @@ struct RTKSettingsView: View {
 
     private var shownMount: RTKMountpoint {
         RTKMountpoint(rawValue: visibleMount) ?? mountpoint
+    }
+
+    private func apply(_ station: FreeStation) {
+        host = station.host
+        portText = String(station.port)
+        visibleMount = station.mount
+        customMount = RTKMountpoint(rawValue: station.mount) == nil ? station.mount : ""
+        freeLoginOptional = station.loginLooksOptional
+        freeTerms = station.terms
+        freeNote = station.login.isEmpty ? "この局を入れました。" : "この局を入れました。ログイン: \(station.login)"
+        showsDetail = true
+        if station.loginLooksOptional {
+            user = ""
+            password = ""
+        }
+    }
+
+    private func loadFreeStations() async {
+        guard let latitude, let longitude else {
+            freeNote = "位置がまだありません。測位してから探してください。"
+            return
+        }
+        freeLoading = true
+        defer { freeLoading = false }
+        var request = URLRequest(url: FreeStations.endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = FreeStations.requestBody(latitude: latitude, longitude: longitude)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200, let reply = FreeStations.parse(data) else {
+                freeNote = "基準局の一覧を取れませんでした。"
+                return
+            }
+            freeStations = reply.stations
+            if reply.stations.isEmpty {
+                freeNote = reply.reason.isEmpty ? "近くに無料の基準局はありません。" : reply.reason
+            } else {
+                let date = reply.listDate.map { "　一覧 \($0)" } ?? ""
+                freeNote = "近い順です。押すと接続先に入ります。\(date)"
+            }
+        } catch {
+            freeNote = "基準局の一覧を取れませんでした。"
+        }
     }
 
     private func fetchMounts() {

@@ -34,6 +34,8 @@ final class DrawingSession: ObservableObject {
     @Published var axis: DrawingAxis = .cadEastNorth
     @Published private(set) var zoneChoices: [Int] = Array(1...19)
     @Published private(set) var placementNote: String?
+    /// 系が分かれる都道県で選んだ区域（告示第9号の言葉）。都道府県を変えたら消す。
+    @Published private(set) var zoneArea: String?
     @Published private(set) var warning: ZoneWarning?
     @Published private(set) var suggestion: ZoneSuggestion?
     @Published private(set) var pairs: [AlignmentPair] = []
@@ -485,10 +487,38 @@ final class DrawingSession: ObservableObject {
     }
 
     func setPrefecture(_ raw: String?, latitude: Double?, longitude: Double?) {
+        if zone >= SiteCrsDefinition.firstID { return }
         let name = raw.flatMap { PlaneZoneCatalog.named($0)?.name }
+        zoneArea = nil
         project?.prefecture = name
         persistProject()
         refreshPlacement(latitude: latitude, longitude: longitude, overrideZone: true)
+    }
+
+    /// 区域を選ぶと系が決まる。決めた系は人が選んだ系と同じ扱いで保存する。
+    func chooseZoneArea(_ id: String) {
+        guard let area = PlaneZoneAreas.areas.first(where: { $0.id == id }) else { return }
+        if zone >= SiteCrsDefinition.firstID { return }
+        if let prefecture = project?.prefecture, PlaneZoneCatalog.named(prefecture)?.name != area.prefecture { return }
+        if !zoneChoices.contains(area.zone) { zoneChoices = (zoneChoices + [area.zone]).sorted() }
+        zoneArea = area.id
+        setZone(area.zone)
+        placementNote = "\(area.label)は\(PlaneZoneLabel.button(area.zone))です。"
+    }
+
+    /// 現在地の経緯度を告示の区域に当てた候補。系は変えない。人が区域を選ぶと確定する。
+    func positionZone(latitude: Double?, longitude: Double?) -> PlaneZoneCandidates? {
+        guard let latitude, let longitude else { return nil }
+        guard let record = project?.prefecture.flatMap({ PlaneZoneCatalog.named($0) }) else { return nil }
+        if record.decidesZone || !record.contains(latitude: latitude, longitude: longitude) { return nil }
+        guard let found = PlaneZoneAreas.candidatesFor(latitude: latitude, longitude: longitude, prefecture: record.name) else { return nil }
+        return found.areas.isEmpty ? nil : found
+    }
+
+    func zoneAreaOptions(latitude: Double?, longitude: Double?) -> [PlaneZoneArea] {
+        let all = project?.prefecture.map { PlaneZoneAreas.areas(prefecture: $0) } ?? []
+        guard let first = positionZone(latitude: latitude, longitude: longitude)?.areas else { return all }
+        return first + all.filter { area in !first.contains(area) }
     }
 
     func setZone(_ number: Int) {

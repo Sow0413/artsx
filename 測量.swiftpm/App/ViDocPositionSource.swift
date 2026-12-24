@@ -73,6 +73,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     private var writeChar: CBCharacteristic?
     private var stream = ViDocStreamParser()
     private var plan = ViDocCommandPlan()
+    /// 回線へ書いた点灯・消灯。手順を作り直しても残す。
+    private var laserWatch = LaserWatch()
     private var sawDeviceAngle = false
     private var publishedLamp: ViDocCommandPlan.Lamp = .off
     private var ppkBase: URL?
@@ -145,8 +147,10 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         stream = ViDocStreamParser()
         sawDeviceAngle = false
         awaitingWrite = false
-        publishedLamp = .off
-        onLaserLamp?(.off)
+        // 手順は作り直すが、消灯の命令を書いていないなら画面を消灯にしない。
+        let shown = laserWatch.shownLamp(plan: plan.lamp)
+        publishedLamp = shown
+        onLaserLamp?(shown)
         bootGeneration += 1
         writeChar = nil
         notifyChar = nil
@@ -203,6 +207,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         onCorrectionPort?(writeChar != nil)
         recovery.linkUp(at: Date().timeIntervalSinceReferenceDate)
         reportState("接続しました（\(deviceName)）")
+        ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
         drainRTCM()
     }
 
@@ -244,6 +249,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             self.running = false
             self.central?.stopScan()
             self.notifyWatch?.cancel(); self.notifyWatch = nil
+            self.sendLaserOffIfLit()
             if let p = self.peripheral { self.central?.cancelPeripheralConnection(p) }
             if self.profile.searchesPort { self.forgetChoice() }
             self.stage = .iphone
@@ -289,6 +295,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let writingCommand = !outbound.commands.isEmpty
         guard let chunk = outbound.nextWrite(maximumChunkBytes: size) else { return }
         awaitingWrite = type == .withResponse
+        if writingCommand { laserWatch.noteWritten(chunk) }
         peripheral.writeValue(chunk, for: writeChar, type: type)
         rtcmSchedule = rtcmSchedule.advanced(afterSendingAt: now)
         if !writingCommand { lastRTCMAt = Date() }
@@ -378,6 +385,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             reportState("出力を調べています（\(deviceName)）")
         } else {
             reportState("接続しました（\(deviceName)）")
+            ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
         }
         peripheral.discoverServices(serviceUUID.map { [$0] })
     }
@@ -465,6 +473,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             guard notifyChar?.isNotifying == true, writeChar != nil else { return }
             recovery.linkUp(at: Date().timeIntervalSinceReferenceDate)
             reportState("接続しました（\(deviceName)）")
+            ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
             drainRTCM()
             return
         }
@@ -473,6 +482,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let now = Date().timeIntervalSinceReferenceDate
         recovery.linkUp(at: now)
         reportState("接続しました（\(deviceName)）")
+        ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
         enqueueBoot(boot.onConnect(at: now))
         resumePendingRestore()
         bootGeneration += 1
@@ -569,6 +579,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         default:
             break
         }
+        if case .laserStatus(let raw) = reply { laserWatch.noteStatus(raw) }
         enqueue(plan.receive(reply, at: now))
         publishLaser()
         publishLamp()
@@ -578,10 +589,19 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     }
 
     private func publishLamp() {
-        let lamp = plan.lamp
+        let lamp = laserWatch.shownLamp(plan: plan.lamp)
         guard lamp != publishedLamp else { return }
         publishedLamp = lamp
         onLaserLamp?(lamp)
+    }
+
+    /// 点いたまま切らない。消灯を書けたときだけ、書いたことにする。
+    private func sendLaserOffIfLit() {
+        guard laserWatch.mightBeOn, writeChar != nil else { return }
+        let trailed = plan.mode == .modern
+        guard let off = ViDocProtocol.lightOff(down: laserWatch.beamIsDown, trailed: trailed) else { return }
+        outbound.enqueueCommand(off)
+        drainRTCM()
     }
 
     private func publishLaser() {
@@ -781,6 +801,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     }
 
     private func handleNMEA(_ line: String) {
+        ReceiverCommLog.shared.logNMEA(line)
         guard let epoch = nmea.consume(line) else { return }
         lastGGA = epoch.sentence
         let age = epoch.correctionAgeSeconds ?? lastRTCMAt.map { Date().timeIntervalSince($0) }

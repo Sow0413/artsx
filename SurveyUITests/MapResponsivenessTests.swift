@@ -487,6 +487,12 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["vidoc-status"].waitForExistence(timeout: 5), "ViDoc の行が無い")
         XCTAssertTrue(app.staticTexts["ntrip-status"].waitForExistence(timeout: 5), "NTRIP の行が無い")
         shot("03-rtk")
+        let freeSearch = app.buttons["free-stations-search"]
+        XCTAssertTrue(freeSearch.waitForExistence(timeout: 5), "無料基準局の案内が無い")
+        freeSearch.tap()
+        let freeNote = app.staticTexts["free-stations-note"]
+        XCTAssertTrue(freeNote.waitForExistence(timeout: 20), "無料基準局の結果が出ない")
+        shot("03-free-stations")
         app.buttons["receiver-model"].tap()
         XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 5), "受信機の一覧が開かない")
         let rws = app.buttons["receiver-drogger-rws"]
