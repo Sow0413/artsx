@@ -27,6 +27,11 @@ struct ExportTabView: View {
     @ObservedObject var field: FieldModel
     @EnvironmentObject private var billing: BillingController
     @State private var accuracyText = ""
+
+    private var heightsNote: String {
+        field.drawing.heights.map { "高さは \($0.geoid.name) で出した標高を付けます。" } ?? ""
+    }
+
     @State private var importedDay = ""
     @State private var deliverPath: [DeliverPage] = []
     @State private var showsPaywall = false
@@ -262,8 +267,7 @@ struct ExportTabView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。")
-                if let heights = field.drawing.heights { Text("高さは \(heights.geoid.name) で出した標高を付けます。") }
+                Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。\(heightsNote)")
                     .font(SurveyType(13, .semibold))
                     .foregroundStyle(SurveyColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
