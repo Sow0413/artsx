@@ -113,6 +113,12 @@ final class WorldCrsStoreTests: XCTestCase {
         let grid = try XCTUnwrap(clip)
         let last = await server.calls.last
         XCTAssertEqual(last, "crs/geoids/test/clip?w=120.5&s=14.1&e=121.5&n=15.1")
+        var narrow = info
+        narrow.radiusKm = 1.5
+        let small = await library.geoid(narrow, latitude: 14.6123, longitude: 120.9876)
+        XCTAssertNotNil(small)
+        let asked = await server.calls.last
+        XCTAssertEqual(asked, "crs/geoids/test/clip?w=120.97&s=14.59&e=121.01&n=14.63")
 
         let root = folder.appendingPathComponent("projects", isDirectory: true)
         let project = try ProjectStore.create(name: "Manila", at: root)

@@ -59,6 +59,8 @@ public struct CrsGeoidInfo: Codable, Equatable, Sendable, Identifiable {
     public var owner: String?
     public var sha256: String?
     public var area: [Double]?
+    /// 公式の配布元が1点ずつしか答えない国で、一度に取れる広さ(現場からの km)。普通の国は無い。
+    public var radiusKm: Double?
 
     func contains(latitude: Double, longitude: Double) -> Bool {
         guard let area, area.count == 4, latitude >= area[1], latitude <= area[3] else { return false }
@@ -205,7 +207,16 @@ public final class CrsLibrary: @unchecked Sendable {
         let north = min(ceil((latitude + dLat) * 10) / 10, 90)
         let west = crsWrapDegrees(floor((longitude - dLon) * 10) / 10)
         let east = crsWrapDegrees(ceil((longitude + dLon) * 10) / 10)
-        let query = String(format: "w=%.1f&s=%.1f&e=%.1f&n=%.1f", west, south, east, north)
+        var query = String(format: "w=%.1f&s=%.1f&e=%.1f&n=%.1f", west, south, east, north)
+        if let narrow = info.radiusKm {
+            let a = min(max(narrow, 0.1), 100) / 111
+            let o = min(a / max(cos(crsRad(latitude)), 0.05), 20)
+            query = String(
+                format: "w=%.2f&s=%.2f&e=%.2f&n=%.2f",
+                crsWrapDegrees(floor((longitude - o) * 100) / 100), max(floor((latitude - a) * 100) / 100, -90),
+                crsWrapDegrees(ceil((longitude + o) * 100) / 100), min(ceil((latitude + a) * 100) / 100, 90)
+            )
+        }
         let (code, data) = await download("crs/geoids/\(info.id)/clip?\(query)", nil)
         guard code == 200, let grid = try? JSONDecoder().decode(CrsGeoidGrid.self, from: data).checked(),
               grid.height(latitude: latitude, longitude: longitude) != nil else { return nil }
