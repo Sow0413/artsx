@@ -24,6 +24,20 @@ public enum CoordinateText {
         return "標高 \(FixedNumber.string(meters, fractionDigits: 3)) m"
     }
 
+    /// いま測っている位置の標高。現場でジオイドか現場合わせを決めてあれば、その高さ。無ければ未計算。
+    public static func siteHeight(_ position: GeodeticPosition, zone: Int?) -> String {
+        guard let zone, let ellipsoidal = position.ellipsoidalHeightMeters,
+              let point = WorldCrsRegistry.find(zone)?.forward(
+                latitude: position.latitudeDegrees, longitude: position.longitudeDegrees, height: ellipsoidal
+              ),
+              let height = point.height else { return orthometricHeight(nil) }
+        switch point.heightKind {
+        case .orthometric: return orthometricHeight(height)
+        case .site: return "現場の高さ \(FixedNumber.string(height, fractionDigits: 3)) m"
+        default: return orthometricHeight(nil)
+        }
+    }
+
     /// 設計高より高ければ切り、低ければ盛り。同じ高さの種類どうしだけ。
     public static func cutFill(current: Double?, design: Double?) -> String? {
         guard let current, let design, current.isFinite, design.isFinite else { return nil }

@@ -190,6 +190,8 @@ struct LocationPanel: View {
     var onGCP: (() -> Void)? = nil
     var gcpEnabled = false
     var rawStatus: String? = nil
+    /// 現場の系。ジオイドを決めた現場なら標高を出す。
+    var zone: Int? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -204,7 +206,7 @@ struct LocationPanel: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))
                         .accessibilityIdentifier("height-ellipsoid")
-                    Text(CoordinateText.orthometricHeight(nil))
+                    Text(CoordinateText.siteHeight(position, zone: zone))
                         .accessibilityIdentifier("height-orthometric")
                     Text(accuracyText(position))
                 }

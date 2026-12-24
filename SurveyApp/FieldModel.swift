@@ -2883,6 +2883,11 @@ final class FieldModel: ObservableObject {
         bookZoneChoices = []
         crsSuggestion = nil
         reloadProjectMarks()
+        // 前の系の名前を画面に残さない。
+        let label = PlaneZoneLabel.button(definition.id)
+        bookNote = label
+        exportMessage = label
+        coordinateMessage = label
         return true
     }
 
@@ -3321,7 +3326,7 @@ final class FieldModel: ObservableObject {
         )
         let northing = here.map { "X \(FixedNumber.string($0.northingMeters, fractionDigits: 2))" } ?? "X —"
         let easting = here.map { "Y \(FixedNumber.string($0.eastingMeters, fractionDigits: 2))" } ?? "Y —"
-        let height = "\(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))　\(CoordinateText.orthometricHeight(nil))"
+        let height = "\(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))　\(CoordinateText.siteHeight(position, zone: drawing.zone))"
         return PrecisionReadout(close: close, xText: northing, yText: easting, zText: height)
     }
 

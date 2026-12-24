@@ -159,6 +159,12 @@ final class SiteCrsModel: ObservableObject {
     var referenceHeight: Double? { Double(heightText.trimmingCharacters(in: .whitespaces)) }
     var geoid: CrsGeoidInfo? { geoids.first { $0.id == geoidID } }
 
+    /// 日本の平面直角は今までの系で扱い、式も保存の形も変えない。ジオイドを選んだ時だけは nil にして、標高を出せる形で決める。
+    var japaneseZone: Int? {
+        guard iso == "JP", geoid == nil, let entry else { return nil }
+        return SiteDXF.zone(forEPSG: entry.epsg)
+    }
+
     /// 確定に使う設定とジオイドを作る。足りない物があれば理由を出して nil。
     func build() async -> (SiteCrsDefinition, CrsGeoidGrid?)? {
         guard let entry else { return nil }
@@ -344,14 +350,13 @@ struct SiteCrsSheet: View {
         }
     }
 
-    /// 日本の平面直角は今までの系で扱い、式も保存の形も変えない。
     private func choose(_ entry: CrsEntry) {
         model.pick(entry)
     }
 
     private func confirm() {
-        guard let entry = model.entry else { return }
-        if let zone = SiteDXF.zone(forEPSG: entry.epsg), model.iso == "JP" {
+        guard model.entry != nil else { return }
+        if let zone = model.japaneseZone {
             field.chooseCoordinateZone(zone)
             if field.drawing.zone == zone { dismiss() } else { model.message = field.drawing.message }
             return

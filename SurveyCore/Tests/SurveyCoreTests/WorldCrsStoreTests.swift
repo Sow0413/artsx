@@ -9,6 +9,7 @@ final class WorldCrsStoreTests: XCTestCase {
         var body: Data
         let good: Data
         var calls: [String] = []
+        private var left = 0
 
         init(_ pack: Data) {
             good = pack
@@ -16,6 +17,7 @@ final class WorldCrsStoreTests: XCTestCase {
         }
 
         func set(online: Bool) { self.online = online }
+        func busy(_ count: Int) { left = count }
         func damage() { body[body.count / 2] ^= 1 }
         func get(_ path: String, _ etag: String?) -> (Int, Data) {
             calls.append(path)
@@ -29,6 +31,10 @@ final class WorldCrsStoreTests: XCTestCase {
                 """.utf8))
             }
             if path == "crs/countries/PH" { return (200, body) }
+            if path.hasPrefix("crs/geoids/"), left > 0 {
+                left -= 1
+                return (503, Data())
+            }
             if path.hasPrefix("crs/geoids/") {
                 return (200, Data(#"{"schema":"artsx-geoid/1","name":"試験","lat0":14.0,"lon0":120.0,"dlat":1.0,"dlon":1.0,"nlat":2,"nlon":2,"unit":0.0001,"values":[440000,440000,440000,440000]}"#.utf8))
             }
@@ -50,7 +56,7 @@ final class WorldCrsStoreTests: XCTestCase {
 
     private func library() -> CrsLibrary {
         let server = server!
-        return CrsLibrary(folder: folder.appendingPathComponent("crs")) { await server.get($0, $1) }
+        return CrsLibrary(folder: folder.appendingPathComponent("crs"), retryNanoseconds: 0) { await server.get($0, $1) }
     }
 
     func testTakesOnlyTheChosenCountryAndKeepsItOffline() async throws {
@@ -118,7 +124,15 @@ final class WorldCrsStoreTests: XCTestCase {
         let small = await library.geoid(narrow, latitude: 14.6123, longitude: 120.9876)
         XCTAssertNotNil(small)
         let asked = await server.calls.last
-        XCTAssertEqual(asked, "crs/geoids/test/clip?w=120.97&s=14.59&e=121.01&n=14.63")
+        XCTAssertEqual(asked, "crs/geoids/test/clip?w=120.973&s=14.598&e=121.002&n=14.626")
+        // 配布元が集め終わるまでの「準備中」は、聞き直して受け取る。普通の国では聞き直さない。
+        await server.busy(2)
+        let waited = await library.geoid(narrow, latitude: 14.6123, longitude: 120.9876)
+        XCTAssertNotNil(waited)
+        await server.busy(2)
+        let refused = await library.geoid(info, latitude: 14.6123, longitude: 120.9876)
+        XCTAssertNil(refused)
+        await server.busy(0)
 
         let root = folder.appendingPathComponent("projects", isDirectory: true)
         let project = try ProjectStore.create(name: "Manila", at: root)
@@ -140,6 +154,13 @@ final class WorldCrsStoreTests: XCTestCase {
         let book = CoordinateBookEntry(name: "1", latitudeDegrees: 14.6, longitudeDegrees: 121, ellipsoidalHeightMeters: 60, horizontalAccuracyMeters: 0.01, verticalAccuracyMeters: 0.02, satelliteCount: 20, fixDurationSeconds: 10, recordedAt: Date(timeIntervalSince1970: 0))
         let csv = CoordinateDelivery.csv([book], zone: zone)
         XCTAssertTrue(csv.contains(",16.000,楕円体高・標高"), csv)
+
+        let here = GeodeticPosition(
+            latitudeDegrees: 14.6, longitudeDegrees: 121, ellipsoidalHeightMeters: 60, horizontalAccuracyMeters: 0.01, verticalAccuracyMeters: 0.02,
+            timestamp: Date(timeIntervalSince1970: 0), stage: .rtk, fixQuality: .fixed, receiver: .rtk
+        )
+        XCTAssertEqual(CoordinateText.siteHeight(here, zone: zone), "標高 16.000 m")
+        XCTAssertEqual(CoordinateText.siteHeight(here, zone: 9), "標高 未計算")
     }
 
     func testOlderDefinitionsStayReadableAndJapanDropsTheSetting() throws {

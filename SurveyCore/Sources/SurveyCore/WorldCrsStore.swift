@@ -97,6 +97,8 @@ public final class CrsLibrary: @unchecked Sendable {
 
     private let folder: URL
     private let download: Download
+    /// 準備中の返事のあと、聞き直すまでの時間。
+    private let retryNanoseconds: UInt64
     private let lock = NSLock()
     private var heldIndex: CrsIndex?
     private var heldGeoids: CrsGeoidIndex?
@@ -107,8 +109,9 @@ public final class CrsLibrary: @unchecked Sendable {
         return borders
     }()
 
-    public init(folder: URL, download: @escaping Download) {
+    public init(folder: URL, retryNanoseconds: UInt64 = 1_000_000_000, download: @escaping Download) {
         self.folder = folder
+        self.retryNanoseconds = retryNanoseconds
         self.download = download
         heldIndex = (try? Data(contentsOf: folder.appendingPathComponent("index.json"))).flatMap { try? CrsIndex.parse($0) }
         heldGeoids = (try? Data(contentsOf: folder.appendingPathComponent("geoids.json"))).flatMap { try? CrsGeoidIndex.parse($0) }
@@ -212,12 +215,20 @@ public final class CrsLibrary: @unchecked Sendable {
             let a = min(max(narrow, 0.1), 100) / 111
             let o = min(a / max(cos(crsRad(latitude)), 0.05), 20)
             query = String(
-                format: "w=%.2f&s=%.2f&e=%.2f&n=%.2f",
-                crsWrapDegrees(floor((longitude - o) * 100) / 100), max(floor((latitude - a) * 100) / 100, -90),
-                crsWrapDegrees(ceil((longitude + o) * 100) / 100), min(ceil((latitude + a) * 100) / 100, 90)
+                format: "w=%.3f&s=%.3f&e=%.3f&n=%.3f",
+                crsWrapDegrees(floor((longitude - o) * 1000) / 1000), max(floor((latitude - a) * 1000) / 1000, -90),
+                crsWrapDegrees(ceil((longitude + o) * 1000) / 1000), min(ceil((latitude + a) * 1000) / 1000, 90)
             )
         }
-        let (code, data) = await download("crs/geoids/\(info.id)/clip?\(query)", nil)
+        let path = "crs/geoids/\(info.id)/clip?\(query)"
+        var (code, data) = await download(path, nil)
+        // 配布元が1点ずつ答える国は、集め終わるまで 503（準備中）が返る。聞き直すと続きから進む。
+        var left = info.radiusKm == nil ? 0 : 5
+        while code == 503, left > 0, !Task.isCancelled {
+            left -= 1
+            try? await Task.sleep(nanoseconds: retryNanoseconds)
+            (code, data) = await download(path, nil)
+        }
         guard code == 200, let grid = try? JSONDecoder().decode(CrsGeoidGrid.self, from: data).checked(),
               grid.height(latitude: latitude, longitude: longitude) != nil else { return nil }
         return grid
