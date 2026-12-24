@@ -48,8 +48,6 @@ struct DetailView: View {
         .commandInlineNavigationTitle()
         .padding(.horizontal, 4)
         .accessibilityElement(children: .contain)
-        // 外側の枠（AdvanceRootView）が "advance-detail"。同じ名前を2つ付けると UI 試験が「Multiple matching elements」で落ちる。
-        .accessibilityIdentifier("advance-detail-content")
     }
 }
 
