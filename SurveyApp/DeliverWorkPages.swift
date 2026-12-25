@@ -80,6 +80,9 @@ struct LocalizePage: View {
                 DeskTile(title: "合わせる", systemImage: "location.north.line", identifier: "localize-run", prominent: true) {
                     field.runLocalize()
                 }
+                DeskTile(title: "合わせを外す", systemImage: "xmark", identifier: "localize-clear") {
+                    field.clearLocalize()
+                }
                 if let message = field.localizeMessage {
                     Text(message)
                         .font(SurveyType(18, .heavy))

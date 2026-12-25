@@ -68,46 +68,6 @@ struct InstrumentSetupForm: View {
                 .font(SurveyType(18, .heavy))
                 .lineLimit(1)
                 .accessibilityIdentifier("laser-status")
-            HStack(spacing: 12) {
-                Button(action: field.lightLowerLaser) {
-                    Text("点灯")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-light")
-                Button(action: field.measureLowerLaser) {
-                    Text("測る")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-measure")
-            }
-            HStack(spacing: 12) {
-                Button(action: field.lightFrontLaser) {
-                    Text("前 点灯")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-front-light")
-                Button(action: field.measureFrontLaser) {
-                    Text("前 測る")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-front-measure")
-            }
         } else {
             TextField("ポール高 m", text: $poleText)
                 .textFieldStyle(.roundedBorder)

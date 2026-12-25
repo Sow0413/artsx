@@ -582,21 +582,15 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(setupSheet.waitForExistence(timeout: 5), "器械設定が開かない")
         shot("27-setup")
         let downLaser = app.buttons["下レーザー"]
-        scrollClear(downLaser, in: setupSheet)
-        downLaser.tap()
-        let aim = app.buttons["laser-light"]
-        let readLaser = app.buttons["laser-measure"]
-        XCTAssertTrue(aim.waitForExistence(timeout: 5), "点灯が無い")
-        XCTAssertTrue(readLaser.waitForExistence(timeout: 5), "測るが無い")
-        XCTAssertTrue(app.staticTexts["laser-status"].waitForExistence(timeout: 5), "レーザーの状態が無い")
-        scrollClear(aim, in: setupSheet)
+        if downLaser.waitForExistence(timeout: 2) {
+            scrollClear(downLaser, in: setupSheet)
+            downLaser.tap()
+        }
+        XCTAssertFalse(app.buttons["laser-light"].exists, "点灯が残っている")
+        XCTAssertFalse(app.buttons["laser-measure"].exists, "測るが残っている")
+        XCTAssertFalse(app.buttons["laser-front-light"].exists, "前の点灯が残っている")
+        XCTAssertFalse(app.buttons["laser-front-measure"].exists, "前の測るが残っている")
         shot("27-laser")
-        let frontAim = app.buttons["laser-front-light"]
-        let frontRead = app.buttons["laser-front-measure"]
-        scrollClear(frontAim, in: setupSheet)
-        XCTAssertTrue(frontAim.waitForExistence(timeout: 5), "前の点灯が無い")
-        XCTAssertTrue(frontRead.waitForExistence(timeout: 5), "前の測るが無い")
-        shot("27-front-laser")
         let calib = app.buttons["open-calib"]
         scrollClear(calib, in: setupSheet)
         calib.tap()

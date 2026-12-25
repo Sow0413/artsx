@@ -445,6 +445,22 @@ public enum ProjectStore {
         return (try? read(SiteInstrument.self, from: url)) ?? SiteInstrument()
     }
 
+    public static func saveLocalization(_ record: SiteLocalizationRecord, projectName: String, at root: URL) throws {
+        let directory = try projectDirectory(projectName, at: root)
+        try write(record, to: directory.appendingPathComponent("合わせ.json"))
+    }
+
+    public static func loadLocalization(projectName: String, at root: URL) -> SiteLocalizationRecord? {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return nil }
+        let url = directory.appendingPathComponent("合わせ.json")
+        return try? read(SiteLocalizationRecord.self, from: url)
+    }
+
+    public static func clearLocalization(projectName: String, at root: URL) {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return }
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("合わせ.json"))
+    }
+
     public static func sheetData(projectName: String, at root: URL) -> Data? {
         guard let record = loadSheet(projectName: projectName, at: root),
               let directory = try? projectDirectory(projectName, at: root) else { return nil }
@@ -597,11 +613,12 @@ public enum ProjectStore {
         query: CoordinateBookQuery,
         observations: [FieldObservation],
         known: [ControlPoint],
-        siteBook: [CoordinateBookEntry]
+        siteBook: [CoordinateBookEntry],
+        setup: SiteDeliverySetup? = nil
     ) -> [CoordinateBookEntry] {
         guard let directory = try? projectDirectory(projectName, at: root) else {
             return CoordinateBookQuery.apply(
-                CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+                CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
                 query: query
             )
         }
@@ -609,7 +626,7 @@ public enum ProjectStore {
             ? CoordinateBookStore.filter(query, projectDirectory: directory)
             : CoordinateBookQuery.apply(jsonCoordinateEntries(in: directory), query: query)
         let extras = CoordinateBookQuery.apply(
-            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
             query: query
         )
         var byName: [String: CoordinateBookEntry] = [:]
@@ -626,10 +643,11 @@ public enum ProjectStore {
         observations: [FieldObservation],
         known: [ControlPoint],
         siteBook: [CoordinateBookEntry],
-        sampleLimit: Int = 8
+        sampleLimit: Int = 8,
+        setup: SiteDeliverySetup? = nil
     ) -> CoordinateBookPreview {
         let extras = CoordinateBookQuery.apply(
-            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
             query: query
         )
         guard let directory = try? projectDirectory(projectName, at: root) else {
