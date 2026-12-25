@@ -361,22 +361,29 @@ struct RTKSettingsView: View {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = FreeStations.requestBody(latitude: latitude, longitude: longitude)
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200, let reply = FreeStations.parse(data) else {
-                freeNote = "基準局の一覧を取れませんでした。"
+        // 返事が来ないままボタンを止めない。一度だけ取り直す。
+        request.timeoutInterval = 10
+        for attempt in 0..<2 {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200, let reply = FreeStations.parse(data) else {
+                    if attempt == 0 { continue }
+                    freeNote = "基準局の一覧を取れませんでした。"
+                    return
+                }
+                freeStations = reply.stations
+                if reply.stations.isEmpty {
+                    freeNote = reply.reason.isEmpty ? "近くに無料の基準局はありません。" : reply.reason
+                } else {
+                    let date = reply.listDate.map { "　一覧 \($0)" } ?? ""
+                    freeNote = "近い順です。押すと接続先に入ります。\(date)"
+                }
                 return
+            } catch {
+                if attempt == 0 { continue }
+                freeNote = "基準局の一覧を取れませんでした。"
             }
-            freeStations = reply.stations
-            if reply.stations.isEmpty {
-                freeNote = reply.reason.isEmpty ? "近くに無料の基準局はありません。" : reply.reason
-            } else {
-                let date = reply.listDate.map { "　一覧 \($0)" } ?? ""
-                freeNote = "近い順です。押すと接続先に入ります。\(date)"
-            }
-        } catch {
-            freeNote = "基準局の一覧を取れませんでした。"
         }
     }
 

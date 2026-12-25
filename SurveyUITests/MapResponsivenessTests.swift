@@ -495,7 +495,7 @@ final class MapResponsivenessTests: XCTestCase {
         if !freeSearch.isHittable { app.swipeUp() }
         freeSearch.tap()
         let freeNote = app.staticTexts["free-stations-note"]
-        XCTAssertTrue(freeNote.waitForExistence(timeout: 20), "無料基準局の結果が出ない")
+        XCTAssertTrue(freeNote.waitForExistence(timeout: 30), "無料基準局の結果が出ない")
         shot("03-free-stations")
         let receiver = app.buttons["receiver-model"]
         for _ in 0..<8 where !receiver.exists {
