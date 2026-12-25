@@ -506,6 +506,9 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 5), "受信機の一覧が開かない")
         let rws = app.buttons["receiver-drogger-rws"]
         XCTAssertTrue(rws.waitForExistence(timeout: 5), "Drogger が一覧に無い")
+        let dc03 = app.buttons["receiver-drogger-rws-dc03"]
+        XCTAssertTrue(dc03.waitForExistence(timeout: 5), "RWS.DC03 が一覧に無い")
+        XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
         shot("03-receivers")
         rws.tap()
         XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))

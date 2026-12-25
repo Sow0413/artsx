@@ -22,13 +22,18 @@ final class ReceiverProfileTests: XCTestCase {
         XCTAssertTrue(ReceiverRegistry.fixedStations.isSubset(of: Set(registered.map(\.id))))
         XCTAssertTrue(offered.isDisjoint(with: ReceiverRegistry.fixedStations))
         XCTAssertEqual(registered.filter { offered.contains($0.id) }.count, 171)
-        XCTAssertTrue(offered.isSuperset(of: ["vidoc", "allynav-r10", "gsi-1-247"]))
+        XCTAssertTrue(offered.isSuperset(of: ["vidoc", "allynav-r10", "gsi-1-247", "drogger-rws-dc03"]))
+        let dc03 = ReceiverCatalog.bundledModels.first { $0.id == "drogger-rws-dc03" }
+        XCTAssertEqual(dc03?.name, "RWS.DC03")
+        XCTAssertEqual(dc03?.profile.id, "drogger-ble")
+        XCTAssertTrue(dc03?.profile.connectable == true)
+        XCTAssertTrue(dc03?.profile.matches(localName: "RWS.DC03") == true)
     }
 
     func testOnlyKnownPortsAreConnectable() {
         XCTAssertEqual(
             Set(ReceiverCatalog.connectable.map(\.name)),
-            ["ViDoc", "その他（標準NMEA）", "RWS", "DG-PRO1RWS", "RZS.D"]
+            ["ViDoc", "その他（標準NMEA）", "RWS", "RWS.DC03", "DG-PRO1RWS", "RZS.D"]
         )
     }
 

@@ -97,6 +97,31 @@ final class ReceiverLibraryTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: json(version: version)) as? [String: Any])
     }
 
+    /// サーバーが RWS.DC03 を drogger-ble 付きで返したら、名前はそのまま、つなげる機種になる。
+    /// profiles の先頭が spp-nmea でも、iOS は ble と streaming の口だけを使う。
+    func testServerRWSDC03StaysSelectableUnderItsOwnName() throws {
+        let url = Bundle.module.url(forResource: "receivers", withExtension: "json", subdirectory: "Fixtures")
+        let data = try Data(contentsOf: try XCTUnwrap(url))
+        let database = try ReceiverDatabase(serverJSON: data)
+        let dc03 = try XCTUnwrap(database.models.first { $0.id == "drogger-rws-dc03" })
+        XCTAssertEqual(dc03.name, "RWS.DC03")
+        XCTAssertEqual(dc03.profile.id, "drogger-ble")
+        XCTAssertTrue(dc03.profile.connectable)
+        XCTAssertFalse(dc03.profile.sendsCorrections)
+        XCTAssertTrue(dc03.profile.matches(localName: "RWS.DC03"))
+        XCTAssertEqual(database.models.filter { $0.name == "RWS.DC03" }.count, 1)
+    }
+
+    func testRWSDC03WithOnlySPPStaysPending() throws {
+        let profile = #"{"id":"spp-nmea","transport":"spp","handshake":"streaming","platforms":["android"]}"#
+        let model = #"{"id":"drogger-rws-dc03","maker":"ビズステーション（Drogger）","name":"RWS.DC03","registrations":[],"profiles":["spp-nmea"]}"#
+        let database = try ReceiverDatabase(serverJSON: json(profile: profile, model: model))
+        let dc03 = try XCTUnwrap(database.models.first { $0.id == "drogger-rws-dc03" })
+        XCTAssertEqual(dc03.name, "RWS.DC03")
+        XCTAssertEqual(dc03.profile, .pending)
+        XCTAssertFalse(dc03.profile.connectable)
+    }
+
     func testRefreshStoresTheServerListAndSendsItsVersionNextTime() async throws {
         let http = FakeServerHTTP()
         http.routes["GET /field/v1/receivers"] = (200, try reply(5))
@@ -111,6 +136,23 @@ final class ReceiverLibraryTests: XCTestCase {
         let second = await account.refreshReceivers(into: library)
         XCTAssertEqual(second, .unchanged)
         XCTAssertEqual(http.sent[1].headers["If-None-Match"], "\"5\"")
+    }
+
+    func testRefreshIngestsRWSDC03FromTheServerList() async throws {
+        let url = Bundle.module.url(forResource: "receivers", withExtension: "json", subdirectory: "Fixtures")
+        let data = try Data(contentsOf: try XCTUnwrap(url))
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let http = FakeServerHTTP()
+        http.routes["GET /field/v1/receivers"] = (200, reply)
+        let library = ReceiverLibrary(file: nil)
+        XCTAssertEqual(library.database.models.first { $0.id == "drogger-rws-dc03" }?.name, "RWS.DC03")
+        let result = await account(http).refreshReceivers(into: library)
+        XCTAssertEqual(result, .updated)
+        let dc03 = try XCTUnwrap(library.database.models.first { $0.id == "drogger-rws-dc03" })
+        XCTAssertEqual(dc03.name, "RWS.DC03")
+        XCTAssertEqual(dc03.profile.id, "drogger-ble")
+        XCTAssertTrue(dc03.profile.connectable)
+        XCTAssertEqual(library.database.version, 8)
     }
 
     func testRefusalOfflineAndUnregisteredKeepTheList() async {
