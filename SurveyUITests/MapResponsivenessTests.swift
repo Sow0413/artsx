@@ -581,6 +581,10 @@ final class MapResponsivenessTests: XCTestCase {
         let setupSheet = app.scrollViews["screen-setup"]
         XCTAssertTrue(setupSheet.waitForExistence(timeout: 5), "器械設定が開かない")
         shot("27-setup")
+        let antenna = app.descendants(matching: .any)["antenna-kind"]
+        if antenna.waitForExistence(timeout: 3) {
+            scrollClear(antenna, in: setupSheet)
+        }
         let downLaser = app.buttons["下レーザー"]
         if downLaser.waitForExistence(timeout: 2) {
             scrollClear(downLaser, in: setupSheet)
@@ -590,6 +594,7 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertFalse(app.buttons["laser-measure"].exists, "測るが残っている")
         XCTAssertFalse(app.buttons["laser-front-light"].exists, "前の点灯が残っている")
         XCTAssertFalse(app.buttons["laser-front-measure"].exists, "前の測るが残っている")
+        shot("27-setup")
         shot("27-laser")
         let calib = app.buttons["open-calib"]
         scrollClear(calib, in: setupSheet)
@@ -830,16 +835,18 @@ final class MapResponsivenessTests: XCTestCase {
     private func replace(_ field: XCUIElement, with text: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         var entered = false
-        for _ in 0..<2 {
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        for _ in 0..<3 {
+            focusForTyping(field)
             let current = (field.value as? String) ?? ""
-            if current.contains(text) {
+            if current == text {
                 entered = true
                 break
             }
             if !current.isEmpty, current != "プロジェクト名" {
+                focusForTyping(field)
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 40)))
             }
+            focusForTyping(field)
             field.typeText(text)
             let typed = expectation(for: NSPredicate(format: "value CONTAINS %@", text), evaluatedWith: field)
             if XCTWaiter().wait(for: [typed], timeout: 4) == .completed {
@@ -853,6 +860,34 @@ final class MapResponsivenessTests: XCTestCase {
             app.keyboards.buttons[key].tap()
             return
         }
+    }
+
+    /// 欄を押してから、入力の焦点が来るまで待つ。来なければ中央をもう一度押す。
+    private func focusForTyping(_ field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        for attempt in 0..<4 {
+            if hasKeyboardFocus(field) { return }
+            if attempt == 0, field.isHittable {
+                field.tap()
+            } else {
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            if waitForKeyboardFocus(field, timeout: 2) { return }
+        }
+        XCTAssertTrue(hasKeyboardFocus(field), "欄に入力の焦点が来ない")
+    }
+
+    private func hasKeyboardFocus(_ field: XCUIElement) -> Bool {
+        (field.value(forKey: "hasKeyboardFocus") as? Bool) == true
+    }
+
+    private func waitForKeyboardFocus(_ field: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if hasKeyboardFocus(field) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return hasKeyboardFocus(field)
     }
 
     private func tapWhenClear(_ element: XCUIElement, in sheet: XCUIElement, missing: String) {
