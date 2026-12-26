@@ -186,6 +186,11 @@ struct LocationPanel: View {
     var onStature: (() -> Void)? = nil
     var showsLevel = false
     var levelTilt: Double? = nil
+    var bubblePitch: Double? = nil
+    var bubbleRoll: Double? = nil
+    var poleLine: String? = nil
+    var poleMeters: Double = 2
+    var onPole: ((Double) -> Void)? = nil
     var onRecord: (() -> Void)? = nil
     var onGCP: (() -> Void)? = nil
     var gcpEnabled = false
@@ -228,6 +233,10 @@ struct LocationPanel: View {
                     .buttonStyle(.plain)
                     .disabled(onStature == nil)
                 }
+                RoundBubbleLevel(pitchDegrees: bubblePitch, rollDegrees: bubbleRoll)
+                if let poleLine {
+                    PoleHeightRow(line: poleLine, meters: poleMeters, onCommit: onPole)
+                }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)
                 }
@@ -262,6 +271,10 @@ struct LocationPanel: View {
                     .font(SurveyType(16, .semibold))
                     .foregroundStyle(SurveyColor.amber)
                     .fixedSize(horizontal: false, vertical: true)
+                RoundBubbleLevel(pitchDegrees: bubblePitch, rollDegrees: bubbleRoll)
+                if let poleLine {
+                    PoleHeightRow(line: poleLine, meters: poleMeters, onCommit: onPole)
+                }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)
                 }

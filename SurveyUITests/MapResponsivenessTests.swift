@@ -457,6 +457,8 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertFalse(app.buttons["tab-drawing"].exists, "図面タブがベーシックに残っている")
         XCTAssertFalse(app.buttons["tab-seat"].exists, "オペタブがベーシックに残っている")
         XCTAssertFalse(app.buttons["水準器"].exists, "水準器がベーシックの地図に出ている")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "丸い気泡が無い")
+        XCTAssertTrue(app.buttons["map-record"].exists, "記録が押せない")
         XCTAssertTrue(app.scrollViews["map-controls"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["rtk-entry"].waitForExistence(timeout: 5), "RTK のボタンが画面に無い")
         let tiles = expectation(description: "地理院タイル")
@@ -473,7 +475,8 @@ final class MapResponsivenessTests: XCTestCase {
         let gcp = app.buttons["basic-gcp"]
         XCTAssertTrue(gcp.exists, "GCP ボタンが無い")
         XCTAssertFalse(gcp.isEnabled, "FIX 以外で GCP が押せる")
-        XCTAssertLessThan(panel.frame.height, 210, "現在地カードが半分まで縮んでいない")
+        XCTAssertLessThan(panel.frame.height, 320, "現在地カードが半分まで縮んでいない")
+        XCTAssertTrue(app.textFields["pole-height-inline"].exists, "ポール高をその場で入れられない")
         shot("01-map")
 
         app.scrollViews["map-controls"].swipeUp()

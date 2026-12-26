@@ -6,9 +6,10 @@ final class PrecisionCheckTests: XCTestCase {
         XCTAssertFalse(PrecisionGate.complianceAllowsStart(fix: false, durationSeconds: 12))
         XCTAssertFalse(PrecisionGate.complianceAllowsStart(fix: true, durationSeconds: 9))
         XCTAssertTrue(PrecisionGate.complianceAllowsStart(fix: true, durationSeconds: 10))
-        XCTAssertFalse(PrecisionGate.tiltAllowsStart(degrees: 0.6))
+        XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: 0.6))
         XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: 0.5))
         XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: nil))
+        XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: 15))
         XCTAssertFalse(PrecisionGate.localizeAllows(knownPoints: 2))
         XCTAssertTrue(PrecisionGate.localizeAllows(knownPoints: 3))
         let report = PrecisionReport.text(

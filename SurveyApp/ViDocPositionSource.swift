@@ -25,6 +25,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     public private(set) var stage: PositionStage = .iphone   // Fix/Float 到達で .rtk に上げる
     public var onFirmware: ((String) -> Void)?
     public var onTilt: ((Double) -> Void)?
+    public var onAttitude: ((Double, Double) -> Void)?
     public var onLaserMeters: ((Double) -> Void)?
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
@@ -569,6 +570,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         switch reply {
         case .angle(let pitch, let roll):
             sawDeviceAngle = true
+            onAttitude?(pitch, roll)
             onTilt?(TiltMath.fromPitchRoll(pitchDegrees: pitch, rollDegrees: roll))
         case .accel(let x, let y, let z) where !sawDeviceAngle:
             if let tilt = TiltMath.fromAcceleration(x: Double(x), y: Double(y), z: Double(z)) {

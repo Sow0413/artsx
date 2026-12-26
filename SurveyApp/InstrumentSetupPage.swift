@@ -216,8 +216,7 @@ struct InstrumentSetupForm: View {
 
     private var tiltLine: String {
         guard let tilt = field.tiltDegrees else { return "傾きはまだありません。" }
-        let gate = PrecisionGate.tiltAllowsStart(degrees: tilt) ? "観測可" : "0.5°超。観測を始めません"
-        return String(format: "電子気泡 %.2f° %@", tilt, gate)
+        return String(format: "電子気泡 %.2f°", tilt)
     }
 
     private var cameraKind: Binding<String> {
@@ -309,7 +308,7 @@ struct InstrumentSetupForm: View {
             guard let degrees else { return }
             DispatchQueue.main.async { field.noteTilt(degrees, fromDevice: false) }
         }
-        SystemMotion.shared.setPitch(true)
+        SystemMotion.shared.setPitch(false)
         #endif
     }
 }

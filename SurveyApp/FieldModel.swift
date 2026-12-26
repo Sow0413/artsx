@@ -211,6 +211,10 @@ final class FieldModel: ObservableObject {
     @Published var tiltMeanDegrees: Double?
     @Published var tiltMaxDegrees: Double?
     @Published var deviceTiltLive = false
+    @Published var receiverPitchDegrees: Double?
+    @Published var receiverRollDegrees: Double?
+    private var receiverTiltSamples: [BubbleLevel.Sample] = []
+    private var measureStartedAt: TimeInterval?
     @Published var laserReadingMeters: Double?
     @Published var laserLamp: ViDocCommandPlan.Lamp = .off
     @Published var rawCaptureEnabled = true
@@ -503,9 +507,14 @@ final class FieldModel: ObservableObject {
         rtkSession?.onDeviceTilt = { [weak self] degrees in
             self?.noteTilt(degrees, fromDevice: true)
         }
+        rtkSession?.onDeviceAttitude = { [weak self] pitch, roll in
+            self?.receiverPitchDegrees = pitch
+            self?.receiverRollDegrees = roll
+        }
         rtkSession?.onReceiverChange = { [weak self] in
             self?.receiverFirmware = nil
             self?.dropLaserHeightIfUnsupported()
+            self?.applyReceiverAntennaHeight()
             self?.objectWillChange.send()
         }
         rtkSession?.onLaserDistance = { [weak self] meters in
@@ -1444,6 +1453,7 @@ final class FieldModel: ObservableObject {
 
     private func stageCurrentPoint(asGCP: Bool) -> Bool {
         rtkSession?.setObserving(true)
+        measureStartedAt = Date().timeIntervalSinceReferenceDate
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
         guard let position = mapRecordPosition(), position.isPlottable, position.hasValidHorizontalAccuracy else {
@@ -1451,10 +1461,6 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard !asGCP || position.fixQuality == .rtkFix else { return false }
-        if !PrecisionGate.tiltAllowsStart(degrees: tiltDegrees) {
-            captureMessage = "鉛直から 0.5° を超えているので、観測を始めません。"
-            return false
-        }
         if instrument.complianceEnabled {
             let duration = epochWatch.duration(at: position.timestamp) ?? 0
             if !PrecisionGate.complianceAllowsStart(fix: position.fixQuality == .rtkFix, durationSeconds: duration) {
@@ -3480,10 +3486,6 @@ final class FieldModel: ObservableObject {
             captureMessage = "位置が無いので残せません。"
             return false
         }
-        if !PrecisionGate.tiltAllowsStart(degrees: tiltDegrees) {
-            captureMessage = "鉛直から 0.5° を超えているので、観測を始めません。"
-            return false
-        }
         if instrument.complianceEnabled {
             let duration = epochWatch.duration(at: position.timestamp) ?? 0
             if !PrecisionGate.complianceAllowsStart(fix: position.fixQuality == .rtkFix, durationSeconds: duration) {
@@ -4639,6 +4641,48 @@ final class FieldModel: ObservableObject {
         )
     }
 
+    var poleHeightLine: String {
+        switch antennaHeightState {
+        case .unset:
+            return "ポール高が入っていません"
+        case .provisional(let meters):
+            return String(format: "アンテナ高 %.3f m %@", meters, AntennaHeightGuide.provisionalLabel)
+        case .set(let meters):
+            return String(format: "ポール高 %.3f m", meters)
+        }
+    }
+
+    var antennaHeightState: AntennaHeightGuide.State {
+        AntennaHeightGuide.state(
+            modelID: receiverModel.id,
+            poleMeters: instrument.poleMeters,
+            heightConfirmed: instrument.heightConfirmed,
+            catalogMeters: AntennaHeightGuide.catalogMeters(modelID: receiverModel.id)
+        )
+    }
+
+    func confirmPoleHeight(_ meters: Double) {
+        guard meters.isFinite, meters > 0, meters <= 10 else { return }
+        instrument.poleMeters = meters
+        instrument.antennaMethod = "pole"
+        instrument.heightConfirmed = true
+        if let name = drawing.project?.name {
+            try? ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
+        }
+    }
+
+    func applyReceiverAntennaHeight() {
+        receiverPitchDegrees = nil
+        receiverRollDegrees = nil
+        if receiverModel.id == "vidoc", !instrument.heightConfirmed {
+            return
+        }
+        if let catalog = AntennaHeightGuide.catalogMeters(modelID: receiverModel.id) {
+            instrument.poleMeters = catalog
+            instrument.heightConfirmed = true
+        }
+    }
+
     func refreshInstrument() {
         guard let name = drawing.project?.name else { return }
         instrument = ProjectStore.loadInstrument(projectName: name, at: drawing.projectsRoot)
@@ -4686,6 +4730,7 @@ final class FieldModel: ObservableObject {
             instrument.cameraY = CameraOffset.spcPlus15ProMax.y
             instrument.cameraZ = CameraOffset.spcPlus15ProMax.z
         }
+        if instrument.poleMeters > 0 { instrument.heightConfirmed = true }
         do {
             try ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
             let kbm = KBMCorrection.accepted(
@@ -4707,9 +4752,12 @@ final class FieldModel: ObservableObject {
         if fromDevice, !deviceTiltLive {
             deviceTiltLive = true
             tiltWindow.removeAll(keepingCapacity: true)
+            receiverTiltSamples.removeAll(keepingCapacity: true)
         }
-        if !fromDevice, deviceTiltLive { return }
+        if !fromDevice { return }
         let now = Date().timeIntervalSinceReferenceDate
+        receiverTiltSamples.append(BubbleLevel.Sample(at: now, degrees: degrees))
+        receiverTiltSamples.removeAll { now - $0.at > 30 }
         tiltWindow.append((now, degrees))
         tiltWindow.removeAll { now - $0.0 > 15 }
         guard let stats = TiltMath.stats(tiltWindow.map(\.1)) else { return }
@@ -4856,9 +4904,11 @@ final class FieldModel: ObservableObject {
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop
-        condition.tiltMedianDegrees = tiltDegrees
-        condition.tiltMeanDegrees = tiltMeanDegrees
-        condition.tiltMaxDegrees = tiltMaxDegrees
+        let tilt = BubbleLevel.stats(receiverTiltSamples, from: measureStartedAt)
+        condition.tiltMedianDegrees = tilt?.mean
+        condition.tiltMeanDegrees = tilt?.mean
+        condition.tiltMaxDegrees = tilt?.maximum
+        measureStartedAt = nil
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
            let record = IMUCalibrationStore.latest(hardwareID: DeviceIdentity.machine, bleName: receiverModel.name, in: documents) {
             condition.calibrationUsedAt = record.recordedAt
