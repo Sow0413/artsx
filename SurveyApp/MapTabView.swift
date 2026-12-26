@@ -566,8 +566,12 @@ struct MapTabView: View {
 
     private var pinnedMapChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center, spacing: 8) {
                 Spacer(minLength: 8)
+                RoundBubbleLevel(
+                    pitchDegrees: field.receiverPitchDegrees,
+                    rollDegrees: field.receiverRollDegrees
+                )
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
@@ -695,8 +699,6 @@ struct MapTabView: View {
                         onStature: SurveyBuild.basicMode ? nil : { field.showsStature = true },
                         showsLevel: !SurveyBuild.basicMode && field.stature.style == .sight,
                         levelTilt: field.sightTiltRadians,
-                        bubblePitch: field.receiverPitchDegrees,
-                        bubbleRoll: field.receiverRollDegrees,
                         poleLine: field.poleHeightLine,
                         poleMeters: field.instrument.poleMeters,
                         onPole: { field.confirmPoleHeight($0) },

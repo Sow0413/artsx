@@ -15,36 +15,38 @@ struct RoundBubbleLevel: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            bubble
-            if let tilt {
-                Text(String(format: "%.1f°", tilt))
-                    .font(SurveyType(12, .semibold))
-                    .foregroundStyle(SurveyColor.muted)
-                    .accessibilityIdentifier("bubble-angle")
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("level-bubble")
+        bubble
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("level-bubble")
+            .accessibilityLabel(accessibility)
+    }
+
+    private var accessibility: String {
+        guard let tilt else { return "気泡管" }
+        return String(format: "気泡管 %.1f度", tilt)
     }
 
     private var bubble: some View {
-        let size: CGFloat = 54
+        let size = MapChromeMetrics.tap
         let ring = size * CGFloat(BubbleLevel.centeredLimitDegrees / 5)
-        let travel = (size - 16) / 2
+        let travel = (size - 18) / 2
         let dx = offset(rollDegrees, travel: travel)
         let dy = offset(pitchDegrees, travel: travel)
         return ZStack {
             Circle()
-                .stroke(centered ? SurveyColor.green : SurveyColor.line, lineWidth: 2)
+                .fill(SurveyColor.mapGlass)
+            Circle()
+                .stroke(SurveyColor.mapGlassStroke, lineWidth: SurveyColor.mapStrokeWidth)
+            Circle()
+                .stroke(centered ? SurveyColor.green : SurveyColor.line, lineWidth: 1.5)
+                .padding(6)
             Circle()
                 .stroke(centered ? SurveyColor.green : SurveyColor.muted, lineWidth: 1.5)
-                .frame(width: max(ring, 14), height: max(ring, 14))
+                .frame(width: max(ring, 12), height: max(ring, 12))
             if pitchDegrees != nil, rollDegrees != nil {
                 Circle()
                     .fill(centered ? SurveyColor.green : SurveyColor.blue)
-                    .frame(width: 12, height: 12)
+                    .frame(width: 10, height: 10)
                     .offset(x: dx, y: dy)
             }
         }
