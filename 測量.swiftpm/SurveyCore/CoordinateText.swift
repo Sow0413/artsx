@@ -8,6 +8,13 @@ public enum CoordinateText {
     public static func previewNote(zone: Int) -> String {
         zone < SiteCrsDefinition.firstID ? previewNote : "\(WorldCrsRegistry.label(zone))・下見／概略用"
     }
+
+    /// 海外で座標系がまだ決まっていないときは、日本の JGD2024 とは出さない。
+    public static func previewNote(zone: Int, coordinateSystemDecided: Bool, overseas: Bool) -> String {
+        if zone >= SiteCrsDefinition.firstID { return previewNote(zone: zone) }
+        if overseas && !coordinateSystemDecided { return "座標系はまだ決まっていません・下見／概略用" }
+        return previewNote(zone: zone)
+    }
     public static let storageNote = "保持は WGS84/ITRF。変換は出口で一回"
 
     public static func latitude(_ degrees: Double) -> String {

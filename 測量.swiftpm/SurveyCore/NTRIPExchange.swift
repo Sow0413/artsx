@@ -63,6 +63,15 @@ public enum NTRIPExchange {
     /// 応答のあとに送る間隔。5秒以下。既定は2秒。
     public static let ggaIntervalSeconds: TimeInterval = 2
 
+    /// 帳票と画面の補正元。つながった caster のホストとマウントを出す。
+    public static func correctionSourceLabel(host: String, mountpoint: String) -> String {
+        let caster = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mount = mountpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if caster.isEmpty { return mount }
+        if mount.isEmpty { return caster }
+        return "\(caster) \(mount)"
+    }
+
     public static func request(
         host: String,
         mount: String?,

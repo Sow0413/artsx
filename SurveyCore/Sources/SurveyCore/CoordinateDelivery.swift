@@ -68,7 +68,8 @@ public enum CoordinateBookIndex {
     public static func collect(
         book: [CoordinateBookEntry],
         observations: [FieldObservation],
-        known: [ControlPoint]
+        known: [ControlPoint],
+        setup: SiteDeliverySetup? = nil
     ) -> [CoordinateBookEntry] {
         var byName: [String: CoordinateBookEntry] = [:]
         for point in known {
@@ -89,7 +90,7 @@ public enum CoordinateBookIndex {
             )
         }
         for observation in observations {
-            byName[observation.name] = entry(from: observation)
+            byName[observation.name] = entry(from: observation, setup: setup)
         }
         for saved in book {
             byName[saved.name] = saved
@@ -97,13 +98,37 @@ public enum CoordinateBookIndex {
         return byName.values.sorted { $0.name < $1.name }
     }
 
-    public static func entry(from observation: FieldObservation, kind: String? = nil, source: String = "観測") -> CoordinateBookEntry {
+    public static func entry(
+        from observation: FieldObservation,
+        kind: String? = nil,
+        source: String = "観測",
+        setup: SiteDeliverySetup? = nil
+    ) -> CoordinateBookEntry {
         let condition = observation.condition
+        let delivered: DeliveredCoordinate
+        if let setup {
+            delivered = InstrumentDelivery.apply(
+                latitudeDegrees: observation.captured.latitudeDegrees,
+                longitudeDegrees: observation.captured.longitudeDegrees,
+                ellipsoidalHeightMeters: observation.captured.ellipsoidalHeightMeters,
+                recordedGroundHeightMeters: condition?.groundHeightMeters,
+                statureGroundHeightMeters: condition?.stature?.groundHeightMeters,
+                setup: setup
+            )
+        } else {
+            delivered = DeliveredCoordinate(
+                latitudeDegrees: observation.captured.latitudeDegrees,
+                longitudeDegrees: observation.captured.longitudeDegrees,
+                ellipsoidalHeightMeters: condition?.stature?.groundHeightMeters ?? observation.captured.ellipsoidalHeightMeters,
+                orthometricHeightMeters: nil
+            )
+        }
         return CoordinateBookEntry(
             name: observation.name,
-            latitudeDegrees: observation.captured.latitudeDegrees,
-            longitudeDegrees: observation.captured.longitudeDegrees,
-            ellipsoidalHeightMeters: observation.condition?.stature?.groundHeightMeters ?? observation.captured.ellipsoidalHeightMeters,
+            latitudeDegrees: delivered.latitudeDegrees,
+            longitudeDegrees: delivered.longitudeDegrees,
+            ellipsoidalHeightMeters: delivered.ellipsoidalHeightMeters,
+            orthometricHeightMeters: delivered.orthometricHeightMeters,
             horizontalAccuracyMeters: observation.horizontalAccuracyAtCapture,
             verticalAccuracyMeters: observation.verticalAccuracyAtCapture,
             satelliteCount: condition?.satelliteCount ?? observation.captured.satelliteCount,
@@ -371,14 +396,14 @@ public enum CoordinateDelivery {
     /// 楕円体高と標高を、種類の名前つきで並べる。無い標高は未計算。
     static func heightFields(_ entry: CoordinateBookEntry, zone: Int) -> (ellipsoidal: String, orthometric: String, orthometricLabel: String, kind: String) {
         let ellipsoidal = entry.ellipsoidalHeightMeters.map { String(format: "%.3f", $0) } ?? ""
-        if let site = siteHeight(entry, zone: zone) {
-            let text = String(format: "%.3f", site.meters)
-            return (ellipsoidal, text, text, "楕円体高・\(site.kind == .site ? "現場の高さ" : "標高")")
-        }
         if let orthometric = entry.orthometricHeightMeters, orthometric.isFinite {
             let text = String(format: "%.3f", orthometric)
             let kind = ellipsoidal.isEmpty ? "標高" : "楕円体高・標高"
             return (ellipsoidal, text, text, kind)
+        }
+        if let site = siteHeight(entry, zone: zone) {
+            let text = String(format: "%.3f", site.meters)
+            return (ellipsoidal, text, text, "楕円体高・\(site.kind == .site ? "現場の高さ" : "標高")")
         }
         return (ellipsoidal, "", "未計算", ellipsoidal.isEmpty ? "未計算" : "楕円体高")
     }

@@ -445,6 +445,22 @@ public enum ProjectStore {
         return (try? read(SiteInstrument.self, from: url)) ?? SiteInstrument()
     }
 
+    public static func saveLocalization(_ record: SiteLocalizationRecord, projectName: String, at root: URL) throws {
+        let directory = try projectDirectory(projectName, at: root)
+        try write(record, to: directory.appendingPathComponent("合わせ.json"))
+    }
+
+    public static func loadLocalization(projectName: String, at root: URL) -> SiteLocalizationRecord? {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return nil }
+        let url = directory.appendingPathComponent("合わせ.json")
+        return try? read(SiteLocalizationRecord.self, from: url)
+    }
+
+    public static func clearLocalization(projectName: String, at root: URL) {
+        guard let directory = try? projectDirectory(projectName, at: root) else { return }
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("合わせ.json"))
+    }
+
     public static func sheetData(projectName: String, at root: URL) -> Data? {
         guard let record = loadSheet(projectName: projectName, at: root),
               let directory = try? projectDirectory(projectName, at: root) else { return nil }
@@ -597,11 +613,12 @@ public enum ProjectStore {
         query: CoordinateBookQuery,
         observations: [FieldObservation],
         known: [ControlPoint],
-        siteBook: [CoordinateBookEntry]
+        siteBook: [CoordinateBookEntry],
+        setup: SiteDeliverySetup? = nil
     ) -> [CoordinateBookEntry] {
         guard let directory = try? projectDirectory(projectName, at: root) else {
             return CoordinateBookQuery.apply(
-                CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+                CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
                 query: query
             )
         }
@@ -609,7 +626,7 @@ public enum ProjectStore {
             ? CoordinateBookStore.filter(query, projectDirectory: directory)
             : CoordinateBookQuery.apply(jsonCoordinateEntries(in: directory), query: query)
         let extras = CoordinateBookQuery.apply(
-            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
             query: query
         )
         var byName: [String: CoordinateBookEntry] = [:]
@@ -626,10 +643,11 @@ public enum ProjectStore {
         observations: [FieldObservation],
         known: [ControlPoint],
         siteBook: [CoordinateBookEntry],
-        sampleLimit: Int = 8
+        sampleLimit: Int = 8,
+        setup: SiteDeliverySetup? = nil
     ) -> CoordinateBookPreview {
         let extras = CoordinateBookQuery.apply(
-            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+            CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
             query: query
         )
         guard let directory = try? projectDirectory(projectName, at: root) else {
@@ -710,6 +728,34 @@ public enum ProjectStore {
         })
         if cleaned.isEmpty { return nil }
         return cleaned
+    }
+
+    /// この現場の基準点ファイル。座標簿フォルダに置き、別の現場とは混ぜない。
+    public static func controlCatalogURL(projectName: String, at root: URL, fileName: String = "control-points.csv") throws -> URL {
+        let directory = try projectDirectory(projectName, at: root)
+        let folder = directory.appendingPathComponent("座標簿", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(fileName)
+    }
+
+    public static func saveControlCatalog(_ data: Data, projectName: String, at root: URL, fileName: String = "control-points.csv") throws {
+        let url = try controlCatalogURL(projectName: projectName, at: root, fileName: fileName)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public static func loadControlCatalog(projectName: String, at root: URL) -> (data: Data, fileName: String)? {
+        for fileName in ["control-points.json", "control-points.csv"] {
+            guard let url = try? controlCatalogURL(projectName: projectName, at: root, fileName: fileName),
+                  let data = try? Data(contentsOf: url),
+                  !data.isEmpty else { continue }
+            return (data, fileName)
+        }
+        return nil
+    }
+
+    /// 昔の共有ファイルは、その点を既に持っている現場だけが引き取る。
+    public static func legacyCatalogBelongs(catalogNames: Set<String>, bookNames: Set<String>) -> Bool {
+        !catalogNames.isEmpty && catalogNames.isSubset(of: bookNames)
     }
 
     private static func write<T: Encodable>(_ value: T, to url: URL) throws {

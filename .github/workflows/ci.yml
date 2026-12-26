@@ -210,6 +210,14 @@ jobs:
           sleep 8
           xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/snapshot-receive.png"
           xcrun simctl terminate "$udid" "$bundle" || true
+      - name: Show the software keyboard
+        run: |
+          set -euo pipefail
+          # 数字キーボードの「完了」を画面試験で押せるように、ハードウェアキーボード接続を切る。
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          killall Simulator 2>/dev/null || true
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
       - name: Run the UI test
         run: |
           set -euo pipefail

@@ -283,6 +283,8 @@ struct MapTabView: View {
             }
             .background(SurveyColor.mapBackdrop)
         }
+        .keyboardDoneButton()
+        .dismissKeyboardOnOutsideTap()
         .overlay(alignment: .top) {
             if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
                 HStack(spacing: 12) {
@@ -565,48 +567,8 @@ struct MapTabView: View {
     }
 
     private var pinnedMapChrome: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                Spacer(minLength: 8)
-                RecenterButton(following: field.followUser) {
-                    field.recenter()
-                }
-            }
+        VStack(alignment: .leading, spacing: 2) {
             if SurveyBuild.basicMode {
-                HStack(spacing: 10) {
-                    Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
-                        .font(SurveyType(16, .heavy))
-                        .accessibilityIdentifier("site-name")
-                    if !field.mapMarks().isEmpty {
-                        // 測点名の一覧は地図に出し続けず、押した時だけ別の画面で開く（2026-12-21 captain）。
-                        Button("測点名を見る") { showsSiteNames = true }
-                            .font(SurveyType(14, .heavy))
-                            .accessibilityValue(field.siteReadout)
-                            .accessibilityIdentifier("site-readout-toggle")
-                            .sheet(isPresented: $showsSiteNames) {
-                                NavigationStack {
-                                    ScrollView {
-                                        Text(field.siteReadout)
-                                            .font(SurveyType(16, .heavy))
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding()
-                                            .textSelection(.enabled)
-                                            .accessibilityIdentifier("site-readout")
-                                    }
-                                    .navigationTitle("測点名")
-                                    .navigationBarTitleDisplayMode(.inline)
-                                    .toolbar {
-                                        ToolbarItem(placement: .confirmationAction) {
-                                            Button("閉じる") { showsSiteNames = false }
-                                                .accessibilityIdentifier("site-readout-close")
-                                        }
-                                    }
-                                }
-                                .presentationDetents([.medium, .large])
-                            }
-                    }
-                    Spacer(minLength: 0)
-                }
                 if !field.bookZoneChoices.isEmpty {
                     HStack {
                         ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
@@ -614,14 +576,14 @@ struct MapTabView: View {
                                 .accessibilityIdentifier("coord-zone-\(zone)")
                         }
                     }
-                    .font(SurveyType(15, .heavy))
+                    .font(SurveyType(13, .heavy))
                 }
                 if let conflict = field.drawing.zoneConflict {
                     Text(conflict)
-                        .font(SurveyType(15, .heavy))
+                        .font(SurveyType(13, .heavy))
                         .foregroundStyle(SurveyColor.text)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 4)
                         .background(SurveyColor.amberBackground)
                         .accessibilityIdentifier("zone-conflict")
                     HStack {
@@ -636,30 +598,32 @@ struct MapTabView: View {
                         }
                             .accessibilityIdentifier("keep-site-zone")
                     }
-                    .font(SurveyType(15, .heavy))
+                    .font(SurveyType(13, .heavy))
                 }
                 if let placement = field.drawing.placementReadout {
                     Text(placement)
-                        .font(SurveyType(14, .heavy))
+                        .font(SurveyType(12, .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .accessibilityIdentifier("placement-readout")
                 }
             }
             if let hit = field.crsSuggestion {
                 SiteCrsSuggestionButton(field: field, hit: hit)
             }
-            if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
-                Text(WorldCrsRegistry.label(field.drawing.zone))
-                    .font(SurveyType(18, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("map-zone")
-            }
-            if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
-                Text("測点 \(field.mapMarks().count)")
-                    .font(SurveyType(18, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("survey-points")
+            // 現場の一行と、気泡・現在地は下部カードのすぐ上の同じ帯に置く（2026-12-26 captain）。
+            HStack(alignment: .center, spacing: 6) {
+                if SurveyBuild.basicMode {
+                    siteStatusChip
+                }
+                Spacer(minLength: 4)
+                RoundBubbleLevel(
+                    pitchDegrees: field.receiverPitchDegrees,
+                    rollDegrees: field.receiverRollDegrees
+                )
+                RecenterButton(following: field.followUser) {
+                    field.recenter()
+                }
             }
             // 出典は現在地の枠のすぐ上に右寄せ（2026-12-21 captain）。
             AttributionLabel()
@@ -668,8 +632,66 @@ struct MapTabView: View {
         .padding(.horizontal, 12)
     }
 
+    /// 現場名・系・測点数・測点名を、下部カードの上の一行に収める。
+    private var siteStatusChip: some View {
+        HStack(spacing: 6) {
+            Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
+                .font(SurveyType(12, .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityIdentifier("site-name")
+            if !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
+                Text(WorldCrsRegistry.label(field.drawing.zone))
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("map-zone")
+            }
+            if !field.mapMarks().isEmpty {
+                Text("測点 \(field.mapMarks().count)")
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("survey-points")
+                // 測点名の一覧は地図に出し続けず、押した時だけ別の画面で開く（2026-12-21 captain）。
+                Button("測点名を見る") { showsSiteNames = true }
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityValue(field.siteReadout)
+                    .accessibilityIdentifier("site-readout-toggle")
+                    .sheet(isPresented: $showsSiteNames) {
+                        NavigationStack {
+                            ScrollView {
+                                Text(field.siteReadout)
+                                    .font(SurveyType(16, .heavy))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding()
+                                    .textSelection(.enabled)
+                                    .accessibilityIdentifier("site-readout")
+                            }
+                            .navigationTitle("測点名")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("閉じる") { showsSiteNames = false }
+                                        .accessibilityIdentifier("site-readout-close")
+                                }
+                            }
+                        }
+                        .presentationDetents([.medium, .large])
+                    }
+            }
+        }
+        .foregroundStyle(SurveyColor.text)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
+        .mapGlassPlate(corner: 12)
+    }
+
     private var scrollingChrome: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 4) {
                 if !SurveyBuild.basicMode, field.selectedControlPoint != nil || field.benchmark != nil {
                     BenchmarkCard(field: field)
                         .frame(maxHeight: 460)
@@ -695,11 +717,15 @@ struct MapTabView: View {
                         onStature: SurveyBuild.basicMode ? nil : { field.showsStature = true },
                         showsLevel: !SurveyBuild.basicMode && field.stature.style == .sight,
                         levelTilt: field.sightTiltRadians,
+                        poleLine: field.poleHeightLine,
+                        poleMeters: field.instrument.poleMeters,
+                        onPole: { field.confirmPoleHeight($0) },
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
                         rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil,
-                        height: SiteHeightText(field: field)
+                        height: SiteHeightText(field: field),
+                        previewNote: field.mapPreviewNote
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -757,7 +783,7 @@ struct MapTabView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.bottom, 6)
             .frame(maxWidth: 640)
     }
 

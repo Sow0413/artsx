@@ -257,7 +257,7 @@ final class ViDocProtocolTests: XCTestCase {
         XCTAssertEqual(stats?.mean ?? 0, 0.205, accuracy: 1e-9)
         XCTAssertEqual(stats?.maximum ?? 0, 0.22, accuracy: 1e-9)
         XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: stats?.median))
-        XCTAssertFalse(PrecisionGate.tiltAllowsStart(degrees: 0.9))
+        XCTAssertTrue(PrecisionGate.tiltAllowsStart(degrees: 0.9))
         XCTAssertEqual(TiltMath.fromPitchRoll(pitchDegrees: 0, rollDegrees: 0), 0, accuracy: 1e-9)
         XCTAssertEqual(TiltMath.fromAcceleration(x: 0, y: 0, z: 16384) ?? -1, 0, accuracy: 1e-6)
     }

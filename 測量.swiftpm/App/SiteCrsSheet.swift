@@ -225,7 +225,7 @@ final class SiteCrsModel: ObservableObject {
             guard let info = geoid, let position else { return (definition, nil) }
             fetchingGeoid = true
             defer { fetchingGeoid = false }
-            guard let grid = await library.geoid(info, latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) else {
+            guard let grid = await library.geoid(library.listedGeoid(info.id) ?? info, latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) else {
                 message = "ジオイドを取得できませんでした。電波の良い所でもう一度試すか、高さを楕円体高にしてください。"
                 return nil
             }

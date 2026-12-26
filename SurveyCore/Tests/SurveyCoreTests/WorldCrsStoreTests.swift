@@ -31,6 +31,9 @@ final class WorldCrsStoreTests: XCTestCase {
                 """.utf8))
             }
             if path == "crs/countries/PH" { return (200, body) }
+            if path == "crs/geoids" {
+                return (200, Data(#"{"schema":"artsx-geoid-index/1","geoids":[{"id":"jp_point","name":"試験ジオイド","country":"JP","area":[120,20,150,50],"radiusKm":0.5},{"id":"test","name":"試験","country":"world","area":[-180,-90,180,90]}]}"#.utf8))
+            }
             if path.hasPrefix("crs/geoids/"), left > 0 {
                 left -= 1
                 return (503, Data())
@@ -133,6 +136,19 @@ final class WorldCrsStoreTests: XCTestCase {
         let refused = await library.geoid(info, latitude: 14.6123, longitude: 120.9876)
         XCTAssertNil(refused)
         await server.busy(0)
+
+        // 一覧の広さの限りを使う。id と名前だけで聞くと、1点ずつの配布元では広い範囲になり取れない。
+        await library.refresh()
+        let listed = try XCTUnwrap(library.listedGeoid("jp_point"))
+        XCTAssertEqual(listed.radiusKm, 0.5)
+        let fromRef = await library.geoid(for: CrsGeoidRef(id: "jp_point", name: "試験ジオイド"), latitude: 14.6123, longitude: 120.9876)
+        XCTAssertNotNil(fromRef)
+        let narrowAsk = await server.calls.last
+        XCTAssertEqual(narrowAsk, "crs/geoids/jp_point/clip?w=120.982&s=14.607&e=120.993&n=14.617")
+        let bare = await library.geoid(CrsGeoidInfo(id: "jp_point", name: "試験ジオイド"), latitude: 14.6123, longitude: 120.9876)
+        XCTAssertNotNil(bare)
+        let wideAsk = await server.calls.last
+        XCTAssertEqual(wideAsk, "crs/geoids/jp_point/clip?w=120.5&s=14.1&e=121.5&n=15.1")
 
         let root = folder.appendingPathComponent("projects", isDirectory: true)
         let project = try ProjectStore.create(name: "Manila", at: root)

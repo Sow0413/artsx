@@ -184,6 +184,7 @@ public enum ReceiverCatalog {
         viDoc,
         generic,
         ReceiverModel(id: "drogger-rws", maker: drogger, name: "RWS", registrations: [], profile: .droggerBLE),
+        ReceiverModel(id: "drogger-rws-dc03", maker: drogger, name: "RWS.DC03", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "drogger-dg-pro1rws", maker: drogger, name: "DG-PRO1RWS", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "allynav-r10", maker: "AllyNav", name: "R10", registrations: [], profile: .pending)
     ]
