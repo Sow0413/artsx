@@ -340,8 +340,10 @@ final class FieldModel: ObservableObject {
     private var incidentTimer: Timer?
     private var restoredIncidentProject: String?
     private(set) var controlPoints: [ControlPoint]
-    /// 起動時の公式基準点。現場の読み込みでは増やさない。
+    /// 起動時の公式基準点。現場を選んでいないときだけ地図に出す。
     private var catalogPoints: [ControlPoint] = []
+    /// 起動時に読んだ共有の基準点。現場を外したときに戻す。
+    private var launchCatalogPoints: [ControlPoint] = []
     /// この現場の座標簿。距離では落とさず、再起動後も地図に戻す。
     @Published private(set) var projectMarks: [ControlPoint] = []
     private var stagedOwner: [UUID: String] = [:]
@@ -405,6 +407,7 @@ final class FieldModel: ObservableObject {
         self.siteDirectory = siteDirectory
         self.controlPoints = controlPoints
         self.catalogPoints = controlPoints
+        self.launchCatalogPoints = controlPoints
         self.controlPointNotice = controlPointNotice
         self.workCatalog = WorkCatalog.load(from: siteDirectory)
         self.instrumentTrust = InstrumentTrust.load(from: siteDirectory)
@@ -479,6 +482,9 @@ final class FieldModel: ObservableObject {
             self?.adoptSavedZone()
             self?.refreshInstrument()
             self?.reloadProjectMarks()
+            self?.reloadSiteCatalog()
+            self?.selectedControlPointID = nil
+            self?.basicTarget = nil
         }
         $tab.dropFirst().sink { [weak self] _ in
             self?.rememberSession()
@@ -2654,17 +2660,22 @@ final class FieldModel: ObservableObject {
         reloadProjectMarks()
     }
 
-    /// 現場があるときはその台帳を距離で落とさない。無いときは公式点を 50km 以内だけ。
+    /// 現場があるときはその現場の点だけ。無いときは公式点を 50km 以内だけ。
     func mapMarks() -> [ControlPoint] {
         let site = drawing.project != nil
         let position = navigationReading.position ?? reading.position
+        let source = catalogPoints
         let catalog = SurveyMarkLayer.catalog(
-            catalogPoints,
+            source,
             siteSelected: site,
             userLatitude: position?.isPlottable == true ? position?.latitudeDegrees : nil,
             userLongitude: position?.isPlottable == true ? position?.longitudeDegrees : nil
         )
-        return SurveyMarkLayer.forMap(catalog: catalog, book: site ? projectMarks : [])
+        let book = site ? projectMarks : []
+        if site {
+            return SurveyMarkLayer.siteMarks(catalog: catalog, book: book)
+        }
+        return SurveyMarkLayer.forMap(catalog: catalog, book: book)
     }
 
     var siteReadout: String {
@@ -2747,6 +2758,60 @@ final class FieldModel: ObservableObject {
         if next != projectMarks {
             projectMarks = next
         }
+    }
+
+    /// 選んでいる現場の基準点だけを読む。前の現場の共有ファイルは載せない。
+    private func reloadSiteCatalog() {
+        if let name = drawing.project?.name {
+            migrateLegacyCatalog(into: name)
+            catalogPoints = loadSiteCatalog(named: name)
+        } else {
+            catalogPoints = launchCatalogPoints
+        }
+        controlPoints = catalogPoints
+        refreshVisibleControlPoints()
+    }
+
+    private func loadSiteCatalog(named name: String) -> [ControlPoint] {
+        guard let stored = ProjectStore.loadControlCatalog(projectName: name, at: drawing.projectsRoot) else { return [] }
+        if stored.fileName.hasSuffix(".json") {
+            return (try? ControlPointCatalog.loadJSON(stored.data)) ?? []
+        }
+        let text = ControlPointCatalog.text(from: stored.data)
+        return (try? ControlPointCatalog.loadCSV(text)) ?? []
+    }
+
+    /// 共有の control-points は、その点を既に台帳へ入れた現場だけへ移す。
+    private func migrateLegacyCatalog(into name: String) {
+        if ProjectStore.loadControlCatalog(projectName: name, at: drawing.projectsRoot) != nil { return }
+        let ownerURL = siteDirectory.appendingPathComponent("control-points-owner.txt")
+        let owner = (try? String(contentsOf: ownerURL, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let owner, !owner.isEmpty, owner != name { return }
+        let legacyJSON = siteDirectory.appendingPathComponent("control-points.json")
+        let legacyCSV = siteDirectory.appendingPathComponent("control-points.csv")
+        let fileName: String
+        let data: Data
+        let points: [ControlPoint]
+        if let json = try? Data(contentsOf: legacyJSON), let loaded = try? ControlPointCatalog.loadJSON(json), !loaded.isEmpty {
+            fileName = "control-points.json"
+            data = json
+            points = loaded
+        } else if let csv = try? Data(contentsOf: legacyCSV) {
+            let loaded = (try? ControlPointCatalog.loadCSV(ControlPointCatalog.text(from: csv))) ?? []
+            guard !loaded.isEmpty else { return }
+            fileName = "control-points.csv"
+            data = csv
+            points = loaded
+        } else {
+            return
+        }
+        let bookNames = Set(ProjectStore.coordinateBookNames(projectName: name, at: drawing.projectsRoot))
+        let catalogNames = Set(points.map(\.name))
+        let owned = owner == name || ProjectStore.legacyCatalogBelongs(catalogNames: catalogNames, bookNames: bookNames)
+        guard owned else { return }
+        try? ProjectStore.saveControlCatalog(data, projectName: name, at: drawing.projectsRoot, fileName: fileName)
+        try? name.write(to: ownerURL, atomically: true, encoding: .utf8)
     }
 
     private func adoptSavedZone() {
@@ -4335,7 +4400,13 @@ final class FieldModel: ObservableObject {
     private func adoptControlCatalog(_ points: [ControlPoint], data: Data) {
         guard let project = drawing.project else { return }
         controlPoints = points
-        try? data.write(to: siteDirectory.appendingPathComponent("control-points.csv"), options: .atomic)
+        catalogPoints = points
+        try? ProjectStore.saveControlCatalog(data, projectName: project.name, at: drawing.projectsRoot)
+        try? project.name.write(
+            to: siteDirectory.appendingPathComponent("control-points-owner.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
         refreshVisibleControlPoints()
         let entries = points.map { point in
             CoordinateBookEntry(
@@ -4448,6 +4519,8 @@ final class FieldModel: ObservableObject {
                 select: "遠方"
             )
             sceneFrame = (43, 142)
+        case "isolation":
+            seedIsolationSites()
         case "open":
             drawing.deselect()
             catalogPoints = [
@@ -4517,6 +4590,64 @@ final class FieldModel: ObservableObject {
         default:
             break
         }
+    }
+
+    /// 画面試験用。現場Aに近い34点と記録点を置き、現場Bは空のままにする。
+    private func seedIsolationSites() {
+        if drawing.projects.contains(where: { $0.name == "現場A" }) {
+            if let project = drawing.projects.first(where: { $0.name == "現場A" }) {
+                drawing.select(project)
+            }
+            sceneFrame = (34.6004, 135.8004)
+            return
+        }
+        drawing.createProject(named: "現場A")
+        drawing.noteCommittedZone(6, source: .chosen)
+        let names = ["3-1MIYA'", "4-6MIYA'", "4-13MIYA'", "4-18MIYA'"]
+        var csv = ["id,name,kind,grade,latitude_deg,longitude_deg,height_m,height_kind,ellipsoidal_height_m,source_note"]
+        for index in 0..<34 {
+            let name = index < names.count ? names[index] : String(format: "M%02d", index + 1)
+            let latitude = 34.600 + Double(index) * 0.00003
+            let longitude = 135.800 + Double(index) * 0.00003
+            csv.append("\"\(name)\",\"\(name)\",基準点,,\(latitude),\(longitude),,orthometric,,試験")
+            let entry = CoordinateBookEntry(
+                name: name,
+                latitudeDegrees: latitude,
+                longitudeDegrees: longitude,
+                ellipsoidalHeightMeters: 40,
+                horizontalAccuracyMeters: 0.02,
+                verticalAccuracyMeters: 0.03,
+                satelliteCount: 12,
+                fixDurationSeconds: 30,
+                recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                kind: "基準点",
+                source: "基準点"
+            )
+            try? ProjectStore.saveCoordinate(entry, projectName: "現場A", at: drawing.projectsRoot)
+        }
+        let recorded = CoordinateBookEntry(
+            name: "記録A",
+            latitudeDegrees: 34.6009,
+            longitudeDegrees: 135.8009,
+            ellipsoidalHeightMeters: 41,
+            horizontalAccuracyMeters: 0.02,
+            verticalAccuracyMeters: 0.03,
+            satelliteCount: 12,
+            fixDurationSeconds: 30,
+            recordedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            kind: "観測",
+            source: "観測",
+            solution: .rtkFix
+        )
+        try? ProjectStore.saveCoordinate(recorded, projectName: "現場A", at: drawing.projectsRoot)
+        try? ProjectStore.saveControlCatalog(Data(csv.joined(separator: "\n").utf8), projectName: "現場A", at: drawing.projectsRoot)
+        drawing.createProject(named: "現場B")
+        if let siteA = drawing.projects.first(where: { $0.name == "現場A" }) {
+            drawing.select(siteA)
+        }
+        reloadProjectMarks()
+        reloadSiteCatalog()
+        sceneFrame = (34.6004, 135.8004)
     }
 
     private func seedSite(

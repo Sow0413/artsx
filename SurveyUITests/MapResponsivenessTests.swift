@@ -510,6 +510,71 @@ final class MapResponsivenessTests: XCTestCase {
         shot("27-setup-keyboard-dismissed")
     }
 
+    /// 34点の現場と、あとから点を入れた現場を切り替え、地図の測点が混ざらないことを見る。
+    func testSwitchingSitesKeepsOnlyThatSitesPoints() {
+        launchScene("isolation")
+        let map = app.buttons["tab-map"]
+        if map.waitForExistence(timeout: 5), !map.isSelected { map.tap() }
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "現場A" }, "現場Aが出ない")
+        let marks = app.staticTexts["survey-points"]
+        XCTAssertTrue(marks.waitForExistence(timeout: 8), "現場Aの測点が出ない")
+        XCTAssertEqual(marks.label, "測点 35")
+        XCTAssertTrue(siteReadoutText().contains("3-1MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-6MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-13MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-18MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("記録A"))
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].waitForExistence(timeout: 5), "現場Aの点が地図に無い")
+        shot("isolation-a-points")
+
+        createSite("本社テスト")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "本社テスト" }, "本社テストに切り替わらない")
+        XCTAssertFalse(app.staticTexts["survey-points"].waitForExistence(timeout: 2), "新しい現場に前の測点が残っている")
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists, "前の現場の点が地図に残っている")
+        XCTAssertFalse(app.buttons["site-readout-toggle"].exists, "空の現場に測点名が残っている")
+        shot("isolation-b-empty")
+
+        openLoadMenu()
+        let load = menuItem("import-coordinates", title: "座標を読み込む")
+        XCTAssertTrue(load.waitForExistence(timeout: 8), "座標を読み込むが無い")
+        load.tap()
+        if app.buttons["coord-zone-6"].waitForExistence(timeout: 3) {
+            app.buttons["coord-zone-6"].tap()
+        }
+        XCTAssertTrue(marks.waitForExistence(timeout: 10), "本社テストの測点が出ない")
+        let siteBReadout = siteReadoutText()
+        XCTAssertTrue(siteBReadout.contains("T4-15'"), "本社テストに入れた点が出ない")
+        XCTAssertFalse(siteBReadout.contains("3-1MIYA'"), "本社テストに現場Aの点が混ざった")
+        XCTAssertFalse(siteBReadout.contains("記録A"), "本社テストに現場Aの記録が混ざった")
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-T4-15'"].waitForExistence(timeout: 5), "本社テストの点が地図に無い")
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists, "本社テストの地図に現場Aの点が残っている")
+        shot("isolation-b-points")
+
+        selectSite("現場A")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "現場A" }, "現場Aに戻らない")
+        XCTAssertTrue(marks.waitForExistence(timeout: 8), "現場Aの測点が戻らない")
+        XCTAssertEqual(marks.label, "測点 35")
+        let restored = siteReadoutText()
+        XCTAssertTrue(restored.contains("3-1MIYA'"))
+        XCTAssertTrue(restored.contains("記録A"))
+        XCTAssertFalse(restored.contains("T4-15'"), "現場Aに本社テストの点が混ざった")
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-T4-15'"].exists, "現場Aの地図に本社テストの点が残っている")
+        shot("isolation-a-restored")
+
+        selectSite("本社テスト")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "本社テスト" })
+        let again = siteReadoutText()
+        XCTAssertTrue(again.contains("T4-15'"))
+        XCTAssertFalse(again.contains("3-1MIYA'"))
+        XCTAssertFalse(again.contains("記録A"))
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists)
+        shot("isolation-b-again")
+    }
+
     func testBasicMapMeasureExportAndRTK() {
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
@@ -1170,6 +1235,34 @@ final class MapResponsivenessTests: XCTestCase {
         }
         if !message.isEmpty { XCTFail(message) }
         return condition()
+    }
+
+    private func createSite(_ name: String) {
+        openTab("tab-measure", showing: "screen-measure")
+        let site = app.buttons["open-site"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "現場管理が無い")
+        site.tap()
+        let field = app.textFields["basic-project-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "プロジェクト名が無い")
+        focusForTyping(field)
+        field.typeText(name)
+        app.buttons["basic-create"].tap()
+        let made = app.staticTexts["site-result"]
+        XCTAssertTrue(made.waitForExistence(timeout: 5), "現場を作れない")
+        XCTAssertTrue(made.label.contains(name), "作った現場が \(made.label)")
+    }
+
+    private func selectSite(_ name: String) {
+        openTab("tab-measure", showing: "screen-measure")
+        let site = app.buttons["open-site"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "現場管理が無い")
+        if !app.textFields["basic-project-name"].exists { site.tap() }
+        let picker = app.descendants(matching: .any)["basic-projects"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "現場の一覧が無い")
+        picker.tap()
+        let choice = app.buttons[name]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "\(name) を選べない")
+        choice.tap()
     }
 
     private func launchScene(_ scene: String) {

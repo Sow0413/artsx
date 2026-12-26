@@ -730,6 +730,34 @@ public enum ProjectStore {
         return cleaned
     }
 
+    /// この現場の基準点ファイル。座標簿フォルダに置き、別の現場とは混ぜない。
+    public static func controlCatalogURL(projectName: String, at root: URL, fileName: String = "control-points.csv") throws -> URL {
+        let directory = try projectDirectory(projectName, at: root)
+        let folder = directory.appendingPathComponent("座標簿", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(fileName)
+    }
+
+    public static func saveControlCatalog(_ data: Data, projectName: String, at root: URL, fileName: String = "control-points.csv") throws {
+        let url = try controlCatalogURL(projectName: projectName, at: root, fileName: fileName)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public static func loadControlCatalog(projectName: String, at root: URL) -> (data: Data, fileName: String)? {
+        for fileName in ["control-points.json", "control-points.csv"] {
+            guard let url = try? controlCatalogURL(projectName: projectName, at: root, fileName: fileName),
+                  let data = try? Data(contentsOf: url),
+                  !data.isEmpty else { continue }
+            return (data, fileName)
+        }
+        return nil
+    }
+
+    /// 昔の共有ファイルは、その点を既に持っている現場だけが引き取る。
+    public static func legacyCatalogBelongs(catalogNames: Set<String>, bookNames: Set<String>) -> Bool {
+        !catalogNames.isEmpty && catalogNames.isSubset(of: bookNames)
+    }
+
     private static func write<T: Encodable>(_ value: T, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
