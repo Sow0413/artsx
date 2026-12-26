@@ -283,6 +283,8 @@ struct MapTabView: View {
             }
             .background(SurveyColor.mapBackdrop)
         }
+        .keyboardDoneButton()
+        .dismissKeyboardOnOutsideTap()
         .overlay(alignment: .top) {
             if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
                 HStack(spacing: 12) {

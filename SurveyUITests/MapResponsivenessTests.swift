@@ -450,6 +450,66 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.scrollViews["screen-draw"].waitForExistence(timeout: 8), "図面の読み込みが開かない")
     }
 
+    /// 地図のポール高は数字キーボードを出し、「入れる」と「完了」で閉じる。
+    func testPoleHeightKeyboardDismisses() {
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
+        if !map.isSelected { map.tap() }
+        let field = app.textFields["pole-height-inline"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
+        focusForTyping(field)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "ポール高のキーボードが出ない")
+        let done = keyboardDoneButton()
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "キーボードの完了が無い")
+        XCTAssertTrue(field.isHittable, "キーボードが出たままポール高の欄を押せない")
+        let apply = app.buttons["pole-height-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
+        XCTAssertTrue(apply.isHittable, "キーボードが出たまま入れるを押せない")
+        shot("01-pole-keyboard")
+
+        let current = (field.value as? String) ?? ""
+        if !current.isEmpty {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 12)))
+        }
+        field.typeText("1.500")
+        apply.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "入れるを押してもキーボードが閉じない")
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        XCTAssertTrue(state.label.contains("1.500"), "ポール高が 1.500 m にならない。今は \(state.label)")
+        shot("01-pole-keyboard-dismissed")
+
+        focusForTyping(field)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "ポール高をもう一度押してもキーボードが出ない")
+        let doneAgain = keyboardDoneButton()
+        XCTAssertTrue(doneAgain.waitForExistence(timeout: 5), "キーボードの完了が無い")
+        doneAgain.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "完了を押してもキーボードが閉じない")
+        shot("01-pole-keyboard-done")
+
+        openTab("tab-measure", showing: "screen-measure")
+        let home = app.scrollViews["screen-measure"]
+        let setup = app.buttons["open-setup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5), "器械設定が無い")
+        scrollClear(setup, in: home)
+        setup.tap()
+        let setupSheet = app.scrollViews["screen-setup"]
+        XCTAssertTrue(setupSheet.waitForExistence(timeout: 5), "器械設定が開かない")
+        let setupPole = app.textFields["pole-height"]
+        XCTAssertTrue(setupPole.waitForExistence(timeout: 5), "器械設定のポール高が無い")
+        scrollClear(setupPole, in: setupSheet)
+        focusForTyping(setupPole)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "器械設定のポール高でキーボードが出ない")
+        let setupDone = keyboardDoneButton()
+        XCTAssertTrue(setupDone.waitForExistence(timeout: 5), "器械設定のキーボードに完了が無い")
+        XCTAssertTrue(setupPole.isHittable, "器械設定でキーボードが出たままポール高を押せない")
+        shot("27-setup-keyboard")
+        setupDone.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "器械設定で完了を押してもキーボードが閉じない")
+        shot("27-setup-keyboard-dismissed")
+    }
+
     func testBasicMapMeasureExportAndRTK() {
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
@@ -1159,6 +1219,19 @@ final class MapResponsivenessTests: XCTestCase {
                 alert.buttons.firstMatch.tap()
             }
         }
+    }
+
+    private func keyboardDoneButton() -> XCUIElement {
+        let identified = app.buttons["keyboard-done"]
+        if identified.exists { return identified }
+        let onKeyboard = app.keyboards.buttons["完了"]
+        if onKeyboard.exists { return onKeyboard }
+        return app.buttons["完了"]
+    }
+
+    private func waitUntilKeyboardGone() -> Bool {
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
+        return XCTWaiter().wait(for: [gone], timeout: 5) == .completed
     }
 
     private func shot(_ name: String) {

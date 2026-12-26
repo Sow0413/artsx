@@ -66,6 +66,7 @@ struct PoleHeightRow: View {
     var meters: Double
     var onCommit: ((Double) -> Void)?
     @State private var text = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -80,6 +81,7 @@ struct PoleHeightRow: View {
                 .keyboardType(.decimalPad)
                 .font(SurveyType(12, .heavy))
                 .frame(width: 68, height: 32)
+                .focused($focused)
                 .accessibilityIdentifier("pole-height-inline")
                 .onSubmit(commit)
             Button("入れる", action: commit)
@@ -90,10 +92,19 @@ struct PoleHeightRow: View {
         .onAppear {
             if text.isEmpty { text = String(format: "%.3f", meters) }
         }
+        .onChange(of: meters) { _, value in
+            text = String(format: "%.3f", value)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: KeyboardDismiss.note)) { _ in
+            focused = false
+        }
     }
 
     private func commit() {
+        focused = false
+        KeyboardDismiss.resign()
         guard let value = Double(text) else { return }
         onCommit?(value)
+        text = String(format: "%.3f", value)
     }
 }

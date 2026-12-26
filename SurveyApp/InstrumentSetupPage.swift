@@ -18,6 +18,7 @@ struct InstrumentSetupForm: View {
     @State private var customY = ""
     @State private var customZ = ""
     @State private var showingCalib = false
+    @FocusState private var antennaFocused: Bool
 
     private var hasLaser: Bool { field.receiverModel.profile.capabilities.contains(.laser) }
     private var customOnly: Bool { CameraOffset.customOnly(machine: DeviceIdentity.machine) }
@@ -63,6 +64,8 @@ struct InstrumentSetupForm: View {
                 .lineLimit(1)
             TextField("レーザー距離 m", text: $laserText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
+                .focused($antennaFocused)
                 .accessibilityIdentifier("laser-distance")
             Text(laserLampLabel)
                 .font(SurveyType(18, .heavy))
@@ -71,6 +74,8 @@ struct InstrumentSetupForm: View {
         } else {
             TextField("ポール高 m", text: $poleText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
+                .focused($antennaFocused)
                 .accessibilityIdentifier("pole-height")
             if let line = field.receiverModel.profile.antennaLine {
                 Text(line)
@@ -155,6 +160,8 @@ struct InstrumentSetupForm: View {
             .lineLimit(2)
             .accessibilityIdentifier("laser-held")
         DeskTile(title: "この設定を残す", systemImage: "checkmark.circle", identifier: "setup-save", prominent: true) {
+            antennaFocused = false
+            KeyboardDismiss.resign()
             applyFields()
             field.saveInstrument()
         }
@@ -192,6 +199,11 @@ struct InstrumentSetupForm: View {
         }
         .onChange(of: field.laserReadingMeters) { _, meters in
             if let meters { laserText = String(format: "%.3f", meters) }
+        }
+        .keyboardDoneButton()
+        .dismissKeyboardOnOutsideTap()
+        .onReceive(NotificationCenter.default.publisher(for: KeyboardDismiss.note)) { _ in
+            antennaFocused = false
         }
         .onDisappear {
             #if !SURVEY_PLAYGROUND && canImport(CoreMotion)
