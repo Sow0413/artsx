@@ -68,23 +68,25 @@ struct PoleHeightRow: View {
     @State private var text = ""
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text(line)
-                .font(SurveyType(13, .heavy))
+                .font(SurveyType(12, .heavy))
                 .foregroundStyle(SurveyColor.amber)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.65)
                 .accessibilityIdentifier("pole-height-state")
             TextField("ポール高 m", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .keyboardType(.decimalPad)
-                .frame(width: 88)
+                .font(SurveyType(12, .heavy))
+                .frame(width: 68, height: 32)
                 .accessibilityIdentifier("pole-height-inline")
                 .onSubmit(commit)
             Button("入れる", action: commit)
-                .font(SurveyType(13, .heavy))
+                .font(SurveyType(12, .heavy))
                 .accessibilityIdentifier("pole-height-apply")
         }
+        .frame(minHeight: 32)
         .onAppear {
             if text.isEmpty { text = String(format: "%.3f", meters) }
         }

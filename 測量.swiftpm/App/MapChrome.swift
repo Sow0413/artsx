@@ -199,16 +199,13 @@ struct LocationPanel: View {
     var previewNote: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("現在地")
-                .font(SurveyType(13, .heavy))
-                .foregroundStyle(SurveyColor.muted)
+        VStack(alignment: .leading, spacing: 1) {
             if let position = reading.position, position.isPlottable {
                 Text("\(CoordinateText.latitude(position.latitudeDegrees))  \(CoordinateText.longitude(position.longitudeDegrees))")
-                    .font(SurveyType(20, .heavy, mono: true))
+                    .font(SurveyType(18, .heavy, mono: true))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))
                         .accessibilityIdentifier("height-ellipsoid")
                     if let height {
@@ -219,14 +216,14 @@ struct LocationPanel: View {
                     }
                     Text(accuracyText(position))
                 }
-                .font(SurveyType(16, .bold))
+                .font(SurveyType(14, .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 if let statureNotice {
                     Button(action: { onStature?() }) {
                         Text(statureNotice)
-                            .font(SurveyType(22, .heavy))
-                            .frame(maxWidth: .infinity, minHeight: OutdoorContrast.primaryPoints, alignment: .leading)
+                            .font(SurveyType(16, .heavy))
+                            .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                     .disabled(onStature == nil)
@@ -239,35 +236,31 @@ struct LocationPanel: View {
                 }
                 if let note {
                     Text(note)
-                        .font(SurveyType(13, .heavy))
+                        .font(SurveyType(12, .heavy))
                         .foregroundStyle(SurveyColor.blue)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-                Text("\(previewNote ?? height.map { CoordinateText.previewNote(zone: $0.zone) } ?? CoordinateText.previewNote)　\(CoordinateText.storageNote)")
-                    .font(SurveyType(12, .medium))
-                    .foregroundStyle(SurveyColor.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
                 if let warning = warningText {
                     Text(warning)
-                        .font(SurveyType(15, .bold))
+                        .font(SurveyType(13, .bold))
                         .foregroundStyle(SurveyColor.amber)
                 }
                 if let rawStatus {
                     Text(rawStatus)
-                        .font(SurveyType(22, .heavy))
+                        .font(SurveyType(16, .heavy))
                         .foregroundStyle(SurveyColor.amber)
                         .accessibilityIdentifier("raw-status")
                 }
                 recordButtons
             } else {
                 Text(emptyTitle)
-                    .font(SurveyType(22, .heavy))
+                    .font(SurveyType(16, .heavy))
                 Text(emptyDetail)
-                    .font(SurveyType(16, .semibold))
+                    .font(SurveyType(13, .semibold))
                     .foregroundStyle(SurveyColor.amber)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                 if let poleLine {
                     PoleHeightRow(line: poleLine, meters: poleMeters, onCommit: onPole)
                 }
@@ -278,12 +271,14 @@ struct LocationPanel: View {
             }
         }
         .foregroundStyle(SurveyColor.text)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .mapGlassPlate(corner: 14)
+        .mapGlassPlate(corner: 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("location-panel")
+        .accessibilityLabel("現在地")
+        .accessibilityHint(previewNote ?? height.map { CoordinateText.previewNote(zone: $0.zone) } ?? CoordinateText.previewNote)
     }
 
     @ViewBuilder
@@ -292,27 +287,27 @@ struct LocationPanel: View {
             HStack(spacing: 8) {
                 Button(action: { onRecord?() }) {
                     Text("記録")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .font(SurveyType(16, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
                         .background(SurveyColor.blue)
                         .foregroundStyle(SurveyColor.onAccent)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("map-record")
                 Button(action: { onGCP?() }) {
                     Text("GCP")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .font(SurveyType(16, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
                         .background(gcpEnabled ? SurveyColor.green : Color(white: 0.78))
                         .foregroundStyle(gcpEnabled ? SurveyColor.onAccent : Color(white: 0.42))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(!gcpEnabled)
                 .accessibilityIdentifier("basic-gcp")
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
     }
 
