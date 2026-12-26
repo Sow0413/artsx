@@ -117,7 +117,7 @@ struct SurveyMapView: UIViewRepresentable {
         private var drawingRevision = -1
         private var drawingShown = true
         private var drawingZoom = -1
-        private var mapZoom = 16.0
+        private var mapZoom = 16
         private var lastDrawingPaths: [GeographicPath] = []
         private var drawingBuffer: GeoBounds?
         private var drawingPixel = 0.0
