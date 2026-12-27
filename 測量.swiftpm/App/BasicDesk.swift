@@ -361,7 +361,9 @@ struct BasicDesk: View {
                     if let name2 = entry.name2, !name2.isEmpty {
                         Text(name2)
                             .font(SurveyType(14, .semibold))
+                            .accessibilityElement(children: .ignore)
                             .accessibilityIdentifier("book-name2-\(entry.name)")
+                            .accessibilityLabel(name2)
                     }
                     Text(SitePlaneText.line(
                         latitudeDegrees: entry.latitudeDegrees,

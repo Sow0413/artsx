@@ -207,6 +207,8 @@ struct PointListSection: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { store.selectPoint(r.point.name) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("point-row-\(r.point.name)")
                     .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
                     .listRowBackground(Color.clear)
                 }

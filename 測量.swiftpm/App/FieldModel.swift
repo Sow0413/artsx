@@ -2688,6 +2688,10 @@ final class FieldModel: ObservableObject {
 
     /// 検品した仮置きを、人が押したときだけ台帳へ入れる。
     func acceptStaged(_ observation: FieldObservation) {
+        var observation = observation
+        if observation.name2 == nil || observation.name2?.isEmpty == true {
+            observation.name2 = recordedDeviceName
+        }
         let work = workCatalog.works.first { $0.id == observation.workID }
         let kind = observation.workID == "boundary" ? "GCP" : (work?.shortTitle ?? observation.workID)
         remember(bookEntry(from: observation, kind: kind))

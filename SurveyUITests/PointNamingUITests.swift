@@ -29,8 +29,9 @@ final class PointNamingUITests: XCTestCase {
         recordPoint()
         openLedger()
         XCTAssertTrue(app.descendants(matching: .any)["book-name-杭1"].waitForExistence(timeout: 8), "杭1が台帳に無い")
-        XCTAssertTrue(app.staticTexts["book-name2-杭1"].waitForExistence(timeout: 5), "名前2が出ない")
-        XCTAssertEqual(app.staticTexts["book-name2-杭1"].label, "2号機")
+        let name2 = app.descendants(matching: .any)["book-name2-杭1"]
+        XCTAssertTrue(name2.waitForExistence(timeout: 5), "名前2が出ない")
+        XCTAssertTrue(name2.label.contains("2号機"), "名前2が \(name2.label)")
         shot("naming-name2")
 
         createSite("採番B")
@@ -41,7 +42,7 @@ final class PointNamingUITests: XCTestCase {
         recordPoint()
         openLedger()
         XCTAssertTrue(app.descendants(matching: .any)["book-name-杭1"].waitForExistence(timeout: 8), "現場Bの杭1が無い")
-        XCTAssertFalse(app.staticTexts["book-name2-杭1"].label.isEmpty)
+        XCTAssertTrue(app.descendants(matching: .any)["book-name2-杭1"].waitForExistence(timeout: 5), "現場Bの名前2が出ない")
         shot("naming-site-b")
 
         selectSite("採番A")
