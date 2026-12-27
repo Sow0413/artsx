@@ -103,7 +103,7 @@ struct PointDetailView: View {
         let _ = vm.track()
         Group {
         if let r = store.points.selectedRow {
-            Form {
+            VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("点名", value: r.point.name)
                 if let note = store.measuredNote(for: r.point.name) {
                     Text(note)
@@ -117,20 +117,24 @@ struct PointDetailView: View {
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
                 LabeledContent("観測の数", value: "\(r.observationCount)")
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
-                Section("割り振り") {
-                    LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
-                    Picker("子機", selection: $target) {
-                        Text("選ぶ").tag("")
-                        ForEach(store.assignment.roverList, id: \.self) { Text($0).tag($0) }
-                    }
-                    .font(.footnote)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { pointActions(r.point.name) }
-                        VStack(alignment: .leading, spacing: 6) { pointActions(r.point.name) }
-                    }
-                    if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(.red) }
+                Text("割り振り")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
+                Picker("子機", selection: $target) {
+                    Text("選ぶ").tag("")
+                    ForEach(store.assignment.roverList, id: \.self) { Text($0).tag($0) }
                 }
+                .pickerStyle(.menu)
+                .font(.footnote)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { pointActions(r.point.name) }
+                    VStack(alignment: .leading, spacing: 6) { pointActions(r.point.name) }
+                }
+                if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(.red) }
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .navigationTitle(r.point.name)
         } else { Text("点を選んでください") }
         }

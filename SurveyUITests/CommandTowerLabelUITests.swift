@@ -25,18 +25,28 @@ final class CommandTowerLabelUITests: XCTestCase {
         let note = app.descendants(matching: .any)["measured-label-detail"]
         XCTAssertTrue(note.waitForExistence(timeout: 8), "測った名前が出ない")
         XCTAssertTrue(note.label.contains("測った名前 K6（2号機）"), "補助表示が \(note.label)")
-        let sidebarNote = app.descendants(matching: .any)["measured-label-P1"]
+        let sidebarNote = app.staticTexts["measured-label-P1"]
         XCTAssertTrue(sidebarNote.waitForExistence(timeout: 5), "左の列に測った名前が出ない")
         XCTAssertTrue(sidebarNote.label.contains("測った名前 K6（2号機）"), "左の補助表示が \(sidebarNote.label)")
         shot(app, "tower-label-p1")
 
         let plain = app.descendants(matching: .any)["point-row-P2"]
         XCTAssertTrue(plain.waitForExistence(timeout: 5), "P2 の行が無い")
+        reveal(plain, in: sidebar)
         plain.tap()
-        XCTAssertTrue(app.staticTexts["P2"].waitForExistence(timeout: 5), "ラベルの無い点の点名が出ない")
-        XCTAssertFalse(app.descendants(matching: .any)["measured-label-detail"].waitForExistence(timeout: 2), "ラベルの無い点に補助表示が出た")
-        XCTAssertFalse(app.descendants(matching: .any)["measured-label-P2"].exists, "ラベルの無い点の左の列に補助表示が出た")
+        let detail = app.descendants(matching: .any)["advance-detail"]
+        XCTAssertTrue(detail.staticTexts["P2"].waitForExistence(timeout: 5), "ラベルの無い点の点名が出ない")
+        XCTAssertFalse(detail.descendants(matching: .any)["measured-label-detail"].waitForExistence(timeout: 2), "ラベルの無い点に補助表示が出た")
+        XCTAssertFalse(app.staticTexts["measured-label-P2"].exists, "ラベルの無い点の左の列に補助表示が出た")
         shot(app, "tower-label-p2")
+    }
+
+    private func reveal(_ element: XCUIElement, in sidebar: XCUIElement) {
+        for _ in 0..<4 {
+            if element.exists && element.isHittable { return }
+            sidebar.swipeUp()
+        }
+        XCTAssertTrue(element.isHittable, "P2 の行が押せる位置に来ない")
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
