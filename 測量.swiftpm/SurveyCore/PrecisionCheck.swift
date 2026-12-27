@@ -18,7 +18,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
     public var kbmFirstAt: Date?
     public var kbmSecondN: Double?
     public var kbmSecondAt: Date?
-    /// ポール高を人が入れたか。古い記録で欄が無いときは、ポール高があれば入れたものとする。
+    /// ポール高を人が入れたか。古い記録で欄が無いときは、入れていないものとする。
     public var heightConfirmed: Bool
 
     public init(
@@ -77,11 +77,15 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         kbmFirstAt = try container.decodeIfPresent(Date.self, forKey: .kbmFirstAt)
         kbmSecondN = try container.decodeIfPresent(Double.self, forKey: .kbmSecondN)
         kbmSecondAt = try container.decodeIfPresent(Date.self, forKey: .kbmSecondAt)
-        if let confirmed = try container.decodeIfPresent(Bool.self, forKey: .heightConfirmed) {
-            heightConfirmed = confirmed
-        } else {
-            heightConfirmed = poleMeters > 0
-        }
+        heightConfirmed = try container.decodeIfPresent(Bool.self, forKey: .heightConfirmed) ?? false
+    }
+
+    /// ポール高を人が入れたときだけ、確認印を立てる。他の項目の保存では呼ばない。
+    public mutating func confirmEnteredPole(_ meters: Double) {
+        guard meters.isFinite, meters > 0, meters <= 10 else { return }
+        poleMeters = meters
+        antennaMethod = "pole"
+        heightConfirmed = true
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -97,6 +101,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
             guard let laserMeters else { return nil }
             return AntennaHeight.lowerLaserHousingMeters + laserMeters
         }
+        // 初期値の 2 m は、人が入れるまで引かない。
+        guard heightConfirmed, poleMeters.isFinite, poleMeters > 0 else { return nil }
         return poleMeters
     }
 

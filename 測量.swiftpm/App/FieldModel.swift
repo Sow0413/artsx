@@ -2944,11 +2944,9 @@ final class FieldModel: ObservableObject {
     }
 
     func aimBasic(_ entry: CoordinateBookEntry) {
-        var horizontal = entry
-        horizontal.ellipsoidalHeightMeters = nil
-        basicTarget = horizontal
+        basicTarget = entry
         stakePlane = nil
-        captureMessage = "\(entry.name) へ測設します。高さは未確認。"
+        captureMessage = "\(entry.name) へ測設します。"
         tab = .map
         followCad()
         refreshPrecisionGate()
@@ -3379,7 +3377,9 @@ final class FieldModel: ObservableObject {
             to: target,
             zone: drawing.zone,
             targetEasting: plane?.easting,
-            targetNorthing: plane?.northing
+            targetNorthing: plane?.northing,
+            currentOrthometric: currentOrthometric(delivered),
+            designOrthometric: designOrthometric(target)
         )
     }
 
@@ -3503,9 +3503,15 @@ final class FieldModel: ObservableObject {
               let guide = stakeGuide(from: position, to: target) else {
             return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
         }
+        let delivered = deliveredPosition(position)
         let height = CoordinateText.cutFill(
-            current: deliveredPosition(position).ellipsoidalHeightMeters,
-            design: target.orthometricHeightMeters ?? target.ellipsoidalHeightMeters
+            current: CoordinateText.stakeoutDifference(
+                currentEllipsoidal: delivered.ellipsoidalHeightMeters,
+                currentOrthometric: currentOrthometric(delivered),
+                designEllipsoidal: target.ellipsoidalHeightMeters,
+                designOrthometric: designOrthometric(target)
+            ),
+            design: 0
         ) ?? "高さは未確認"
         let close = closeReadout(for: position, guide: guide)
         let north = Self.offsetText(guide.northMeters, positive: "北", negative: "南")
@@ -3568,10 +3574,44 @@ final class FieldModel: ObservableObject {
         )
     }
 
-    /// 設計の楕円体高があるときだけ。ジオイドは作らない。
+    /// 標高どうし、または楕円体高どうし。基準がそろわないときは高さは未確認。
     var stakeoutCutFill: String? {
         guard let target = basicTarget, let position = navigationReading.position else { return nil }
-        return CoordinateText.cutFill(current: position.ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
+        let delivered = deliveredPosition(position)
+        return CoordinateText.cutFill(
+            current: CoordinateText.stakeoutDifference(
+                currentEllipsoidal: delivered.ellipsoidalHeightMeters,
+                currentOrthometric: currentOrthometric(delivered),
+                designEllipsoidal: target.ellipsoidalHeightMeters,
+                designOrthometric: designOrthometric(target)
+            ),
+            design: 0
+        ) ?? "高さは未確認"
+    }
+
+    /// KBM があればその標高。無ければ、ジオイドか現場合わせで出せる高さ。
+    private func currentOrthometric(_ delivered: GeodeticPosition) -> Double? {
+        if let separation = deliverySetup.acceptedKBM,
+           let ellipsoidal = delivered.ellipsoidalHeightMeters,
+           ellipsoidal.isFinite {
+            return ellipsoidal - separation
+        }
+        return WorldCrsRegistry.siteHeight(
+            zone: drawing.zone,
+            latitude: delivered.latitudeDegrees,
+            longitude: delivered.longitudeDegrees,
+            ellipsoidal: delivered.ellipsoidalHeightMeters
+        )?.meters
+    }
+
+    private func designOrthometric(_ target: CoordinateBookEntry) -> Double? {
+        if let stored = target.orthometricHeightMeters, stored.isFinite { return stored }
+        return WorldCrsRegistry.siteHeight(
+            zone: drawing.zone,
+            latitude: target.latitudeDegrees,
+            longitude: target.longitudeDegrees,
+            ellipsoidal: target.ellipsoidalHeightMeters
+        )?.meters
     }
 
     private static func horizontalText(_ meters: Double) -> String {
@@ -4853,10 +4893,8 @@ final class FieldModel: ObservableObject {
     }
 
     func confirmPoleHeight(_ meters: Double) {
-        guard meters.isFinite, meters > 0, meters <= 10 else { return }
-        instrument.poleMeters = meters
-        instrument.antennaMethod = "pole"
-        instrument.heightConfirmed = true
+        instrument.confirmEnteredPole(meters)
+        guard instrument.heightConfirmed, instrument.poleMeters == meters else { return }
         if let name = drawing.project?.name {
             try? ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
         }
@@ -4906,7 +4944,7 @@ final class FieldModel: ObservableObject {
         instrumentMessage = "\(receiverModel.name) に下レーザーはありません。ポール高に替えました。"
     }
 
-    func saveInstrument() {
+    func saveInstrument(poleEdited: Bool = false) {
         guard let name = drawing.project?.name else {
             instrumentMessage = "先に現場を作ってください。"
             return
@@ -4921,7 +4959,9 @@ final class FieldModel: ObservableObject {
             instrument.cameraY = CameraOffset.spcPlus15ProMax.y
             instrument.cameraZ = CameraOffset.spcPlus15ProMax.z
         }
-        if instrument.poleMeters > 0 { instrument.heightConfirmed = true }
+        if poleEdited {
+            instrument.confirmEnteredPole(instrument.poleMeters)
+        }
         do {
             try ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
             let kbm = KBMCorrection.accepted(

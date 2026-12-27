@@ -57,7 +57,7 @@ final class InstrumentDeliveryTests: XCTestCase {
     func testKBMAppliesOnlyWhenAcceptedAndCanBeCleared() {
         let first = Date(timeIntervalSince1970: 10)
         let second = Date(timeIntervalSince1970: 40)
-        var instrument = SiteInstrument(poleMeters: 2)
+        var instrument = SiteInstrument(poleMeters: 2, heightConfirmed: true)
         instrument.kbmFirstN = 0.40
         instrument.kbmFirstAt = first
         instrument.kbmSecondN = 0.42

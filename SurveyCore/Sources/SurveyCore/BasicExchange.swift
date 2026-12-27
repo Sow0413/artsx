@@ -41,6 +41,7 @@ public enum CoordinateExchange {
                 latitudeDegrees: geo.latitudeDegrees,
                 longitudeDegrees: geo.longitudeDegrees,
                 ellipsoidalHeightMeters: Double(field("楕円体高")),
+                orthometricHeightMeters: Double(field("標高")),
                 horizontalAccuracyMeters: Double(field("水平精度m")) ?? 0,
                 verticalAccuracyMeters: Double(field("高さ精度m")),
                 satelliteCount: nil,
@@ -252,11 +253,16 @@ public enum BasicStakeout {
         to target: CoordinateBookEntry,
         zone: Int,
         targetEasting: Double? = nil,
-        targetNorthing: Double? = nil
+        targetNorthing: Double? = nil,
+        currentOrthometric: Double? = nil,
+        designOrthometric: Double? = nil
     ) -> BasicStakeoutGuide? {
-        let height = position.ellipsoidalHeightMeters.flatMap { current in
-            target.ellipsoidalHeightMeters.map { current - $0 }
-        }
+        let height = CoordinateText.stakeoutDifference(
+            currentEllipsoidal: position.ellipsoidalHeightMeters,
+            currentOrthometric: currentOrthometric,
+            designEllipsoidal: target.ellipsoidalHeightMeters,
+            designOrthometric: designOrthometric ?? target.orthometricHeightMeters
+        )
         if let targetEasting, let targetNorthing, targetEasting.isFinite, targetNorthing.isFinite,
            let here = PlaneRectangular.forward(
             latitudeDegrees: position.latitudeDegrees,

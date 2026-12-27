@@ -13,6 +13,7 @@ struct InstrumentSetupForm: View {
     @State private var version = ""
     @State private var dateText = ""
     @State private var poleText = "2.000"
+    @State private var poleShown = "2.000"
     @State private var laserText = ""
     @State private var customX = ""
     @State private var customY = ""
@@ -162,8 +163,9 @@ struct InstrumentSetupForm: View {
         DeskTile(title: "この設定を残す", systemImage: "checkmark.circle", identifier: "setup-save", prominent: true) {
             antennaFocused = false
             KeyboardDismiss.resign()
+            let poleEdited = poleText != poleShown
             applyFields()
-            field.saveInstrument()
+            field.saveInstrument(poleEdited: poleEdited)
         }
         if let message = field.instrumentMessage {
             Text(message)
@@ -191,6 +193,7 @@ struct InstrumentSetupForm: View {
             version = field.instrument.kbmVersion
             dateText = field.instrument.kbmDate
             poleText = String(format: "%.3f", field.instrument.poleMeters)
+            poleShown = poleText
             if let laser = field.instrument.laserMeters { laserText = String(format: "%.3f", laser) }
             customX = String(field.instrument.cameraX)
             customY = String(field.instrument.cameraY)

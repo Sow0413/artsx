@@ -45,6 +45,24 @@ public enum CoordinateText {
         return orthometricHeight(height.meters)
     }
 
+    /// 切り盛りは、標高どうしか楕円体高どうしだけ。基準がそろわないときは nil。
+    public static func stakeoutDifference(
+        currentEllipsoidal: Double?,
+        currentOrthometric: Double?,
+        designEllipsoidal: Double?,
+        designOrthometric: Double?
+    ) -> Double? {
+        if let currentOrthometric, let designOrthometric,
+           currentOrthometric.isFinite, designOrthometric.isFinite {
+            return currentOrthometric - designOrthometric
+        }
+        if let currentEllipsoidal, let designEllipsoidal,
+           currentEllipsoidal.isFinite, designEllipsoidal.isFinite {
+            return currentEllipsoidal - designEllipsoidal
+        }
+        return nil
+    }
+
     /// 設計高より高ければ切り、低ければ盛り。同じ高さの種類どうしだけ。
     public static func cutFill(current: Double?, design: Double?) -> String? {
         guard let current, let design, current.isFinite, design.isFinite else { return nil }
