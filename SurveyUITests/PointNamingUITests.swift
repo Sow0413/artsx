@@ -21,7 +21,8 @@ final class PointNamingUITests: XCTestCase {
         createSite("採番A")
         setPrefix("杭")
         setDeviceName("2号機")
-        XCTAssertTrue(app.staticTexts["next-point-name"].waitForExistence(timeout: 5))
+        openSite()
+        XCTAssertTrue(app.staticTexts["next-point-name"].waitForExistence(timeout: 5), "次の点名が出ない")
         XCTAssertEqual(app.staticTexts["next-point-name"].label, "次の点名は 杭1")
         shot("naming-prefix-a")
 
@@ -34,6 +35,8 @@ final class PointNamingUITests: XCTestCase {
 
         createSite("採番B")
         setPrefix("杭")
+        openSite()
+        XCTAssertTrue(app.staticTexts["next-point-name"].waitForExistence(timeout: 5), "現場Bの次の点名が出ない")
         XCTAssertEqual(app.staticTexts["next-point-name"].label, "次の点名は 杭1")
         recordPoint()
         openLedger()
@@ -65,8 +68,10 @@ final class PointNamingUITests: XCTestCase {
         let measure = app.buttons["tab-measure"]
         XCTAssertTrue(measure.waitForExistence(timeout: 8))
         measure.tap()
+        if app.buttons["data-back"].exists { app.buttons["data-back"].tap() }
         let ledger = app.buttons["open-ledger"]
-        if ledger.waitForExistence(timeout: 4) { ledger.tap() }
+        XCTAssertTrue(ledger.waitForExistence(timeout: 5), "データ管理が無い")
+        ledger.tap()
     }
 
     private func setPrefix(_ prefix: String) {
@@ -145,9 +150,13 @@ final class PointNamingUITests: XCTestCase {
     }
 
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("survey-ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? screenshot.pngRepresentation.write(to: directory.appendingPathComponent("\(name).png"))
     }
 }
