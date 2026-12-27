@@ -220,7 +220,7 @@ struct PointListSection: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 22)
-            .frame(height: 56)
+            .frame(height: 96)
         }
     }
 }

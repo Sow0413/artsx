@@ -105,6 +105,7 @@ struct PointDetailView: View {
         if let r = store.points.selectedRow {
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("点名", value: r.point.name)
+                    .accessibilityIdentifier("point-detail-name")
                 if let note = store.measuredNote(for: r.point.name) {
                     Text(note)
                         .font(.footnote)

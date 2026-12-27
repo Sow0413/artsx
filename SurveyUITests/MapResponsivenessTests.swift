@@ -218,7 +218,10 @@ final class MapResponsivenessTests: XCTestCase {
         map.tap()
         let cut = app.staticTexts["stakeout-cutfill"]
         XCTAssertTrue(cut.waitForExistence(timeout: 8), "盛り切りが無い")
-        XCTAssertTrue(cut.label.contains("盛り") || cut.label.contains("切り"))
+        XCTAssertTrue(cut.label.contains("高さは未確認"), "ポール高が無いのに切り盛りが出た。今は \(cut.label)")
+        confirmPoleHeight("1.500")
+        XCTAssertTrue(cut.waitForExistence(timeout: 8), "ポール高を入れたあと盛り切りが無い")
+        XCTAssertTrue(cut.label.contains("盛り") || cut.label.contains("切り"), "切り盛りが \(cut.label)")
         shot("62-stake-height")
     }
 
@@ -246,6 +249,7 @@ final class MapResponsivenessTests: XCTestCase {
         replace(app.textFields["stakeout-height"], with: "45.5")
         tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
         app.buttons["tab-map"].tap()
+        confirmPoleHeight("1.500")
         let forward = app.staticTexts["precision-forward"]
         XCTAssertTrue(forward.waitForExistence(timeout: 8), "精密の前が出ない")
         let right = app.staticTexts["precision-right"]
@@ -301,6 +305,20 @@ final class MapResponsivenessTests: XCTestCase {
         replace(app.textFields["stakeout-height"], with: height)
         tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
         app.buttons["tab-map"].tap()
+        confirmPoleHeight("1.500")
+    }
+
+    /// 測設の切り盛りは、ポール高を入れてから見る。
+    private func confirmPoleHeight(_ meters: String) {
+        let field = app.textFields["pole-height-inline"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
+        replace(field, with: meters)
+        let apply = app.buttons["pole-height-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
+        apply.tap()
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
     }
 
     private func centimeters(in label: String) -> Int {

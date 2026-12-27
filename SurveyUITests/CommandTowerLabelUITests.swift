@@ -35,7 +35,9 @@ final class CommandTowerLabelUITests: XCTestCase {
         reveal(plain, in: sidebar)
         plain.tap()
         let detail = app.descendants(matching: .any)["advance-detail"]
-        XCTAssertTrue(detail.staticTexts["P2"].waitForExistence(timeout: 5), "ラベルの無い点の点名が出ない")
+        let detailName = detail.descendants(matching: .any)["point-detail-name"]
+        XCTAssertTrue(detailName.waitForExistence(timeout: 5), "ラベルの無い点の点名が出ない")
+        XCTAssertTrue(detailName.label.contains("P2"), "詳しい所の点名が \(detailName.label)")
         XCTAssertFalse(detail.descendants(matching: .any)["measured-label-detail"].waitForExistence(timeout: 2), "ラベルの無い点に補助表示が出た")
         XCTAssertFalse(app.staticTexts["measured-label-P2"].exists, "ラベルの無い点の左の列に補助表示が出た")
         shot(app, "tower-label-p2")
