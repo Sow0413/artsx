@@ -89,6 +89,7 @@ def status():
         rel = v["relationships"].get("build", {}).get("data")
         print("version", v["id"], a.get("versionString"), a.get("appStoreState"), a.get("appVersionState"),
               "build", builds.get(rel["id"]) if rel else None)
+        print("   release", a.get("releaseType"), "earliest", a.get("earliestReleaseDate"))
     subs = soft("GET", f"/v1/reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=10")
     for s in subs["data"]:
         a = s["attributes"]
