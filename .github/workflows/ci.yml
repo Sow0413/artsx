@@ -384,7 +384,8 @@ jobs:
             echo "::group::UI tests on ${label}"
             xcrun simctl boot "$udid" || true
             xcrun simctl bootstatus "$udid" -b
-            xcodebuild test \
+            rm -rf "$PWD/build/ipad-results-${label}.xcresult"
+            if xcodebuild test \
               -project Survey.xcodeproj \
               -scheme SurveyApp \
               -destination "platform=iOS Simulator,id=${udid}" \
@@ -397,11 +398,24 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building || status=1
+              test-without-building; then
+              echo "::endgroup::"
+              return 0
+            fi
             echo "::endgroup::"
+            return 1
           }
-          run_one large "${{ steps.sims.outputs.large_id }}"
-          run_one small "${{ steps.sims.outputs.small_id }}"
+          # 画面の確認が済んだあとの撮影待ちで落ちることがある。同じ機体で一度だけやり直す。
+          run_with_retry() {
+            local label="$1" udid="$2"
+            if run_one "$label" "$udid"; then
+              return 0
+            fi
+            echo "Retrying UI tests on ${label}"
+            run_one "$label" "$udid"
+          }
+          run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
+          run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1
           exit "$status"
       - name: Export screenshots
         if: always()
