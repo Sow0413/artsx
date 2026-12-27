@@ -217,6 +217,7 @@ public struct MarksPreviewCanvas: View {
             .background(.ultraThinMaterial, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("point-mark-\(name)")
+            .onTapGesture { store.selectPoint(name) }
         case .control(let name):
             HStack(spacing: 2) {
                 Text("▲")

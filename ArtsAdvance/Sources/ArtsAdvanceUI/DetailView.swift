@@ -108,7 +108,9 @@ struct PointDetailView: View {
                 if let note = store.measuredNote(for: r.point.name) {
                     Text(note)
                         .font(.footnote)
+                        .accessibilityElement(children: .ignore)
                         .accessibilityIdentifier("measured-label-detail")
+                        .accessibilityLabel(note)
                 }
                 LabeledContent("X（北）", value: r.point.northing.map { String(format: "%.3f", $0) } ?? "—")
                 LabeledContent("Y（東）", value: r.point.easting.map { String(format: "%.3f", $0) } ?? "—")
