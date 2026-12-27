@@ -160,6 +160,16 @@ def subs():
             print("after", sub["attributes"].get("productId"), sub["attributes"].get("state"))
 
 
+def manual():
+    aid = app_id()
+    v = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=1")["data"][0]
+    print("before", v["attributes"].get("appStoreState"), v["attributes"].get("releaseType"))
+    code, j = call("PATCH", f"/v1/appStoreVersions/{v['id']}",
+                   {"data": {"type": "appStoreVersions", "id": v["id"], "attributes": {"releaseType": "MANUAL"}}})
+    print("set MANUAL", code, json.dumps(j.get("errors", ""), ensure_ascii=False)[:800])
+    status()
+
+
 def urls():
     aid = app_id()
     vs = must("GET", f"/v1/apps/{aid}/appStoreVersions?filter[platform]=IOS&limit=1")
@@ -256,6 +266,8 @@ def submit(build_number: str, notes_file: str):
 if __name__ == "__main__":
     if sys.argv[1] == "status":
         status()
+    elif sys.argv[1] == "manual":
+        manual()
     elif sys.argv[1] == "subs":
         subs()
     elif sys.argv[1] == "urls":
