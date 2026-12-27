@@ -50,7 +50,8 @@ public enum CoordinateExchange {
                 source: field("出典").nilIfEmpty,
                 solution: solution(field("解")),
                 receiverLabel: field("機器").nilIfEmpty,
-                satelliteNote: field("衛星").nilIfEmpty
+                satelliteNote: field("衛星").nilIfEmpty,
+                name2: field("名前2").nilIfEmpty
             )
         }
     }
@@ -130,10 +131,16 @@ public struct BasicBackup: Codable, Equatable, Sendable {
     public struct Item: Codable, Equatable, Sendable {
         public var project: SurveyProject
         public var points: [CoordinateBookEntry]
+        /// この現場の接頭辞。古いバックアップには無い。
+        public var prefix: String?
+        /// 接頭辞ごとの使用済み最大番号。古いバックアップには無い。
+        public var sequence: [String: Int]?
 
-        public init(project: SurveyProject, points: [CoordinateBookEntry]) {
+        public init(project: SurveyProject, points: [CoordinateBookEntry], prefix: String? = nil, sequence: [String: Int]? = nil) {
             self.project = project
             self.points = points
+            self.prefix = prefix
+            self.sequence = sequence
         }
     }
 
@@ -143,9 +150,18 @@ public struct BasicBackup: Codable, Equatable, Sendable {
     }
 
     public static func capture(at root: URL) -> BasicBackup {
+        let site = root.deletingLastPathComponent()
+        let prefixes = PointPrefixStore.load(from: site)
+        let sequences = PointSequenceStore.load(from: site)
         let projects = (try? ProjectStore.list(at: root)) ?? []
         let items = projects.map { project in
-            Item(project: project, points: ProjectStore.coordinateBookEntries(projectName: project.name, at: root))
+            let stored = prefixes.prefix(project: project.name, record: nil)
+            return Item(
+                project: project,
+                points: ProjectStore.coordinateBookEntries(projectName: project.name, at: root),
+                prefix: stored.isEmpty ? nil : stored,
+                sequence: sequences.highWater[project.name]
+            )
         }
         return BasicBackup(projects: items)
     }
@@ -167,6 +183,9 @@ public struct BasicBackup: Codable, Equatable, Sendable {
     public func restore(at root: URL) throws -> Int {
         guard format == Self.format else { throw ProjectStoreError.unreadable }
         var count = 0
+        let site = root.deletingLastPathComponent()
+        var prefixes = PointPrefixStore.load(from: site)
+        var sequences = PointSequenceStore.load(from: site)
         for item in projects {
             if (try? ProjectStore.projectDirectory(item.project.name, at: root)) == nil {
                 _ = try ProjectStore.create(name: item.project.name, at: root, now: item.project.createdAt)
@@ -175,8 +194,23 @@ public struct BasicBackup: Codable, Equatable, Sendable {
             if !item.points.isEmpty {
                 try ProjectStore.saveCoordinates(item.points, projectName: item.project.name, at: root)
             }
+            if let prefix = item.prefix, let clean = PointNamer.normalizePrefix(prefix) {
+                prefixes.setPrefix(clean, project: item.project.name, record: nil)
+            }
+            if let sequence = item.sequence {
+                var siteSequence = sequences.highWater[item.project.name] ?? [:]
+                for (prefix, number) in sequence {
+                    siteSequence[prefix] = max(siteSequence[prefix] ?? 0, number)
+                }
+                sequences.highWater[item.project.name] = siteSequence
+            } else {
+                let prefix = item.prefix ?? PointNamer.defaultPrefix
+                sequences.note(project: item.project.name, prefix: prefix, names: item.points.map(\.name))
+            }
             count += item.points.count
         }
+        try? prefixes.save(to: site)
+        try? sequences.save(to: site)
         return count
     }
 }

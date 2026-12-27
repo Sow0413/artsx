@@ -112,6 +112,10 @@ public struct CommonObservation: Equatable, Sendable {
     /// 観測の記録を始めた・終えた時刻（任意）。両方あれば秒はこの2つから出す。
     public var startedAt: Date?
     public var endedAt: Date?
+    /// 測った点名。空なら送らない。
+    public var measuredName: String?
+    /// 測った端末の名前。空なら送らない。
+    public var name2: String?
 
     /// 秒：開始と終了が両方あればその差（秒に切った時刻どうし。終了が前なら nil）、無ければ durationS。
     public var effectiveDurationS: Double? {
@@ -137,6 +141,7 @@ public struct CommonObservation: Equatable, Sendable {
         self.assignmentID = nil; self.assignVersion = nil; self.packSHA256 = nil; self.deviceVerdict = nil
         self.startedAt = nil; self.endedAt = nil
         self.h = nil
+        self.measuredName = nil; self.name2 = nil
     }
     public static func == (a: Self, b: Self) -> Bool { NSDictionary(dictionary: a.toJSON()).isEqual(to: b.toJSON()) }
 
@@ -167,7 +172,61 @@ public struct CommonObservation: Equatable, Sendable {
         if let d = deviceVerdict { j["device_verdict"] = ["stage": "provisional", "pass": d.pass, "reasons": d.reasons] }
         var rcv: [String: Any] = [:]; if let receiverModel { rcv["model"] = receiverModel }; if let profileVersion { rcv["profile_version"] = profileVersion }
         if !rcv.isEmpty { j["receiver"] = rcv }
+        if let label = ObservationLabel.json(name: measuredName, name2: name2) { j["label"] = label }
         return j
+    }
+}
+
+/// 観測に付ける点名と端末名。artsx-label/1。
+public enum ObservationLabel {
+    public static let schema = "artsx-label/1"
+    public static let limit = 64
+
+    public static func clean(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= limit else { return nil }
+        guard trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else { return nil }
+        return trimmed
+    }
+
+    public static func json(name: String?, name2: String?) -> [String: Any]? {
+        let cleanedName = clean(name)
+        let cleanedDevice = clean(name2)
+        guard cleanedName != nil || cleanedDevice != nil else { return nil }
+        var label: [String: Any] = ["schema": schema]
+        if let cleanedName { label["name"] = cleanedName }
+        if let cleanedDevice { label["name2"] = cleanedDevice }
+        return label
+    }
+}
+
+/// サーバが返す、最後に測った名前。欄が無い・null なら nil。
+public struct MeasuredLabel: Equatable, Sendable {
+    public var name: String?
+    public var name2: String?
+
+    public init(name: String? = nil, name2: String? = nil) {
+        self.name = name
+        self.name2 = name2
+    }
+
+    public static func parse(_ any: Any?) -> MeasuredLabel? {
+        guard let dict = any as? [String: Any] else { return nil }
+        let name = ObservationLabel.clean(dict["name"] as? String)
+        let name2 = ObservationLabel.clean(dict["name2"] as? String)
+        guard name != nil || name2 != nil else { return nil }
+        return MeasuredLabel(name: name, name2: name2)
+    }
+
+    /// 「測った名前 K6（2号機）」。名前が無ければ nil。
+    public var note: String? {
+        switch (name, name2) {
+        case let (name?, device?): return "測った名前 \(name)（\(device)）"
+        case let (name?, nil): return "測った名前 \(name)"
+        case let (nil, device?): return "測った名前 （\(device)）"
+        case (nil, nil): return nil
+        }
     }
 }
 
@@ -522,6 +581,19 @@ public final class ChildQAState: @unchecked Sendable {
 /// 司令塔（iPad）が見る点の状態と子機の健康。
 public struct PointStateRow: Equatable, Sendable {
     public let pid: String, state: String, rover: String?, attempt: Int, lastVerdict: String?, lastReasons: [String]
+    public let lastLabel: MeasuredLabel?
+    public let name: String?
+
+    public init(pid: String, state: String, rover: String?, attempt: Int, lastVerdict: String?, lastReasons: [String], lastLabel: MeasuredLabel? = nil, name: String? = nil) {
+        self.pid = pid
+        self.state = state
+        self.rover = rover
+        self.attempt = attempt
+        self.lastVerdict = lastVerdict
+        self.lastReasons = lastReasons
+        self.lastLabel = lastLabel
+        self.name = name
+    }
 }
 public struct RoverHealthRow: Equatable, Sendable { public let rover: String, health: String }
 
@@ -542,7 +614,9 @@ extension Commander {
         let ps = (j["points"] as? [[String: Any]] ?? []).compactMap { p -> PointStateRow? in
             guard let pid = p["pid"] as? String else { return nil }
             return PointStateRow(pid: pid, state: p["state"] as? String ?? "", rover: p["rover_no"] as? String, attempt: (p["attempt"] as? NSNumber)?.intValue ?? 0,
-                                 lastVerdict: p["last_verdict"] as? String, lastReasons: p["last_reasons"] as? [String] ?? [])
+                                 lastVerdict: p["last_verdict"] as? String, lastReasons: p["last_reasons"] as? [String] ?? [],
+                                 lastLabel: MeasuredLabel.parse(p["last_label"]),
+                                 name: p["name"] as? String)
         }
         let rs = (j["rovers"] as? [[String: Any]] ?? []).compactMap { r -> RoverHealthRow? in
             guard let no = r["rover_no"] as? String else { return nil }; return RoverHealthRow(rover: no, health: r["health"] as? String ?? "")

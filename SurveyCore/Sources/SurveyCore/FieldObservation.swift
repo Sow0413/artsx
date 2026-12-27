@@ -20,6 +20,8 @@ public struct FieldObservation: Codable, Equatable, Sendable, Identifiable {
     public var fixDurationSeconds: TimeInterval?
     /// その点の観測状況。古い記録には無い。
     public var condition: ObservationCondition?
+    /// 測った端末の名前。記録した時点の値。古い記録は nil。
+    public var name2: String?
 
     public init(
         id: UUID = UUID(),
@@ -32,7 +34,8 @@ public struct FieldObservation: Codable, Equatable, Sendable, Identifiable {
         closureAdjustment: ClosureAdjustment? = nil,
         needsResurvey: Bool = false,
         fixDurationSeconds: TimeInterval? = nil,
-        condition: ObservationCondition? = nil
+        condition: ObservationCondition? = nil,
+        name2: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -45,10 +48,11 @@ public struct FieldObservation: Codable, Equatable, Sendable, Identifiable {
         self.needsResurvey = needsResurvey
         self.fixDurationSeconds = fixDurationSeconds
         self.condition = condition
+        self.name2 = name2
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, workID, captured, adopted, corrected, appliedCorrectionID, closureAdjustment, needsResurvey, fixDurationSeconds, condition
+        case id, name, workID, captured, adopted, corrected, appliedCorrectionID, closureAdjustment, needsResurvey, fixDurationSeconds, condition, name2
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +68,7 @@ public struct FieldObservation: Codable, Equatable, Sendable, Identifiable {
         needsResurvey = try container.decodeIfPresent(Bool.self, forKey: .needsResurvey) ?? false
         fixDurationSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .fixDurationSeconds)
         condition = try container.decodeIfPresent(ObservationCondition.self, forKey: .condition)
+        name2 = try container.decodeIfPresent(String.self, forKey: .name2)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -79,6 +84,7 @@ public struct FieldObservation: Codable, Equatable, Sendable, Identifiable {
         try container.encode(needsResurvey, forKey: .needsResurvey)
         try container.encodeIfPresent(fixDurationSeconds, forKey: .fixDurationSeconds)
         try container.encodeIfPresent(condition, forKey: .condition)
+        try container.encodeIfPresent(name2, forKey: .name2)
     }
 
     public var horizontalAccuracyAtCapture: Double { captured.horizontalAccuracyMeters }

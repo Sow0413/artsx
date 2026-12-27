@@ -143,7 +143,8 @@ public enum CoordinateBookIndex {
             correctionSource: condition?.correctionSource ?? observation.captured.correctionSource,
             epochCount: condition?.epochCount,
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
-            satelliteNote: condition?.satelliteNote
+            satelliteNote: condition?.satelliteNote,
+            name2: observation.name2
         )
     }
 }
@@ -203,7 +204,7 @@ public enum CoordinateDelivery {
     }
 
     public static func csv(_ entries: [CoordinateBookEntry], zone: Int) -> String {
-        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別"]
+        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,名前2"]
         for entry in entries {
             lines.append(csvRow(entry, zone: zone))
         }
@@ -388,7 +389,8 @@ public enum CoordinateDelivery {
             epochs,
             entry.receiverLabel ?? "",
             Self.heightFields(entry, zone: zone).orthometricLabel,
-            Self.heightFields(entry, zone: zone).kind
+            Self.heightFields(entry, zone: zone).kind,
+            entry.name2 ?? ""
         ]
         return columns.joined(separator: ",")
     }

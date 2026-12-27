@@ -105,6 +105,11 @@ struct PointDetailView: View {
         if let r = store.points.selectedRow {
             Form {
                 LabeledContent("点名", value: r.point.name)
+                if let note = store.measuredNote(for: r.point.name) {
+                    Text(note)
+                        .font(.footnote)
+                        .accessibilityIdentifier("measured-label-detail")
+                }
                 LabeledContent("X（北）", value: r.point.northing.map { String(format: "%.3f", $0) } ?? "—")
                 LabeledContent("Y（東）", value: r.point.easting.map { String(format: "%.3f", $0) } ?? "—")
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")

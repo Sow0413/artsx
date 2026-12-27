@@ -42,6 +42,8 @@ public final class AdvanceStore {
     public private(set) var lastBoardOK: Date?
     /// ボードを取りに行った回数（試験・画面の点検用）。
     public private(set) var boardFetches = 0
+    /// 計画点の pid ごとの、最後に測った名前。照合には使わない。
+    public private(set) var lastLabels: [String: MeasuredLabel] = [:]
     public private(set) var detail: DetailTarget = .reviewQueue
     public private(set) var selectedRover: String?
     /// 接続状況一覧の絞り込み。
@@ -148,6 +150,7 @@ public final class AdvanceStore {
                 let b = tracker.ingest(j, now: clock.now())
                 do { try await commander.followSiteCRS(b.crs); siteCRSError = nil } catch { siteCRSError = advanceMessage(error) }   // 次のボードでまた取りに行く
                 apply(b); boardError = nil; lastBoardOK = clock.now()
+                await refreshPointLabels()
             } catch {
                 boardError = advanceMessage(error)
                 if let v = tracker.view(now: clock.now()) { apply(v) }   // 取れない間も灰色は進める
@@ -157,6 +160,22 @@ public final class AdvanceStore {
         }
         joinQR.tick()
         changed()
+    }
+
+    /// `/points` の last_label だけを覚える。計画点の照合は pid と計画点名のまま。
+    public func measuredNote(for pointName: String) -> String? {
+        lastLabels[pointName]?.note
+    }
+
+    private func refreshPointLabels() async {
+        guard let states = try? await commander.pointStates() else { return }
+        var next: [String: MeasuredLabel] = [:]
+        for row in states.points {
+            guard let label = row.lastLabel else { continue }
+            next[row.pid] = label
+            if let name = row.name, !name.isEmpty { next[name] = label }
+        }
+        lastLabels = next
     }
 
     /// 回し続ける（画面が出ている間）。Task を止めるか、現場が閉じたら終わる。

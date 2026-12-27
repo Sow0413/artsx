@@ -134,9 +134,9 @@ public enum CoordinateBookStore {
         case double(Double)
     }
 
-    private static let columns = "name, latitude, longitude, height, horizontal, vertical, satellites, duration, recorded_at, recorded_day, kind, source, stage, solution, pdop, correction_age, correction_source, epochs, receiver, satellite_note"
+    private static let columns = "name, latitude, longitude, height, horizontal, vertical, satellites, duration, recorded_at, recorded_day, kind, source, stage, solution, pdop, correction_age, correction_source, epochs, receiver, satellite_note, name2"
     private static let insertSQL = """
-    INSERT INTO points (\(columns), name_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    INSERT INTO points (\(columns), name_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(name) DO UPDATE SET
         latitude=excluded.latitude, longitude=excluded.longitude, height=excluded.height,
         horizontal=excluded.horizontal, vertical=excluded.vertical, satellites=excluded.satellites,
@@ -144,7 +144,7 @@ public enum CoordinateBookStore {
         kind=excluded.kind, source=excluded.source, stage=excluded.stage, solution=excluded.solution,
         pdop=excluded.pdop, correction_age=excluded.correction_age, correction_source=excluded.correction_source,
         epochs=excluded.epochs, receiver=excluded.receiver, satellite_note=excluded.satellite_note,
-        name_key=excluded.name_key
+        name2=excluded.name2, name_key=excluded.name_key
     """
 
     private static func open(_ projectDirectory: URL) throws -> OpaquePointer? {
@@ -177,9 +177,13 @@ public enum CoordinateBookStore {
             epochs INTEGER,
             receiver TEXT,
             satellite_note TEXT,
-            name_key TEXT NOT NULL DEFAULT ''
+            name_key TEXT NOT NULL DEFAULT '',
+            name2 TEXT
         )
         """)
+        if !hasColumn(db, table: "points", column: "name2") {
+            try exec(db, "ALTER TABLE points ADD COLUMN name2 TEXT")
+        }
         try exec(db, "CREATE INDEX IF NOT EXISTS points_name_key ON points(name_key)")
         try exec(db, "CREATE INDEX IF NOT EXISTS points_kind ON points(kind)")
         try exec(db, "CREATE INDEX IF NOT EXISTS points_source ON points(source)")
@@ -276,7 +280,8 @@ public enum CoordinateBookStore {
         bind(statement, 18, entry.epochCount)
         bind(statement, 19, entry.receiverLabel)
         bind(statement, 20, entry.satelliteNote)
-        bind(statement, 21, entry.name.uppercased())
+        bind(statement, 21, entry.name2)
+        bind(statement, 22, entry.name.uppercased())
     }
 
     private static func read(_ statement: OpaquePointer?) -> CoordinateBookEntry? {
@@ -302,8 +307,19 @@ public enum CoordinateBookStore {
             correctionSource: text(statement, 16),
             epochCount: optionalInt(statement, 17),
             receiverLabel: text(statement, 18),
-            satelliteNote: text(statement, 19)
+            satelliteNote: text(statement, 19),
+            name2: text(statement, 20)
         )
+    }
+
+    private static func hasColumn(_ db: OpaquePointer?, table: String, column: String) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let raw = sqlite3_column_text(statement, 1), String(cString: raw) == column { return true }
+        }
+        return false
     }
 
     private static func exec(_ db: OpaquePointer?, _ sql: String) throws {

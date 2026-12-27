@@ -230,6 +230,7 @@ jobs:
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
             -only-testing:SurveyUITests/MapResponsivenessTests \
             -only-testing:SurveyUITests/SnapshotReceiveUITests \
+            -only-testing:SurveyUITests/PointNamingUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -391,6 +392,7 @@ jobs:
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
               -only-testing:SurveyUITests/CommandTowerLayoutTests \
               -only-testing:SurveyUITests/SnapshotShareUITests \
+              -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \

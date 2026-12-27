@@ -189,7 +189,15 @@ struct PointListSection: View {
                 ForEach(p.rows) { r in
                     HStack(spacing: 4) {
                         Text(r.isDone ? "●" : "◇").font(.caption)
-                        Text(r.point.name).font(.subheadline)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.point.name).font(.subheadline)
+                            if let note = store.measuredNote(for: r.point.name) {
+                                Text(note)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("measured-label-\(r.point.name)")
+                            }
+                        }
                         Spacer(minLength: 0)
                         if let rv = store.assignment.rover(of: r.point.name) {
                             Text(rv)

@@ -124,6 +124,8 @@ final class ChildGuideModel: ObservableObject {
             sats: p?.satelliteCount, hAccM: p?.horizontalAccuracyMeters, vAccM: p?.verticalAccuracyMeters,
             crs: m.crs, lat: p?.latitudeDegrees, lon: p?.longitudeDegrees, ellH: p?.ellipsoidalHeightMeters)
         o.apply(span: span)
+        o.measuredName = row.name
+        o.name2 = field?.recordedDeviceName
         guard let placed = await store.place(o, point: m.point(row.pid)) else {
             store.note("\(row.name) の観測は、この現場の座標系の外です。送っていません。")
             return

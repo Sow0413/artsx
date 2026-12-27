@@ -352,6 +352,8 @@ final class FieldModel: ObservableObject {
     let gnss: GNSSLink
     let gnssAvailable: Bool
     private var prefixStore: PointPrefixStore
+    private var sequenceStore: PointSequenceStore
+    @Published var deviceName: String
     private var lastFixSave = Date.distantPast
     private let source: any PositionSource
     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
@@ -422,6 +424,8 @@ final class FieldModel: ObservableObject {
         self.correctionStore = CorrectionStore.load(from: siteDirectory)
         let prefixes = PointPrefixStore.load(from: siteDirectory)
         self.prefixStore = prefixes
+        self.sequenceStore = PointSequenceStore.load(from: siteDirectory)
+        self.deviceName = DeviceNameStore.resolved(stored: DeviceNameStore.load(from: siteDirectory), machine: DeviceIdentity.machine)
         self.pointPrefix = prefixes.prefix(for: prefixes.activeKey)
         self.drawing = DrawingSession(projectsRoot: siteDirectory.appendingPathComponent("プロジェクト", isDirectory: true))
         self.extras = ExtraSwitchStore.load(from: siteDirectory)
@@ -483,6 +487,7 @@ final class FieldModel: ObservableObject {
             self?.refreshInstrument()
             self?.reloadProjectMarks()
             self?.reloadSiteCatalog()
+            self?.adoptSiteNaming()
             self?.selectedControlPointID = nil
             self?.basicTarget = nil
         }
@@ -506,6 +511,7 @@ final class FieldModel: ObservableObject {
         if let name = saved.projectName, let project = drawing.projects.first(where: { $0.name == name }) {
             drawing.select(project)
         }
+        adoptSiteNaming()
         gnss.onState = { [weak self] state in
             self?.gnssState = state
         }
@@ -1356,7 +1362,23 @@ final class FieldModel: ObservableObject {
     }
 
     var nextPointName: String? {
-        PointNamer.nextName(prefix: pointPrefix, existing: occupiedNames())
+        let prefix = PointNamer.normalizePrefix(pointPrefix) ?? (pointPrefix.isEmpty ? PointNamer.defaultPrefix : nil)
+        guard let prefix else { return nil }
+        let project = drawing.project?.name ?? ""
+        return PointNamer.nextName(
+            prefix: prefix,
+            existing: occupiedNames(),
+            highWater: sequenceStore.maximum(project: project, prefix: prefix)
+        )
+    }
+
+    var recordedDeviceName: String {
+        DeviceNameStore.resolved(stored: deviceName, machine: deviceMachine)
+    }
+
+    func setDeviceName(_ raw: String) {
+        deviceName = raw
+        try? DeviceNameStore.save(DeviceNameStore.sanitize(raw), to: siteDirectory)
     }
 
     var canRecordControlPoint: Bool {
@@ -1368,9 +1390,13 @@ final class FieldModel: ObservableObject {
     func setPointPrefix(_ raw: String) {
         pointPrefix = raw
         guard let prefix = PointNamer.normalizePrefix(raw) else { return }
-        let key = drawing.activeRecordFolder ?? prefixStore.activeKey
-        prefixStore.activeKey = key
-        prefixStore.prefixes[key] = prefix
+        if let project = drawing.project?.name {
+            prefixStore.setPrefix(prefix, project: project, record: drawing.activeRecordFolder)
+        } else {
+            let key = drawing.activeRecordFolder ?? prefixStore.activeKey
+            prefixStore.activeKey = key
+            prefixStore.prefixes[key] = prefix
+        }
         try? prefixStore.save(to: siteDirectory)
         if let folder = drawing.activeRecordFolder, let project = drawing.project {
             try? ProjectStore.setRecordPrefix(
@@ -1405,7 +1431,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let work = workCatalog.selected
@@ -1475,7 +1501,7 @@ final class FieldModel: ObservableObject {
             }
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -1520,7 +1546,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -1564,7 +1590,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -1652,7 +1678,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         position.ellipsoidalHeightMeters = record.heightMeters
@@ -1709,7 +1735,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let origin = reading.position
@@ -1848,7 +1874,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let sigma = PaceMath.paceSigma(distanceMeters: fix.pathMeters)
@@ -2462,14 +2488,31 @@ final class FieldModel: ObservableObject {
     }
 
     private func occupiedNames() -> Set<String> {
-        var names = Set(observations.observations.map(\.name))
-        names.formUnion(controlPoints.map(\.name))
-        names.formUnion(journal.names())
-        names.formUnion(journal.bookNames())
-        if let project = drawing.project {
-            names.formUnion(ProjectStore.coordinateBookNames(projectName: project.name, at: drawing.projectsRoot))
+        var names = Set(controlPoints.map(\.name))
+        if let project = drawing.project?.name {
+            names.formUnion(ProjectStore.coordinateBookNames(projectName: project, at: drawing.projectsRoot))
+            names.formUnion(stagedPoints().map(\.name))
+            names.formUnion(journal.bookNames())
+        } else {
+            names.formUnion(journal.names())
+            names.formUnion(journal.bookNames())
         }
         return names
+    }
+
+    /// 現場を切り替えたら、その現場の接頭辞と座標簿だけを見る。
+    private func adoptSiteNaming() {
+        guard let project = drawing.project?.name else {
+            journal.bookProject = ""
+            return
+        }
+        journal.adoptLegacyBook(into: project)
+        journal.bookProject = project
+        let stored = prefixStore.prefix(project: project, record: drawing.activeRecordFolder)
+        pointPrefix = stored.isEmpty ? PointNamer.defaultPrefix : stored
+        let names = occupiedNames()
+        sequenceStore.note(project: project, prefix: pointPrefix, names: names)
+        try? sequenceStore.save(to: siteDirectory)
     }
 
     func beginBookEnclosure() {
@@ -2652,6 +2695,11 @@ final class FieldModel: ObservableObject {
     }
 
     private func remember(_ entry: CoordinateBookEntry) {
+        if let project = drawing.project?.name {
+            journal.bookProject = project
+            sequenceStore.note(project: project, prefix: pointPrefix, names: [entry.name])
+            try? sequenceStore.save(to: siteDirectory)
+        }
         try? journal.upsertBook(entry)
         if let project = drawing.project {
             try? ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
@@ -2708,6 +2756,8 @@ final class FieldModel: ObservableObject {
             return
         }
         drawing.select(project)
+        adoptSiteNaming()
+        reloadProjectMarks()
         switchNote = project.name
     }
 
@@ -2853,6 +2903,8 @@ final class FieldModel: ObservableObject {
         do {
             try ProjectStore.deleteCoordinate(name: oldName, projectName: project.name, at: drawing.projectsRoot)
             try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: [oldName, name])
+            try? sequenceStore.save(to: siteDirectory)
             if basicTarget?.name == oldName { basicTarget = entry }
             basicRevision += 1
             reloadProjectMarks()
@@ -3563,7 +3615,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -4343,6 +4395,8 @@ final class FieldModel: ObservableObject {
         }
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
+            try? sequenceStore.save(to: siteDirectory)
             if adoptZone {
                 let chosen = source == .chosen
                 applyExplicitZone(
@@ -4425,6 +4479,8 @@ final class FieldModel: ObservableObject {
         }
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
+            try? sequenceStore.save(to: siteDirectory)
             basicRevision += 1
             showSurveyMarks(entries)
             let total = basicPoints().count
@@ -5233,6 +5289,14 @@ final class FieldModel: ObservableObject {
     }
 
     private func store(_ observation: FieldObservation) {
+        var observation = observation
+        if observation.name2 == nil || observation.name2?.isEmpty == true {
+            observation.name2 = recordedDeviceName
+        }
+        if let project = drawing.project?.name {
+            sequenceStore.note(project: project, prefix: pointPrefix, names: [observation.name])
+            try? sequenceStore.save(to: siteDirectory)
+        }
         observations = observations.appending(observation)
         if observations.observations.count > FieldJournal.recentLimit {
             observations = FieldObservationLog(observations: Array(observations.observations.suffix(FieldJournal.recentLimit)))
