@@ -144,8 +144,16 @@ public enum CoordinateBookIndex {
             epochCount: condition?.epochCount,
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
             satelliteNote: condition?.satelliteNote,
-            name2: observation.name2
+            name2: observation.name2,
+            poleHeightApplied: groundHeightApplied(condition: condition, setup: setup)
         )
+    }
+
+    /// 記録時の地上高、身長補正の地盤高、または今回引いたアンテナ高があるときだけ印を付ける。
+    static func groundHeightApplied(condition: ObservationCondition?, setup: SiteDeliverySetup?) -> Bool {
+        if let stature = condition?.stature?.groundHeightMeters, stature.isFinite { return true }
+        if let recorded = condition?.groundHeightMeters, recorded.isFinite { return true }
+        return setup?.antennaDropMeters != nil
     }
 }
 
@@ -204,7 +212,7 @@ public enum CoordinateDelivery {
     }
 
     public static func csv(_ entries: [CoordinateBookEntry], zone: Int) -> String {
-        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,名前2"]
+        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,名前2,ポール高適用"]
         for entry in entries {
             lines.append(csvRow(entry, zone: zone))
         }
@@ -390,9 +398,15 @@ public enum CoordinateDelivery {
             entry.receiverLabel ?? "",
             Self.heightFields(entry, zone: zone).orthometricLabel,
             Self.heightFields(entry, zone: zone).kind,
-            entry.name2 ?? ""
+            entry.name2 ?? "",
+            appliedText(entry.poleHeightApplied)
         ]
         return columns.joined(separator: ",")
+    }
+
+    private static func appliedText(_ applied: Bool?) -> String {
+        guard let applied else { return "" }
+        return applied ? "1" : "0"
     }
 
     /// 楕円体高と標高を、種類の名前つきで並べる。無い標高は未計算。

@@ -45,22 +45,28 @@ public enum CoordinateText {
         return orthometricHeight(height.meters)
     }
 
-    /// 切り盛りは、標高どうしか楕円体高どうしだけ。基準がそろわないときは nil。
+    /// 切り盛りは、地上高がそろったときだけ。両方に楕円体高があれば楕円体高どうし。
+    /// 標高どうしは、算出元が同じときだけ。KBM とジオイドは混ぜない。
     public static func stakeoutDifference(
         currentEllipsoidal: Double?,
         currentOrthometric: Double?,
         designEllipsoidal: Double?,
-        designOrthometric: Double?
+        designOrthometric: Double?,
+        currentOrthometricSource: String? = nil,
+        designOrthometricSource: String? = nil,
+        currentGroundReady: Bool = false,
+        designGroundApplied: Bool? = nil
     ) -> Double? {
-        if let currentOrthometric, let designOrthometric,
-           currentOrthometric.isFinite, designOrthometric.isFinite {
-            return currentOrthometric - designOrthometric
-        }
+        guard currentGroundReady, designGroundApplied == true else { return nil }
         if let currentEllipsoidal, let designEllipsoidal,
            currentEllipsoidal.isFinite, designEllipsoidal.isFinite {
             return currentEllipsoidal - designEllipsoidal
         }
-        return nil
+        guard let currentOrthometric, let designOrthometric,
+              currentOrthometric.isFinite, designOrthometric.isFinite,
+              let currentOrthometricSource, let designOrthometricSource,
+              currentOrthometricSource == designOrthometricSource else { return nil }
+        return currentOrthometric - designOrthometric
     }
 
     /// 設計高より高ければ切り、低ければ盛り。同じ高さの種類どうしだけ。

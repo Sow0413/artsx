@@ -82,9 +82,10 @@ final class CloseStakeoutTests: XCTestCase {
             satelliteCount: nil,
             fixDurationSeconds: 0,
             recordedAt: Date(timeIntervalSince1970: 1_800_000_000),
-            kind: "設計"
+            kind: "設計",
+            poleHeightApplied: true
         )
-        let guide = BasicStakeout.guide(from: here, to: target, zone: 6)
+        let guide = BasicStakeout.guide(from: here, to: target, zone: 6, currentGroundReady: true)
         XCTAssertNotNil(guide)
         XCTAssertLessThan(guide?.distanceMeters ?? 10, 1)
         let readout = guide.flatMap {

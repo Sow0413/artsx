@@ -154,9 +154,11 @@ final class InstrumentDeliveryTests: XCTestCase {
                 verticalAccuracyMeters: 0.03,
                 satelliteCount: 12,
                 fixDurationSeconds: 12,
-                recordedAt: Date(timeIntervalSince1970: 0)
+                recordedAt: Date(timeIntervalSince1970: 0),
+                poleHeightApplied: true
             ),
-            zone: 9
+            zone: 9,
+            currentGroundReady: true
         )
         XCTAssertEqual(guide?.heightMeters ?? 1, 0, accuracy: 1e-9)
     }

@@ -90,7 +90,10 @@ final class PointNamingTests: XCTestCase {
         let current = CoordinateDelivery.csv([entry], zone: 7)
         let oldCSV = current.split(separator: "\n").map { line -> String in
             var columns = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            if !columns.isEmpty { columns.removeLast() }
+            if columns.count >= 2 {
+                columns.removeLast()
+                columns.removeLast()
+            }
             return columns.joined(separator: ",")
         }.joined(separator: "\n")
         let oldParsed = CoordinateExchange.parseCSV(oldCSV, zone: 7)

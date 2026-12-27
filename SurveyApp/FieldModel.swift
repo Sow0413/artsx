@@ -2934,7 +2934,8 @@ final class FieldModel: ObservableObject {
             satelliteCount: nil,
             fixDurationSeconds: 0,
             recordedAt: Date(),
-            kind: "設計"
+            kind: "設計",
+            poleHeightApplied: Double(height) == nil ? nil : true
         )
         stakePlane = plane
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
@@ -3379,7 +3380,10 @@ final class FieldModel: ObservableObject {
             targetEasting: plane?.easting,
             targetNorthing: plane?.northing,
             currentOrthometric: currentOrthometric(delivered),
-            designOrthometric: designOrthometric(target)
+            designOrthometric: target.orthometricHeightMeters,
+            currentOrthometricSource: currentOrthometric(delivered) == nil ? nil : "kbm",
+            designOrthometricSource: target.orthometricHeightMeters == nil ? nil : "kbm",
+            currentGroundReady: currentGroundReady
         )
     }
 
@@ -3505,12 +3509,7 @@ final class FieldModel: ObservableObject {
         }
         let delivered = deliveredPosition(position)
         let height = CoordinateText.cutFill(
-            current: CoordinateText.stakeoutDifference(
-                currentEllipsoidal: delivered.ellipsoidalHeightMeters,
-                currentOrthometric: currentOrthometric(delivered),
-                designEllipsoidal: target.ellipsoidalHeightMeters,
-                designOrthometric: designOrthometric(target)
-            ),
+            current: stakeoutHeightDifference(current: delivered, target: target),
             design: 0
         ) ?? "高さは未確認"
         let close = closeReadout(for: position, guide: guide)
@@ -3579,39 +3578,36 @@ final class FieldModel: ObservableObject {
         guard let target = basicTarget, let position = navigationReading.position else { return nil }
         let delivered = deliveredPosition(position)
         return CoordinateText.cutFill(
-            current: CoordinateText.stakeoutDifference(
-                currentEllipsoidal: delivered.ellipsoidalHeightMeters,
-                currentOrthometric: currentOrthometric(delivered),
-                designEllipsoidal: target.ellipsoidalHeightMeters,
-                designOrthometric: designOrthometric(target)
-            ),
+            current: stakeoutHeightDifference(current: delivered, target: target),
             design: 0
         ) ?? "高さは未確認"
     }
 
-    /// KBM があればその標高。無ければ、ジオイドか現場合わせで出せる高さ。
-    private func currentOrthometric(_ delivered: GeodeticPosition) -> Double? {
-        if let separation = deliverySetup.acceptedKBM,
-           let ellipsoidal = delivered.ellipsoidalHeightMeters,
-           ellipsoidal.isFinite {
-            return ellipsoidal - separation
-        }
-        return WorldCrsRegistry.siteHeight(
-            zone: drawing.zone,
-            latitude: delivered.latitudeDegrees,
-            longitude: delivered.longitudeDegrees,
-            ellipsoidal: delivered.ellipsoidalHeightMeters
-        )?.meters
+    /// ポールは確認済みのとき、下レーザーは測った距離があるときだけ地上高。
+    private var currentGroundReady: Bool {
+        instrument.antennaToGroundMeters != nil
     }
 
-    private func designOrthometric(_ target: CoordinateBookEntry) -> Double? {
-        if let stored = target.orthometricHeightMeters, stored.isFinite { return stored }
-        return WorldCrsRegistry.siteHeight(
-            zone: drawing.zone,
-            latitude: target.latitudeDegrees,
-            longitude: target.longitudeDegrees,
-            ellipsoidal: target.ellipsoidalHeightMeters
-        )?.meters
+    private func stakeoutHeightDifference(current delivered: GeodeticPosition, target: CoordinateBookEntry) -> Double? {
+        let currentHeight = currentOrthometric(delivered)
+        return CoordinateText.stakeoutDifference(
+            currentEllipsoidal: delivered.ellipsoidalHeightMeters,
+            currentOrthometric: currentHeight,
+            designEllipsoidal: target.ellipsoidalHeightMeters,
+            designOrthometric: target.orthometricHeightMeters,
+            currentOrthometricSource: currentHeight == nil ? nil : "kbm",
+            designOrthometricSource: target.orthometricHeightMeters == nil ? nil : "kbm",
+            currentGroundReady: currentGroundReady,
+            designGroundApplied: target.poleHeightApplied
+        )
+    }
+
+    /// 測設の標高は KBM だけ。ジオイドの標高とは混ぜない。
+    private func currentOrthometric(_ delivered: GeodeticPosition) -> Double? {
+        guard let separation = deliverySetup.acceptedKBM,
+              let ellipsoidal = delivered.ellipsoidalHeightMeters,
+              ellipsoidal.isFinite else { return nil }
+        return ellipsoidal - separation
     }
 
     private static func horizontalText(_ meters: Double) -> String {

@@ -52,7 +52,8 @@ public enum CoordinateExchange {
                 solution: solution(field("解")),
                 receiverLabel: field("機器").nilIfEmpty,
                 satelliteNote: field("衛星").nilIfEmpty,
-                name2: field("名前2").nilIfEmpty
+                name2: field("名前2").nilIfEmpty,
+                poleHeightApplied: appliedFlag(field("ポール高適用"))
             )
         }
     }
@@ -109,6 +110,14 @@ public enum CoordinateExchange {
 
     private static func split(_ line: String) -> [String] {
         line.split(separator: ",", omittingEmptySubsequences: false).map { String($0).trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func appliedFlag(_ raw: String) -> Bool? {
+        switch raw {
+        case "1", "true", "TRUE": return true
+        case "0", "false", "FALSE": return false
+        default: return nil
+        }
     }
 
     private static func solution(_ label: String) -> FixQuality? {
@@ -255,13 +264,20 @@ public enum BasicStakeout {
         targetEasting: Double? = nil,
         targetNorthing: Double? = nil,
         currentOrthometric: Double? = nil,
-        designOrthometric: Double? = nil
+        designOrthometric: Double? = nil,
+        currentOrthometricSource: String? = nil,
+        designOrthometricSource: String? = nil,
+        currentGroundReady: Bool = false
     ) -> BasicStakeoutGuide? {
         let height = CoordinateText.stakeoutDifference(
             currentEllipsoidal: position.ellipsoidalHeightMeters,
             currentOrthometric: currentOrthometric,
             designEllipsoidal: target.ellipsoidalHeightMeters,
-            designOrthometric: designOrthometric ?? target.orthometricHeightMeters
+            designOrthometric: designOrthometric ?? target.orthometricHeightMeters,
+            currentOrthometricSource: currentOrthometricSource,
+            designOrthometricSource: designOrthometricSource ?? (target.orthometricHeightMeters == nil ? nil : "kbm"),
+            currentGroundReady: currentGroundReady,
+            designGroundApplied: target.poleHeightApplied
         )
         if let targetEasting, let targetNorthing, targetEasting.isFinite, targetNorthing.isFinite,
            let here = PlaneRectangular.forward(
