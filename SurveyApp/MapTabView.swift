@@ -331,9 +331,9 @@ struct MapTabView: View {
             set: { if !$0 { field.dismissMapTarget() } }
         )) {
             mapTargetCard
-                .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
+                .presentationDetents([.height(field.precisionStakeout ? 700 : 328)])
                 .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 660 : 280)))
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 700 : 328)))
         }
     }
 
@@ -432,6 +432,12 @@ struct MapTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
             }
+            // 測設中は現在地の板が隠れる。ポール高はここで確認する。
+            PoleHeightRow(
+                line: field.poleHeightLine,
+                meters: field.instrument.poleMeters,
+                onCommit: { field.confirmPoleHeight($0) }
+            )
             if let offset = field.sameNameOffsetLine {
                 Text(offset)
                     .font(.system(size: 16, weight: .bold, design: .monospaced))
