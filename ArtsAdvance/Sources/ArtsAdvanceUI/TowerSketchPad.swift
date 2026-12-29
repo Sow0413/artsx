@@ -48,7 +48,7 @@ struct TowerSketchPad: View {
     }
 
     private var toolRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        SketchWrap {
             padButton("線を引く", id: "tower-sketch-line", on: store.sketches.tool == .line) {
                 store.sketches.startLine()
             }
@@ -64,9 +64,11 @@ struct TowerSketchPad: View {
     private var colorRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("色").font(.caption2.weight(.semibold))
-            ForEach(TowerSketchCodes.colorCodes, id: \.self) { code in
-                padButton(TowerSketchCodes.colorLabel(code), id: "tower-sketch-color-\(code)", on: store.sketches.draftColorCode == code) {
-                    store.sketches.setDraftColor(code, now: store.clock.now())
+            SketchWrap {
+                ForEach(TowerSketchCodes.colorCodes, id: \.self) { code in
+                    padButton(TowerSketchCodes.colorLabel(code), id: "tower-sketch-color-\(code)", on: store.sketches.draftColorCode == code) {
+                        store.sketches.setDraftColor(code, now: store.clock.now())
+                    }
                 }
             }
         }
@@ -77,9 +79,11 @@ struct TowerSketchPad: View {
     private var styleRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("線種").font(.caption2.weight(.semibold))
-            ForEach(TowerSketchCodes.lineStyleCodes, id: \.self) { code in
-                padButton(TowerSketchCodes.lineStyleLabel(code), id: "tower-sketch-style-\(code)", on: store.sketches.draftLineStyleCode == code) {
-                    store.sketches.setDraftLineStyle(code, now: store.clock.now())
+            SketchWrap {
+                ForEach(TowerSketchCodes.lineStyleCodes, id: \.self) { code in
+                    padButton(TowerSketchCodes.lineStyleLabel(code), id: "tower-sketch-style-\(code)", on: store.sketches.draftLineStyleCode == code) {
+                        store.sketches.setDraftLineStyle(code, now: store.clock.now())
+                    }
                 }
             }
         }
@@ -88,7 +92,7 @@ struct TowerSketchPad: View {
     }
 
     private var actionRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        SketchWrap {
             padButton("1つ戻す", id: "tower-sketch-undo", on: false) { store.sketches.undo() }
             padButton("完了", id: "tower-sketch-complete", on: true) {
                 _ = store.sketches.complete(now: store.clock.now())
@@ -108,16 +112,18 @@ struct TowerSketchPad: View {
             Text(store.sketches.symbolPointID ?? "点を選ぶ")
                 .font(.caption2.weight(.semibold))
                 .accessibilityIdentifier("tower-sketch-symbol-point")
-            ForEach(TowerSketchCodes.symbolCodes, id: \.self) { code in
-                padButton(TowerSketchCodes.symbolLabel(code), id: "tower-sketch-symbol-\(code)", on: store.sketches.symbolPointID.flatMap { store.sketches.displaySymbol(for: $0) } == code) {
-                    if let id = store.sketches.symbolPointID {
-                        store.sketches.setSymbol(pointID: id, code: code, now: store.clock.now())
+            SketchWrap {
+                ForEach(TowerSketchCodes.symbolCodes, id: \.self) { code in
+                    padButton(TowerSketchCodes.symbolLabel(code), id: "tower-sketch-symbol-\(code)", on: store.sketches.symbolPointID.flatMap { store.sketches.displaySymbol(for: $0) } == code) {
+                        if let id = store.sketches.symbolPointID {
+                            store.sketches.setSymbol(pointID: id, code: code, now: store.clock.now())
+                        }
                     }
                 }
-            }
-            padButton("標準に戻す", id: "tower-sketch-symbol-reset", on: false) {
-                if let id = store.sketches.symbolPointID {
-                    store.sketches.resetSymbol(pointID: id, now: store.clock.now())
+                padButton("標準に戻す", id: "tower-sketch-symbol-reset", on: false) {
+                    if let id = store.sketches.symbolPointID {
+                        store.sketches.resetSymbol(pointID: id, now: store.clock.now())
+                    }
                 }
             }
         }
@@ -175,6 +181,48 @@ struct TowerSketchPad: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// 作図のボタンを、1列に積まず折り返して並べる。
+private struct SketchWrap: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 240
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var used: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += rowHeight + spacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            used = max(used, x - spacing)
+        }
+        return CGSize(width: min(width, max(used, 0)), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += rowHeight + spacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
 #endif

@@ -90,20 +90,16 @@ struct PointDetailView: View {
         let _ = vm.track()
         Group {
         if let r = store.points.selectedRow {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 LabeledContent("点名", value: r.point.name)
                     .accessibilityIdentifier("point-detail-name")
-                if r.point.pid != r.point.name {
-                    LabeledContent("pid", value: r.point.pid)
-                        .accessibilityIdentifier("point-detail-pid")
-                }
                 if let phase = r.point.newPointLabel {
                     LabeledContent("新点", value: phase)
                         .accessibilityIdentifier("point-detail-newpoint")
                 }
                 if let note = store.measuredNote(for: r.point.name) {
                     Text(note)
-                        .font(.footnote)
+                        .font(.caption)
                         .accessibilityElement(children: .ignore)
                         .accessibilityIdentifier("measured-label-detail")
                         .accessibilityLabel(note)
@@ -118,11 +114,14 @@ struct PointDetailView: View {
                 }
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
                 if store.capabilities.bookRead {
-                    CommandButton(title: "この点を取り消す", role: .destructive, identifier: "book-tombstone") {
-                        Task { await store.tombstoneSelected(restore: false) }
-                    }
-                    CommandButton(title: "取り消しを戻す", identifier: "book-restore") {
-                        Task { await store.tombstoneSelected(restore: true) }
+                    if store.selectedPointTombstoned {
+                        CommandButton(title: "取り消しを戻す", identifier: "book-restore") {
+                            Task { await store.tombstoneSelected(restore: true) }
+                        }
+                    } else {
+                        CommandButton(title: "この点を取り消す", role: .destructive, identifier: "book-tombstone") {
+                            Task { await store.tombstoneSelected(restore: false) }
+                        }
                     }
                     if let m = store.bookMessage {
                         Text(m).font(.caption).foregroundStyle(.secondary)
@@ -147,6 +146,7 @@ struct PointDetailView: View {
                 }
                 if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(.red) }
             }
+            .font(.footnote)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .navigationTitle(r.point.name)
@@ -362,8 +362,6 @@ struct NewPointOperationView: View {
             if let pending = store.pendingNewPoint {
                 LabeledContent("仮の点", value: pending.name)
                     .accessibilityIdentifier("new-point-pending-name")
-                LabeledContent("pid", value: pending.pid)
-                    .accessibilityIdentifier("new-point-pending-pid")
             } else {
                 Text(store.newPointArmed ? "地図を押してください" : "「新点観測」から始めてください")
                     .font(.footnote)

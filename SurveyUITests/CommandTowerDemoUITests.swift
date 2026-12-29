@@ -36,6 +36,7 @@ final class CommandTowerDemoUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["map-fit-all"].waitForExistence(timeout: 5), "全体表示が無い")
         XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].waitForExistence(timeout: 8), "点の印が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["tower-main-bar"].waitForExistence(timeout: 5), "主要ボタンが無い")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
         if orientation == .landscapeLeft {
             XCTAssertTrue(app.descendants(matching: .any)["advance-sidebar"].waitForExistence(timeout: 5), "横向きで左の見る欄が無い")
             XCTAssertTrue(app.descendants(matching: .any)["sidebar-rovers"].waitForExistence(timeout: 5), "横向きで子機の状況が無い")

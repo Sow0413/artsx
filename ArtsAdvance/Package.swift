@@ -21,7 +21,13 @@ let package = Package(
                 .product(name: "SurveyCore", package: "SurveyCore"),
             ]
         ),
-        .target(name: "ArtsAdvanceUI", dependencies: ["ArtsAdvance"]),
+        .target(
+            name: "ArtsAdvanceUI",
+            dependencies: [
+                "ArtsAdvance",
+                .product(name: "SurveyCore", package: "SurveyCore"),
+            ]
+        ),
         .testTarget(
             name: "ArtsAdvanceTests",
             dependencies: [

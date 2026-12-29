@@ -335,7 +335,7 @@ jobs:
             xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-map-status-row.png"
             xcrun simctl terminate "$udid" "$bundle" || true
             xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerDemo
-            sleep 8
+            sleep 12
             xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-demo-portrait.png"
             xcrun simctl terminate "$udid" "$bundle" || true
           }

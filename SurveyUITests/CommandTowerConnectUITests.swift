@@ -34,9 +34,11 @@ final class CommandTowerConnectUITests: XCTestCase {
     func testApproveThenOpensBoard() throws {
         let app = launch(["-commandTowerConnectMock", "-commandTowerConnectMockApprove"])
         XCTAssertTrue(app.descendants(matching: .any)["advance-ready"].waitForExistence(timeout: 30), "承認のあとボードが開かない")
+        XCUIDevice.shared.orientation = .landscapeLeft
         let site = app.descendants(matching: .any)["tower-site-name"].firstMatch
         XCTAssertTrue(site.waitForExistence(timeout: 8), "現場名が出ない")
         XCTAssertTrue(site.label.contains("接続試験の現場"), "現場名が \(site.label)")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
         shot("tower-connect-board")
     }
 

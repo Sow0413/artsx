@@ -43,6 +43,9 @@ final class AdvanceSyncTests: XCTestCase {
         XCTAssertEqual(conflict?.serverText.contains("N"), true)
         XCTAssertEqual(conflict?.incomingBy, "iPad-2")
         XCTAssertNil(SiteConflict.parse(["name": "cidなし"]))
+        XCTAssertEqual(ConflictCopy.kindLabel("adopt_vs_adopt"), "採用の食い違い")
+        XCTAssertEqual(ConflictCopy.timeLabel("2026-12-29T00:00:00Z"), "12/29 09:00")
+        XCTAssertEqual(ConflictCopy.deviceLabel("dev-r01", rovers: [("R01", "dev-r01")]), "R01")
     }
 
     func testMeasuredFixReadsUppercaseAndHeight() {

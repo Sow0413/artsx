@@ -23,6 +23,7 @@ final class CommandTowerNewPointUITests: XCTestCase {
         XCTAssertTrue(detail.waitForExistence(timeout: 8), "右の操作欄が出ない")
         let start = app.descendants(matching: .any)["new-point-start"]
         XCTAssertTrue(start.waitForExistence(timeout: 8), "右に新点観測が無い")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
         start.tap()
         XCTAssertTrue(app.descendants(matching: .any)["new-point-panel"].waitForExistence(timeout: 6), "右に新点の操作が出ない")
         shot("new-point-ready")

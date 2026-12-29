@@ -25,7 +25,7 @@ public struct MarksPreviewCanvas: View {
                         mapLayer(size: geo.size, spots: spots)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .overlay(alignment: .top) { hud }
+                    .overlay(alignment: .top) { hud(size: geo.size) }
                     .overlay(alignment: .bottomLeading) { legend }
                     .overlay(alignment: .bottomTrailing) { correctionToggle }
                     .overlay(alignment: .top) { rtkNoteView }
@@ -121,21 +121,23 @@ public struct MarksPreviewCanvas: View {
         .accessibilityHidden(true)
     }
 
-    private var hud: some View {
+    private func hud(size: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 GSIAttributionLabel()
                 Spacer(minLength: 8)
                 RTKEntryButton { rtkNote = true }
             }
-            Text(store.header.titleText)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
-                .accessibilityIdentifier("tower-site-name")
+            if size.width <= size.height {
+                Text(store.header.titleText)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityIdentifier("tower-site-name")
+            }
             HStack(spacing: 6) {
                 modeButton(.map)
                 modeButton(.drawing)
@@ -240,7 +242,7 @@ public struct MarksPreviewCanvas: View {
                     Text(mark.roverNo)
                         .font(.system(size: 10, weight: .semibold))
                 }
-                Text(mark.mapCaption)
+                Text(mark.solutionText)
                     .font(.system(size: 8, weight: .medium))
                     .foregroundStyle(.primary.opacity(0.8))
                     .lineLimit(1)

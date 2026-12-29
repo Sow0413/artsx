@@ -14,37 +14,55 @@ struct CommandMainBar: View {
     var body: some View {
         let _ = vm.track()
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if let onLeave {
                     Button("現場", action: onLeave)
-                        .font(.footnote.weight(.heavy))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .font(.subheadline.weight(.heavy))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityIdentifier("command-leave-field")
                         .accessibilityLabel("現場の画面へ戻る")
                 }
                 if showsViewingToggle {
-                    CommandButton(title: viewingOpen ? "見るを閉じる" : "見る", identifier: "tower-open-viewing", action: onToggleViewing)
+                    mainButton(viewingOpen ? "見るを閉じる" : "見る", identifier: "tower-open-viewing", action: onToggleViewing)
                 }
-                CommandButton(title: "データ", identifier: "devices-overview") { store.show(.devices) }
-                CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
-                CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
-                CommandButton(title: "参加 QR", identifier: "join-qr") { store.show(.joinQR) }
-                CommandButton(title: "採否 \(store.reviewBadge)", identifier: "review-queue") { store.show(.reviewQueue) }
+                mainButton("データ", identifier: "devices-overview") { store.show(.devices) }
+                mainButton("写し", identifier: "snapshot-open") { store.show(.snapshot) }
+                mainButton("基準点", identifier: "control-points") { store.show(.controlPoints) }
+                mainButton("参加 QR", identifier: "join-qr") { store.show(.joinQR) }
+                mainButton("採否 \(store.reviewBadge)", identifier: "review-queue") { store.show(.reviewQueue) }
                 if store.capabilities.conflicts {
-                    CommandButton(title: "差異 \(store.conflicts.openCount)", identifier: "conflict-open") { store.show(.conflicts) }
+                    mainButton("差異 \(store.conflicts.openCount)", identifier: "conflict-open") { store.show(.conflicts) }
                 }
-                CommandButton(title: "測量士", identifier: "surveyor-login") { store.show(.surveyorLogin) }
-                CommandButton(title: "現場を閉じる", role: .destructive, identifier: "close-site") { store.show(.closeSite) }
+                mainButton("測量士", identifier: "surveyor-login") { store.show(.surveyorLogin) }
+                mainButton("現場を閉じる", identifier: "close-site", destructive: true) { store.show(.closeSite) }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .containerRelativeFrame(.horizontal, alignment: .center)
         }
         .background(.ultraThinMaterial, in: Capsule())
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tower-main-bar")
+    }
+
+    private func mainButton(_ title: String, identifier: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.heavy))
+                .foregroundStyle(destructive ? Color.red : Color.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.28), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }
 #endif

@@ -1,4 +1,5 @@
 import Foundation
+import ArtsAdvance
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -129,11 +130,19 @@ final class CommandTowerConnectGateway: URLProtocol {
         case ("GET", "/v1/sites/\(CommandTowerConnectMock.siteID)/board"):
             return (200, board())
         case ("GET", "/v1/sites/\(CommandTowerConnectMock.siteID)/points"):
-            return (200, ["assign_version": 1, "points": [["pid": "P1", "name": "P1", "rover_no": "R01"]]])
+            return (200, [
+                "assign_version": 1,
+                "points": [
+                    ["pid": "P1", "name": "P1", "rover_no": "R01"],
+                    ["pid": "P2", "name": "P2", "rover_no": "R01"],
+                    ["pid": "P3", "name": "P3", "rover_no": "R02"],
+                    ["pid": "P4", "name": "P4", "rover_no": "R02"],
+                ],
+            ])
         case ("GET", "/v1/sites/\(CommandTowerConnectMock.siteID)/requests"):
             return (200, ["children": 0, "cap": 10, "requests": []])
-        case (_, "/v1/sites/\(CommandTowerConnectMock.siteID)/manifest"):
-            return (404, ["error": "no_manifest"])
+        case ("GET", "/v1/sites/\(CommandTowerConnectMock.siteID)/manifest"):
+            return (200, manifestReply())
         default:
             return (200, ["ok": true])
         }
@@ -146,24 +155,51 @@ final class CommandTowerConnectGateway: URLProtocol {
             "site_name": "接続試験の現場",
             "crs": "JGD2011/9",
             "assign_version": 1,
-            "rovers": [[
-                "rover_no": "R01",
-                "device_id": "dev-r01",
-                "stale": false,
-                "at": "2026-12-29T00:00:00Z",
-                "assigned": 1,
-                "done": 0,
-                "adopted": 0,
-                "status": [
-                    "fix": "FIX",
-                    "lat": 36.0,
-                    "lon": 139.833333,
-                    "heading": 10,
-                    "hacc": 0.02,
-                    "battery": 80,
-                    "correction": ["ok": true, "source": "NTRIP", "age_s": 1.0],
-                ],
-            ]],
+            "rovers": [
+                rover("R01", device: "dev-r01", lat: 35.67105, lon: 139.69455, heading: 10),
+                rover("R02", device: "dev-r02", lat: 35.67185, lon: 139.69585, heading: 80),
+            ],
+        ]
+    }
+
+    /// 代々木公園の中央広場付近。約200m四方で、一点だけに寄らない縮尺にする。
+    private static func manifestReply() -> [String: Any] {
+        let body: [String: Any] = [
+            "format": "artsx-pack/1",
+            "site_id": CommandTowerConnectMock.siteID,
+            "version": 1,
+            "crs": "JGD2011/9",
+            "points": [
+                ["pid": "P1", "name": "P1", "work_class": "stakeout", "lat": 35.67085, "lon": 139.69435],
+                ["pid": "P2", "name": "P2", "work_class": "stakeout", "lat": 35.67085, "lon": 139.69615],
+                ["pid": "P3", "name": "P3", "work_class": "stakeout", "lat": 35.67215, "lon": 139.69435],
+                ["pid": "P4", "name": "P4", "work_class": "stakeout", "lat": 35.67215, "lon": 139.69615],
+            ],
+            "files": [],
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8)
+        let json = String(data: data, encoding: .utf8) ?? "{}"
+        return ["version": 1, "manifest_json": json, "manifest_sha256": SHA256Hex.of(Data(json.utf8))]
+    }
+
+    private static func rover(_ no: String, device: String, lat: Double, lon: Double, heading: Double) -> [String: Any] {
+        [
+            "rover_no": no,
+            "device_id": device,
+            "stale": false,
+            "at": "2026-12-29T00:00:00Z",
+            "assigned": 2,
+            "done": 0,
+            "adopted": 0,
+            "status": [
+                "fix": "FIX",
+                "lat": lat,
+                "lon": lon,
+                "heading": heading,
+                "hacc": 0.02,
+                "battery": 80,
+                "correction": ["ok": true, "source": "NTRIP", "age_s": 1.0],
+            ],
         ]
     }
 }

@@ -598,12 +598,22 @@ public final class AdvanceStore {
                 changedPlan = true
             }
         }
-        let tombstoned = Set(snap.points.filter(\.tombstoned).map { PointName.key($0.pointID) })
-        if !tombstoned.isEmpty {
-            plan.removeAll { tombstoned.contains(PointName.key($0.pid)) || tombstoned.contains(PointName.key($0.name)) }
-            changedPlan = true
-        }
         if changedPlan { applyPlan(plan) }
+    }
+
+    /// 選んでいる点が座標簿で取り消されているか。戻す操作はこれがあるときだけ出す。
+    public var selectedPointTombstoned: Bool {
+        guard let row = points.selectedRow else { return false }
+        let pid = PointName.key(row.point.pid.isEmpty ? row.point.name : row.point.pid)
+        let name = PointName.key(row.point.name)
+        return book.points.contains { point in
+            point.tombstoned && (PointName.key(point.pointID) == pid || PointName.key(point.name) == name)
+        }
+    }
+
+    public func conflictDeviceName(_ raw: String) -> String {
+        let rovers = (board?.rovers ?? []).map { (roverNo: $0.roverNo, deviceID: $0.deviceID) }
+        return ConflictCopy.deviceLabel(raw, rovers: rovers)
     }
 
     private func pidForSketch(_ raw: String) -> String {

@@ -3,6 +3,7 @@ import SwiftUI
 import MapKit
 import UIKit
 import ArtsAdvance
+import SurveyCore
 
 /// 司令塔の地図。地理院タイルの上に点・子機・基準点を緯度経度で置く。
 struct CommandTowerMapCanvas: UIViewRepresentable {
@@ -90,7 +91,21 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         func installTiles(on map: MKMapView) {
             let overlay = GSICommandTileOverlay()
             overlay.canReplaceMapContent = true
+            overlay.onLoadFailed = { [weak self, weak map] in
+                DispatchQueue.main.async {
+                    guard let self, let map else { return }
+                    self.tileFailures += 1
+                    if self.tileFailures >= 2 { self.showAppleMap(on: map) }
+                }
+            }
             tileOverlay = overlay
+            map.addOverlay(overlay, level: .aboveLabels)
+        }
+
+        private func showAppleMap(on map: MKMapView) {
+            guard let overlay = tileOverlay, overlay.canReplaceMapContent else { return }
+            overlay.canReplaceMapContent = false
+            map.removeOverlay(overlay)
             map.addOverlay(overlay, level: .aboveLabels)
         }
 
@@ -117,7 +132,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 next[id] = upsert(
                     id: id,
                     coordinate: (rover.latitude, rover.longitude),
-                    title: "\(rover.roverNo) \(rover.mapCaption)",
+                    title: rover.roverNo,
                     kind: .rover,
                     heading: rover.heading ?? 0
                 )
@@ -237,6 +252,13 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             view.annotation = mark
             view.apply(mark)
             view.isEnabled = !drawing || mark.kind == .point
+            switch mark.kind {
+            case .point: view.displayPriority = .required
+            case .control: view.displayPriority = .defaultHigh
+            case .rover: view.displayPriority = .defaultHigh
+            case .edge: view.displayPriority = .defaultLow
+            }
+            view.collisionMode = .rectangle
             mark.boundView = view
             return view
         }
@@ -454,28 +476,78 @@ final class TowerSymbolGlyph: UIView {
     }
 }
 
-/// 地理院の標準地図。取れなければ失敗を返し、地図は無地のまま動き続ける。
+/// 地理院の標準地図。z18 までを取り、それより寄った画面は親タイルを切り出して拡大する。
 final class GSICommandTileOverlay: MKTileOverlay {
+    var onLoadFailed: (() -> Void)?
+    private let lock = NSLock()
+    private var parentCache: [String: Data] = [:]
+
     init() {
         super.init(urlTemplate: "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png")
         minimumZ = 5
-        maximumZ = 18
+        maximumZ = 21
         tileSize = CGSize(width: 256, height: 256)
         canReplaceMapContent = true
     }
 
+    override func url(forTilePath path: MKTileOverlayPath) -> URL {
+        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y)
+        return GSITileCatalog.url(for: resolved.source)
+    }
+
     override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
-        var request = URLRequest(url: url(forTilePath: path))
-        request.setValue("SurveyField/0.1 (iOS; GSI tile cache)", forHTTPHeaderField: "User-Agent")
+        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y)
+        let key = "\(resolved.source.z)/\(resolved.source.x)/\(resolved.source.y)"
+        lock.lock()
+        let cached = parentCache[key]
+        lock.unlock()
+        if let cached {
+            finish(cached, crop: resolved, result: result)
+            return
+        }
+        var request = URLRequest(url: GSITileCatalog.url(for: resolved.source))
+        request.setValue(GSITileCatalog.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 12
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if let data, code == 200, !data.isEmpty {
-                result(data, nil)
+                self?.lock.lock()
+                self?.parentCache[key] = data
+                self?.lock.unlock()
+                self?.finish(data, crop: resolved, result: result)
             } else {
+                self?.onLoadFailed?()
                 result(nil, error ?? URLError(.cannotLoadFromNetwork))
             }
         }.resume()
+    }
+
+    private func finish(_ data: Data, crop: OverzoomedTile, result: @escaping (Data?, Error?) -> Void) {
+        if let shown = Self.overzoom(data, crop: crop) {
+            result(shown, nil)
+        } else {
+            onLoadFailed?()
+            result(nil, URLError(.cannotDecodeContentData))
+        }
+    }
+
+    /// 親タイルの一区画を 256px まで拡大する。
+    static func overzoom(_ data: Data, crop: OverzoomedTile) -> Data? {
+        guard crop.usesParent else { return data }
+        guard let image = UIImage(data: data), crop.cropSize > 0 else { return nil }
+        let scale = CGFloat(MapTileOverzoom.tilePixels) / CGFloat(crop.cropSize)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format)
+        let enlarged = renderer.image { _ in
+            image.draw(in: CGRect(
+                x: -CGFloat(crop.cropX) * scale,
+                y: -CGFloat(crop.cropY) * scale,
+                width: image.size.width * scale,
+                height: image.size.height * scale
+            ))
+        }
+        return enlarged.pngData()
     }
 }
 #endif

@@ -29,6 +29,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         setOrientation(orientation, app: app)
         XCTAssertTrue(app.descendants(matching: .any)["map-fit-all"].waitForExistence(timeout: 8))
         app.descendants(matching: .any)["map-fit-all"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
 
         let pad = app.descendants(matching: .any)["tower-sketch-pad"]
         XCTAssertTrue(pad.waitForExistence(timeout: 8), "作図の操作が無い")

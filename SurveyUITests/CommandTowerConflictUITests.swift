@@ -28,6 +28,7 @@ final class CommandTowerConflictUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["conflict-server-by"].exists, "サーバー側の端末が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["conflict-incoming-by"].exists, "届いた側の端末が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["conflict-opened-at"].exists, "時刻が出ない")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
         shot("conflict-landscape")
         let reason = app.descendants(matching: .any)["conflict-reason"]
         XCTAssertTrue(reason.waitForExistence(timeout: 4), "理由欄が無い")

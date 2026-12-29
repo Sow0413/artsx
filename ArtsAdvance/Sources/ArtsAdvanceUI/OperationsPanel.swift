@@ -10,16 +10,34 @@ struct OperationsPanel: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 8) {
-            TowerSketchPad(store: store)
+            if showsSketchFirst { TowerSketchPad(store: store) }
+            if showsObserveFirst { observeSlot }
+            if showsDetailFirst { DetailView(store: store) }
+            if !showsSketchFirst { TowerSketchPad(store: store) }
+            if !showsObserveFirst { observeSlot }
             RequestsSection(store: store)
                 .padding(.horizontal, 8)
             assignmentBlock
-            DetailView(store: store)
-            observeSlot
+            if !showsDetailFirst { DetailView(store: store) }
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tower-operations")
+    }
+
+    private var showsSketchFirst: Bool {
+        store.sketches.isDrawing || store.sketchPadExpanded || store.sketches.tool == .symbol
+    }
+
+    private var showsObserveFirst: Bool {
+        store.detail == .newPoint || store.newPointArmed
+    }
+
+    private var showsDetailFirst: Bool {
+        switch store.detail {
+        case .point, .conflicts, .rover: return true
+        default: return false
+        }
     }
 
     private var assignmentBlock: some View {

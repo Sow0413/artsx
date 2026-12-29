@@ -14,8 +14,6 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             SiteHeaderSection(header: store.header)
                 .padding(.horizontal, 8)
-            DeviceInfoSection(store: store)
-                .padding(.horizontal, 8)
             RoverListSection(store: store)
                 .padding(.horizontal, 8)
             PointListSection(store: store)
@@ -49,29 +47,6 @@ struct SiteHeaderSection: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct DeviceInfoSection: View {
-    let store: AdvanceStore
-    @EnvironmentObject private var vm: AdvanceViewModel
-
-    var body: some View {
-        let _ = vm.track()
-        VStack(alignment: .leading, spacing: 2) {
-            Text("端末")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ForEach(store.roverRows) { row in
-                Text("\(row.roverNo)  \(row.deviceID ?? "端末なし")")
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("device-info-\(row.roverNo)")
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sidebar-devices")
     }
 }
 
@@ -249,7 +224,7 @@ struct PointListSection: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 22)
-            .frame(height: 96)
+            .frame(minHeight: 220, idealHeight: 280)
         }
     }
 }
