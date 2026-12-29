@@ -18,6 +18,8 @@ final class ZumenSendUITests: XCTestCase {
         let confirm = app.staticTexts["zumen-confirm-text"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8), "送る前の確認が無い")
         XCTAssertTrue(confirm.label.contains("サーバーへ送ります"), "確認の文が \(confirm.label)")
+        XCTAssertTrue(app.staticTexts["zumen-destination"].waitForExistence(timeout: 5), "送り先の表示が無い")
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "この端末だけに送ります。")
         XCTAssertTrue(app.buttons["zumen-send-confirm"].waitForExistence(timeout: 5), "送るが無い")
         XCTAssertTrue(app.buttons["zumen-cancel"].waitForExistence(timeout: 5), "やめるが無い")
         shotBoth("zumen-confirm")
@@ -61,6 +63,9 @@ final class ZumenSendUITests: XCTestCase {
         if app.staticTexts["zumen-choose-zone"].exists {
             tapZone(8)
         }
+        let notice = app.staticTexts["zumen-list-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), "取り込みの知らせが無い")
+        XCTAssertTrue(notice.label.contains("入れました"), "取り込みの文が \(notice.label)")
         let importGone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: app.buttons["zumen-import-book"]

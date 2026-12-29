@@ -47,6 +47,37 @@ public struct ZumenReturnedList: Equatable, Sendable {
         heightKind == "不明" || heightKind == "高さなし"
     }
 
+    public var countMatches: Bool { count == points.count }
+
+    /// 北=X、東=Y のまま座標簿の行にする。CSV には直さない。地上高の印は付けない。
+    public func bookEntries(zone: Int, recordedAt: Date = Date()) -> [CoordinateBookEntry] {
+        points.compactMap { point in
+            guard let geo = PlaneRectangular.inverse(
+                northingMeters: point.northingMeters,
+                eastingMeters: point.eastingMeters,
+                zone: zone
+            ) else { return nil }
+            let height = hidesGroundHeight ? nil : point.heightMeters
+            let ellipsoidal = heightKind == "楕円体高" ? height : nil
+            let orthometric = heightKind == "標高" ? height : nil
+            return CoordinateBookEntry(
+                name: point.name,
+                latitudeDegrees: geo.latitudeDegrees,
+                longitudeDegrees: geo.longitudeDegrees,
+                ellipsoidalHeightMeters: ellipsoidal,
+                orthometricHeightMeters: orthometric,
+                horizontalAccuracyMeters: 0,
+                verticalAccuracyMeters: nil,
+                satelliteCount: nil,
+                fixDurationSeconds: 0,
+                recordedAt: recordedAt,
+                kind: "図面座標",
+                source: "zumen",
+                poleHeightApplied: nil
+            )
+        }
+    }
+
     /// 既存の座標簿の取り込みが読む CSV。北=X、東=Y。地上高の印は付けない。
     public func bookCSV() -> Data {
         var lines = ["点名,北,東,標高,楕円体高"]
@@ -147,6 +178,47 @@ public enum ZumenCoordinatePage {
     }
 }
 
+public enum ZumenZoneGate {
+    /// 利用者が選んだ現場の系と、返った系が違う時は取り込まない。
+    public static func conflict(returned: Int?, site: Int?, siteChosen: Bool) -> String? {
+        guard siteChosen, let site, let returned, site != returned else { return nil }
+        return ZumenCopy.zoneMismatch(returned: returned, site: site)
+    }
+}
+
+public enum ZumenBookImport {
+    public struct Result: Equatable, Sendable {
+        public var added: [CoordinateBookEntry]
+        public var skippedNames: [String]
+
+        public init(added: [CoordinateBookEntry], skippedNames: [String]) {
+            self.added = added
+            self.skippedNames = skippedNames
+        }
+    }
+
+    /// 同じ名前の点は入れない。既存の行は変えない。
+    public static func prepare(entries: [CoordinateBookEntry], existingNames: Set<String>) -> Result {
+        var seen = Set(existingNames.map(nameKey))
+        var added: [CoordinateBookEntry] = []
+        var skipped: [String] = []
+        for entry in entries {
+            let key = nameKey(entry.name)
+            if seen.contains(key) {
+                skipped.append(entry.name)
+                continue
+            }
+            seen.insert(key)
+            added.append(entry)
+        }
+        return Result(added: added, skippedNames: skipped)
+    }
+
+    public static func nameKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+}
+
 public enum ZumenCoordinateFetch {
     public static let pageSize = 5000
     public static let restartLimit = 3
@@ -229,15 +301,19 @@ public enum ZumenCoordinateFetch {
                 guard let header else {
                     return .failed(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
                 }
-                return .list(ZumenReturnedList(
+                let list = ZumenReturnedList(
                     name: header.name,
                     sha256: header.sha256,
-                    count: header.count == 0 ? collected.count : header.count,
+                    count: header.count,
                     heightKind: header.heightKind,
                     zone: header.zone,
                     notes: header.notes,
                     points: collected
-                ))
+                )
+                if header.count != collected.count {
+                    return .failed(ZumenFailure(name: header.name, reason: ZumenCopy.countMismatch))
+                }
+                return .list(list)
             }
         }
     }

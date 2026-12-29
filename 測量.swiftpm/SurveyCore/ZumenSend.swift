@@ -136,6 +136,21 @@ public enum ZumenCopy {
     public static let hashMismatch = "送った座標と、返ってきた一覧が違います。取り込みません。"
     public static let alreadyImported = "この一覧は座標簿に入れてあります。"
     public static let chooseZone = "系を選んでください。"
+    public static let sharedDestination = "共有の現場へ送ります。"
+    public static let deviceDestination = "この端末だけに送ります。"
+    public static let sendDeviceOnly = "この端末だけに送る"
+    public static let sharedSiteStandalone = "司令塔の現場につながっていますが、共有の現場としては送れません。この端末だけに送る場合は、確認画面で選んでください。"
+    public static let orthometricNotStored = "標高は座標簿に残りません。楕円体高だけが残ります。"
+    public static let emptyReturnedList = "返ってきた座標が0点です。取り込みません。"
+    public static let countMismatch = "返ってきた点数が合いません。取り込みません。"
+
+    public static func skippedNames(_ names: [String]) -> String {
+        "同じ名前のため入れなかった点 \(names.count)件: \(names.joined(separator: "、"))"
+    }
+
+    public static func zoneMismatch(returned: Int, site: Int) -> String {
+        "返った系は \(returned)系、現場の系は \(site)系です。取り込みません。"
+    }
 
     public static func progress(done: Int, total: Int) -> String {
         "送っています（\(done)/\(total)）"
@@ -177,7 +192,9 @@ public enum ZumenSite {
     public static func decide(
         me: Result<ZumenMe, ZumenFailure>,
         surveyorToken: String?,
-        deviceSiteID: String
+        deviceSiteID: String,
+        sharedSiteConnected: Bool = false,
+        allowDeviceOnly: Bool = false
     ) -> ZumenSiteChoice {
         switch me {
         case let .failure(failure):
@@ -194,6 +211,9 @@ public enum ZumenSite {
                     return .stop(reason: ZumenCopy.missingSurveyor, offline: false)
                 }
                 return .send(site: site, includeSurveyor: true)
+            }
+            if sharedSiteConnected, !allowDeviceOnly {
+                return .stop(reason: ZumenCopy.sharedSiteStandalone, offline: false)
             }
             return .send(site: deviceNumber(deviceSiteID), includeSurveyor: false)
         }
@@ -324,6 +344,9 @@ public enum ZumenDigest {
 }
 
 public enum ZumenSiteFiles {
+    public static let generatedCoordinateName = "座標一覧.csv"
+    public static let generatedMarkerName = ".zumen-generated-coordinates"
+
     /// 設計・下敷きの図面と、座標簿の座標ファイルを集める。
     public static func collect(projectName: String, at root: URL) -> [ZumenFile] {
         guard let directory = try? ProjectStore.projectDirectory(projectName, at: root) else { return [] }
@@ -338,6 +361,41 @@ public enum ZumenSiteFiles {
         guard ZumenClassify.kind(fileName: fileName) == .coordinate else { return }
         let url = try ProjectStore.controlCatalogURL(projectName: projectName, at: root, fileName: fileName)
         try data.write(to: url, options: .atomic)
+    }
+
+    /// 自動で作った「座標一覧.csv」だけを、今の座標簿から作り直す。利用者が入れた同名ファイルは触らない。
+    @discardableResult
+    public static func refreshGeneratedCoordinates(
+        points: [CoordinateBookEntry],
+        zone: Int,
+        projectName: String,
+        at root: URL
+    ) throws -> Bool {
+        let directory = try ProjectStore.projectDirectory(projectName, at: root)
+        let folder = directory.appendingPathComponent("座標簿", isDirectory: true)
+        let marker = folder.appendingPathComponent(generatedMarkerName)
+        let file = folder.appendingPathComponent(generatedCoordinateName)
+        let generated = FileManager.default.fileExists(atPath: marker.path)
+        let others = collect(projectName: projectName, at: root).filter {
+            $0.kind == .coordinate && $0.name != generatedCoordinateName
+        }
+        if !generated {
+            let userFile = FileManager.default.fileExists(atPath: file.path)
+            if userFile || !others.isEmpty || points.isEmpty { return false }
+        }
+        if points.isEmpty { return generated }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let data = Data(CoordinateDelivery.csv(points, zone: zone).utf8)
+        try data.write(to: file, options: .atomic)
+        try Data("generated".utf8).write(to: marker, options: .atomic)
+        return true
+    }
+
+    public static func isGeneratedCoordinate(fileName: String, projectName: String, at root: URL) -> Bool {
+        guard fileName == generatedCoordinateName,
+              let directory = try? ProjectStore.projectDirectory(projectName, at: root) else { return false }
+        let marker = directory.appendingPathComponent("座標簿", isDirectory: true).appendingPathComponent(generatedMarkerName)
+        return FileManager.default.fileExists(atPath: marker.path)
     }
 
     private static func scan(_ folder: URL, kind: ZumenFileKind) -> [ZumenFile] {

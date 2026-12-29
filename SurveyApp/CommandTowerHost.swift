@@ -30,7 +30,6 @@ struct CommandTowerHost: View {
                 )
             } else if ready, let liveStore {
                 AdvanceRootView(store: liveStore, onLeave: {
-                    ZumenSurveyorStore.clear()
                     onLeave()
                 })
                 .task {
@@ -78,7 +77,6 @@ struct CommandTowerHost: View {
         Group {
             if ready {
                 AdvanceRootView(store: CommandTowerPreview.store, onLeave: {
-                    ZumenSurveyorStore.clear()
                     onLeave()
                 })
                 .task {

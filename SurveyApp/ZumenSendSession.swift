@@ -192,6 +192,11 @@ final class ZumenSendSession: ObservableObject {
     @Published var listNotice = ""
     @Published var importedSHA256 = ""
     @Published var uploadedSHA256 = ""
+    @Published var destinationText = ""
+    @Published var allowDeviceOnly = false
+    @Published var offersDeviceOnly = false
+    @Published var pendingReturnedZone = false
+    private var sentGeneratedCoordinates = false
 
     private var files: [ZumenFile] = []
     private var sendTask: Task<Void, Never>?
@@ -222,21 +227,14 @@ final class ZumenSendSession: ObservableObject {
         if ZumenLaunch.fixture {
             seedFixture(field: field, project: project)
         }
+        let zone = field.drawing.project?.zone ?? field.drawing.zone
+        try? ZumenSiteFiles.refreshGeneratedCoordinates(
+            points: field.basicPoints(),
+            zone: zone,
+            projectName: project.name,
+            at: field.drawing.projectsRoot
+        )
         files = ZumenSiteFiles.collect(projectName: project.name, at: field.drawing.projectsRoot)
-        if files.filter({ $0.kind == .coordinate }).isEmpty {
-            let points = field.basicPoints()
-            if !points.isEmpty {
-                let zone = field.drawing.project?.zone ?? field.drawing.zone
-                let data = CoordinateDelivery.data(points, format: .csv, zone: zone)
-                try? ZumenSiteFiles.saveCoordinateOriginal(
-                    data: data,
-                    fileName: "座標一覧.csv",
-                    projectName: project.name,
-                    at: field.drawing.projectsRoot
-                )
-                files = ZumenSiteFiles.collect(projectName: project.name, at: field.drawing.projectsRoot)
-            }
-        }
         plan = ZumenPlanBuilder.plan(files: files, chosenCoordinateName: chosenCoordinateName.isEmpty ? nil : chosenCoordinateName)
     }
 
@@ -249,6 +247,9 @@ final class ZumenSendSession: ObservableObject {
         listNotice = ""
         importedSHA256 = ""
         uploadedSHA256 = ""
+        allowDeviceOnly = false
+        pendingReturnedZone = false
+        refreshDestinationPreview()
         if plan.needsCoordinateChoice {
             phase = .chooseCoordinate
             return
@@ -264,7 +265,24 @@ final class ZumenSendSession: ObservableObject {
     func chooseCoordinate(_ name: String) {
         chosenCoordinateName = name
         plan = ZumenPlanBuilder.plan(files: files, chosenCoordinateName: name)
+        refreshDestinationPreview()
         phase = .confirm
+    }
+
+    func chooseDeviceOnly() {
+        allowDeviceOnly = true
+        destinationText = ZumenCopy.deviceDestination
+        offersDeviceOnly = false
+    }
+
+    private func refreshDestinationPreview() {
+        let shared = businessSiteID?.hasPrefix("S-") == true
+        offersDeviceOnly = shared
+        if shared, !allowDeviceOnly {
+            destinationText = ZumenCopy.sharedDestination
+        } else {
+            destinationText = ZumenCopy.deviceDestination
+        }
     }
 
     func cancel() {
@@ -326,6 +344,14 @@ final class ZumenSendSession: ObservableObject {
             await finishMock(items: items)
             return
         }
+        sentGeneratedCoordinates = false
+        if let field, let project = field.drawing.project, let chosen = items.first(where: { $0.kind == .coordinate }) {
+            sentGeneratedCoordinates = ZumenSiteFiles.isGeneratedCoordinate(
+                fileName: chosen.name,
+                projectName: project.name,
+                at: field.drawing.projectsRoot
+            )
+        }
         guard let identity = account.identity else {
             phase = .blocked
             notice = "この端末の登録が確かめられません。アプリを開き直してください。"
@@ -338,10 +364,13 @@ final class ZumenSendSession: ObservableObject {
             http: ZumenURLSessionHTTP()
         )
         let me = await client.me(includeSurveyor: surveyor != nil || commanderHint)
+        let sharedConnected = businessSiteID?.hasPrefix("S-") == true
         let choice = ZumenSite.decide(
             me: me,
             surveyorToken: surveyor,
-            deviceSiteID: field?.drawing.project?.id ?? "local"
+            deviceSiteID: field?.drawing.project?.id ?? "local",
+            sharedSiteConnected: sharedConnected,
+            allowDeviceOnly: allowDeviceOnly
         )
         let site: String
         let includeSurveyor: Bool
@@ -357,6 +386,7 @@ final class ZumenSendSession: ObservableObject {
         case let .send(resolved, surveyorHeader):
             site = resolved
             includeSurveyor = surveyorHeader
+            destinationText = ZumenSite.isShared(resolved) ? ZumenCopy.sharedDestination : ZumenCopy.deviceDestination
         }
         if cancelFlag.get() { return }
         let flag = cancelFlag
@@ -419,27 +449,42 @@ final class ZumenSendSession: ObservableObject {
             return
         }
         guard let field else { return }
-        let result = field.importReturnedCoordinates(list)
+        applyImport(field.importReturnedCoordinates(list), list: list)
+    }
+
+    func importReturnedList(zone: Int) {
+        guard let list = returnedList, let field else { return }
+        applyImport(field.importReturnedCoordinates(list, chosenZone: zone), list: list)
+    }
+
+    private func applyImport(_ result: FieldModel.ReturnedImport, list: ZumenReturnedList) {
         switch result {
-        case .imported:
+        case let .imported(note):
             importedSHA256 = list.sha256
-            listNotice = field.bookNote ?? "座標簿に入れました。"
+            pendingReturnedZone = false
+            listNotice = note
         case .needsZone:
+            pendingReturnedZone = true
             listNotice = ZumenCopy.chooseZone
         case let .failed(reason):
+            pendingReturnedZone = false
             listNotice = reason
         }
     }
 
-    func markImportedIfBookGrew() {
-        guard let list = returnedList else { return }
-        if field?.bookZoneChoices.isEmpty == true, (field?.basicPoints().isEmpty == false) {
-            importedSHA256 = list.sha256
-            listNotice = field?.bookNote ?? "座標簿に入れました。"
-        }
+    var showsImportButton: Bool {
+        returnedList != nil && importedSHA256 != returnedList?.sha256 && !sentGeneratedCoordinates
     }
 
     private func finishMock(items: [ZumenFile]) async {
+        sentGeneratedCoordinates = false
+        if let field, let project = field.drawing.project, let chosen = items.first(where: { $0.kind == .coordinate }) {
+            sentGeneratedCoordinates = ZumenSiteFiles.isGeneratedCoordinate(
+                fileName: chosen.name,
+                projectName: project.name,
+                at: field.drawing.projectsRoot
+            )
+        }
         if ZumenLaunch.mockOffline {
             apply(ZumenSendOutcome(
                 drawingsSent: 0,

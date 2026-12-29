@@ -102,6 +102,25 @@ final class ZumenSendTests: XCTestCase {
             ZumenSite.decide(me: .success(left), surveyorToken: "sv-1", deviceSiteID: "device-1"),
             .send(site: "device-1", includeSurveyor: false)
         )
+        XCTAssertEqual(
+            ZumenSite.decide(
+                me: .success(left),
+                surveyorToken: nil,
+                deviceSiteID: "device-1",
+                sharedSiteConnected: true
+            ),
+            .stop(reason: ZumenCopy.sharedSiteStandalone, offline: false)
+        )
+        XCTAssertEqual(
+            ZumenSite.decide(
+                me: .success(left),
+                surveyorToken: nil,
+                deviceSiteID: "device-1",
+                sharedSiteConnected: true,
+                allowDeviceOnly: true
+            ),
+            .send(site: "device-1", includeSurveyor: false)
+        )
         let commanderWithoutSite = ZumenMe(mode: "commander", siteID: nil)
         XCTAssertEqual(
             ZumenSite.decide(me: .success(commanderWithoutSite), surveyorToken: "sv-1", deviceSiteID: "device-1"),
@@ -372,6 +391,157 @@ final class ZumenSendTests: XCTestCase {
         let plane = PlaneRectangular.forward(latitudeDegrees: parsed[0].latitudeDegrees, longitudeDegrees: parsed[0].longitudeDegrees, zone: 8)
         XCTAssertEqual(plane?.northingMeters ?? 0, 11, accuracy: 0.02)
         XCTAssertEqual(plane?.eastingMeters ?? 0, 22, accuracy: 0.02)
+    }
+
+    func testReturnedPointsKeepCommaNamesAndSkipExisting() throws {
+        let list = ZumenReturnedList(
+            name: "点.sima",
+            sha256: "aa",
+            count: 2,
+            heightKind: "楕円体高",
+            zone: 8,
+            notes: [],
+            points: [
+                ZumenReturnedPoint(name: "A01,北", northingMeters: 11, eastingMeters: 22, heightMeters: 5),
+                ZumenReturnedPoint(name: "T2", northingMeters: 44, eastingMeters: 55, heightMeters: nil),
+            ]
+        )
+        let entries = list.bookEntries(zone: 8, recordedAt: Date(timeIntervalSince1970: 1))
+        XCTAssertEqual(entries.map(\.name), ["A01,北", "T2"])
+        XCTAssertEqual(entries[0].ellipsoidalHeightMeters, 5)
+        XCTAssertNil(entries[0].poleHeightApplied)
+        let plane = PlaneRectangular.forward(latitudeDegrees: entries[0].latitudeDegrees, longitudeDegrees: entries[0].longitudeDegrees, zone: 8)
+        XCTAssertEqual(plane?.northingMeters ?? 0, 11, accuracy: 0.02)
+        XCTAssertEqual(plane?.eastingMeters ?? 0, 22, accuracy: 0.02)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zumen-book-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProjectStore.create(name: "受け取り", at: root)
+        let measured = CoordinateBookEntry(
+            name: "T2",
+            latitudeDegrees: 35,
+            longitudeDegrees: 136,
+            ellipsoidalHeightMeters: 40,
+            horizontalAccuracyMeters: 0.02,
+            verticalAccuracyMeters: 0.03,
+            satelliteCount: 12,
+            fixDurationSeconds: 8,
+            recordedAt: Date(timeIntervalSince1970: 10),
+            kind: "観測",
+            source: "rtk",
+            solution: .rtkFix,
+            receiverLabel: "受信機",
+            name2: "2号機",
+            poleHeightApplied: true
+        )
+        try ProjectStore.saveCoordinates([measured], projectName: project.name, at: root)
+        let prepared = ZumenBookImport.prepare(entries: entries, existingNames: ["T2"])
+        XCTAssertEqual(prepared.added.map(\.name), ["A01,北"])
+        XCTAssertEqual(prepared.skippedNames, ["T2"])
+        try ProjectStore.saveCoordinates(prepared.added, projectName: project.name, at: root)
+        let book = ProjectStore.coordinateBookEntries(projectName: project.name, at: root)
+        let kept = try XCTUnwrap(book.first { $0.name == "T2" })
+        XCTAssertEqual(kept.horizontalAccuracyMeters, 0.02, accuracy: 1e-9)
+        XCTAssertEqual(kept.satelliteCount, 12)
+        XCTAssertEqual(kept.receiverLabel, "受信機")
+        XCTAssertEqual(kept.name2, "2号機")
+        XCTAssertEqual(kept.poleHeightApplied, true)
+        XCTAssertEqual(kept.ellipsoidalHeightMeters, 40)
+        let directory = try ProjectStore.projectDirectory(project.name, at: root)
+        let original = directory.appendingPathComponent("座標簿/点.sima")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    func testOrthometricHeightDoesNotSurviveBookSave() throws {
+        let parsed = CoordinateExchange.parse(
+            data: Data("点名,北,東,標高\nT1,0,0,12.5\n".utf8),
+            filename: "点.csv",
+            zone: 8
+        )
+        XCTAssertEqual(parsed.first?.orthometricHeightMeters ?? 0, 12.5, accuracy: 1e-9)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zumen-h-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProjectStore.create(name: "標高", at: root)
+        try ProjectStore.saveCoordinates(parsed, projectName: project.name, at: root)
+        let restored = ProjectStore.coordinateBookEntries(projectName: project.name, at: root)
+        XCTAssertNil(restored.first?.orthometricHeightMeters)
+        XCTAssertNil(restored.first?.ellipsoidalHeightMeters)
+        XCTAssertEqual(ZumenCopy.orthometricNotStored, "標高は座標簿に残りません。楕円体高だけが残ります。")
+    }
+
+    func testGeneratedCoordinateFileRefreshesAndLeavesUserFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zumen-gen-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProjectStore.create(name: "自動", at: root)
+        let first = CoordinateBookEntry(
+            name: "T1",
+            latitudeDegrees: 35.1,
+            longitudeDegrees: 136.9,
+            ellipsoidalHeightMeters: 1,
+            horizontalAccuracyMeters: 0,
+            verticalAccuracyMeters: nil,
+            satelliteCount: nil,
+            fixDurationSeconds: 0,
+            recordedAt: Date()
+        )
+        XCTAssertTrue(try ZumenSiteFiles.refreshGeneratedCoordinates(points: [first], zone: 8, projectName: project.name, at: root))
+        let directory = try ProjectStore.projectDirectory(project.name, at: root)
+        let generated = directory.appendingPathComponent("座標簿/座標一覧.csv")
+        let firstText = try String(contentsOf: generated, encoding: .utf8)
+        XCTAssertTrue(firstText.contains("T1"))
+        let second = CoordinateBookEntry(
+            name: "T9",
+            latitudeDegrees: 35.2,
+            longitudeDegrees: 136.9,
+            ellipsoidalHeightMeters: 2,
+            horizontalAccuracyMeters: 0,
+            verticalAccuracyMeters: nil,
+            satelliteCount: nil,
+            fixDurationSeconds: 0,
+            recordedAt: Date()
+        )
+        XCTAssertTrue(try ZumenSiteFiles.refreshGeneratedCoordinates(points: [second], zone: 8, projectName: project.name, at: root))
+        let secondText = try String(contentsOf: generated, encoding: .utf8)
+        XCTAssertTrue(secondText.contains("T9"))
+        XCTAssertFalse(secondText.contains("T1"))
+
+        let userRoot = FileManager.default.temporaryDirectory.appendingPathComponent("zumen-user-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: userRoot) }
+        let userProject = try ProjectStore.create(name: "利用者", at: userRoot)
+        try ZumenSiteFiles.saveCoordinateOriginal(
+            data: Data("利用者が入れた".utf8),
+            fileName: "座標一覧.csv",
+            projectName: userProject.name,
+            at: userRoot
+        )
+        XCTAssertFalse(try ZumenSiteFiles.refreshGeneratedCoordinates(points: [first], zone: 8, projectName: userProject.name, at: userRoot))
+        let userDirectory = try ProjectStore.projectDirectory(userProject.name, at: userRoot)
+        let kept = try String(contentsOf: userDirectory.appendingPathComponent("座標簿/座標一覧.csv"), encoding: .utf8)
+        XCTAssertEqual(kept, "利用者が入れた")
+    }
+
+    func testFetchRejectsCountThatDoesNotMatchKazu() async {
+        let http = FakeZumenHTTP()
+        http.replies["GET https://srv.test/zumen/v1/genba/local-1/zahyo?kara=0&kazu=5000"] = (200, Data(#"{"na":"点.csv","sha256":"aa","kazu":2,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":null,"ten":[{"na":"T1","x":1,"y":2,"z":null}]}"#.utf8))
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: "aa")
+        guard case let .failed(failure) = outcome else { return XCTFail("点数の食い違いを通した") }
+        XCTAssertEqual(failure.reason, ZumenCopy.countMismatch)
+    }
+
+    func testZoneGateReportsBothZones() {
+        XCTAssertEqual(
+            ZumenZoneGate.conflict(returned: 9, site: 8, siteChosen: true),
+            "返った系は 9系、現場の系は 8系です。取り込みません。"
+        )
+        XCTAssertNil(ZumenZoneGate.conflict(returned: 8, site: 8, siteChosen: true))
+        XCTAssertNil(ZumenZoneGate.conflict(returned: 9, site: 8, siteChosen: false))
+    }
+
+    func testEmptyReturnedListIsRejectedByCount() {
+        let list = ZumenReturnedList(name: "点.csv", sha256: "aa", count: 0, heightKind: "不明", zone: 8, notes: [], points: [])
+        XCTAssertTrue(list.points.isEmpty)
+        XCTAssertEqual(ZumenCopy.emptyReturnedList, "返ってきた座標が0点です。取り込みません。")
     }
 
     func testSenderRecordsUploadHashAndNotes() async {

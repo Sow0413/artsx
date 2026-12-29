@@ -199,6 +199,14 @@ struct ZumenSendSheet: View {
             Text(text)
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("zumen-confirm-text")
+            Text(session.destinationText)
+                .font(SurveyType(16, .semibold))
+                .accessibilityIdentifier("zumen-destination")
+            if session.offersDeviceOnly {
+                ZumenGuideButton(title: ZumenCopy.sendDeviceOnly, systemImage: "iphone", identifier: "zumen-device-only", prominent: false) {
+                    session.chooseDeviceOnly()
+                }
+            }
             ForEach(blocked) { failure in
                 Text("\(failure.name)  \(failure.reason)")
                     .font(SurveyType(16, .semibold))
@@ -230,6 +238,7 @@ struct ZumenSendSheet: View {
         let notes: [String] = session.uploadNotes + (session.returnedList?.notes ?? [])
         let list: ZumenReturnedList? = session.returnedList
         let imported: Bool = list.map { session.importedSHA256 == $0.sha256 } ?? false
+        let showsImport: Bool = session.showsImportButton
         return VStack(alignment: .leading, spacing: 16) {
             Text(text)
                 .font(SurveyType(22, .heavy))
@@ -252,22 +261,21 @@ struct ZumenSendSheet: View {
                     .font(SurveyType(16, .semibold))
                     .accessibilityIdentifier("zumen-list-notice")
             }
-            if list != nil, !imported {
+            if showsImport {
                 ZumenGuideButton(title: ZumenCopy.importBook, systemImage: "tray.and.arrow.down", identifier: "zumen-import-book", prominent: true) {
                     session.importReturnedList()
                 }
             }
-            ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported) {
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported || !showsImport) {
                 session.close()
             }
-            if !field.bookZoneChoices.isEmpty {
+            if session.pendingReturnedZone, !field.bookZoneChoices.isEmpty {
                 Text(ZumenCopy.chooseZone)
                     .font(SurveyType(16, .semibold))
                     .accessibilityIdentifier("zumen-choose-zone")
                 ForEach(field.bookZoneChoices, id: \.self) { zone in
                     ZumenGuideButton(title: WorldCrsRegistry.label(zone), systemImage: "globe", identifier: "zumen-book-zone-\(zone)", prominent: false) {
-                        field.acceptBookZone(zone)
-                        session.markImportedIfBookGrew()
+                        session.importReturnedList(zone: zone)
                     }
                 }
             }

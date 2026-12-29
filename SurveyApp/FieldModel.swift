@@ -4225,35 +4225,62 @@ final class FieldModel: ObservableObject {
     }
 
     enum ReturnedImport {
-        case imported
+        case imported(String)
         case needsZone
         case failed(String)
     }
 
-    /// サーバーから返った一覧を座標簿へ入れる。系が無い時は推測しない。
-    func importReturnedCoordinates(_ list: ZumenReturnedList) -> ReturnedImport {
-        guard drawing.project != nil else { return .failed("先に現場を選んでください。") }
-        let data = list.bookCSV()
-        let filename = list.name.isEmpty ? "返却座標.csv" : list.name
-        if let zone = list.zone, PlaneRectangular.isKnown(zone) {
-            commitPlaneBook(data, filename: filename, zone: zone, adoptZone: true, source: .chosen)
-            return bookNote == "読み込めませんでした。" ? .failed(bookNote ?? "読み込めませんでした。") : .imported
+    /// サーバーから返った一覧を座標簿へ入れる。CSV には直さず、元のファイルも書き換えない。同じ名前の点は入れない。
+    func importReturnedCoordinates(_ list: ZumenReturnedList, chosenZone: Int? = nil) -> ReturnedImport {
+        guard let project = drawing.project else { return .failed("先に現場を選んでください。") }
+        if list.points.isEmpty { return .failed(ZumenCopy.emptyReturnedList) }
+        if !list.countMatches { return .failed(ZumenCopy.countMismatch) }
+        let zone: Int
+        if let returned = list.zone, PlaneRectangular.isKnown(returned) {
+            if let conflict = ZumenZoneGate.conflict(returned: returned, site: trustedZone, siteChosen: zoneIsExplicit) {
+                return .failed(conflict)
+            }
+            zone = returned
+        } else if zoneIsExplicit, let trustedZone {
+            zone = trustedZone
+        } else if let chosenZone, PlaneRectangular.isKnown(chosenZone) {
+            zone = chosenZone
+        } else {
+            bookZoneChoices = PlaneRectangular.zones.map(\.number)
+            bookNote = ZumenCopy.chooseZone
+            exportMessage = bookNote
+            return .needsZone
         }
-        if zoneIsExplicit, let trustedZone {
-            commitPlaneBook(
-                data,
-                filename: filename,
-                zone: trustedZone,
-                adoptZone: true,
-                source: trustedZoneSource ?? .chosen
-            )
-            return bookNote == "読み込めませんでした。" ? .failed(bookNote ?? "読み込めませんでした。") : .imported
+        let entries = list.bookEntries(zone: zone)
+        if entries.isEmpty { return .failed(ZumenCopy.emptyReturnedList) }
+        let existing = Set(basicPoints().map(\.name))
+        let prepared = ZumenBookImport.prepare(entries: entries, existingNames: existing)
+        do {
+            if !prepared.added.isEmpty {
+                try ProjectStore.saveCoordinates(prepared.added, projectName: project.name, at: drawing.projectsRoot)
+            }
+        } catch {
+            return .failed("読み込めませんでした。")
         }
-        pendingBook = (data, filename)
-        bookZoneChoices = PlaneRectangular.zones.map(\.number)
-        bookNote = ZumenCopy.chooseZone
-        exportMessage = bookNote
-        return .needsZone
+        if list.zone != nil, !zoneIsExplicit {
+            applyExplicitZone(zone, source: .chosen)
+        } else if chosenZone != nil {
+            applyExplicitZone(zone, source: .chosen)
+        }
+        bookZoneChoices = []
+        basicRevision += 1
+        reloadProjectMarks()
+        var parts = ["座標簿へ \(prepared.added.count) 点入れました"]
+        if !prepared.skippedNames.isEmpty {
+            parts.append(ZumenCopy.skippedNames(prepared.skippedNames))
+        }
+        if list.heightKind == "標高", list.points.contains(where: { $0.heightMeters != nil }) {
+            parts.append(ZumenCopy.orthometricNotStored)
+        }
+        let note = parts.joined(separator: "。")
+        bookNote = note
+        exportMessage = note
+        return .imported(note)
     }
 
     func acceptBookZone(_ zone: Int) {
