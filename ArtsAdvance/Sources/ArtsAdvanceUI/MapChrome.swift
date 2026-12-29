@@ -2,6 +2,22 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
+/// 司令塔の見た目。縦横と明暗のどちらでも同じ濃い板にする。
+enum CommandTowerTheme {
+    static let panel = Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.94)
+    static let panelSolid = Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255)
+    static let ink = Color.white
+    /// 白の 82%。濃い板の上で 4.5:1 を超える。
+    static let secondary = Color.white.opacity(0.82)
+    static let line = Color.white.opacity(0.34)
+    static let leave = Color(red: 0.62, green: 0.82, blue: 1)
+    static let danger = Color(red: 1, green: 0.58, blue: 0.58)
+    static let selected = Color(red: 1, green: 0.62, blue: 0.16)
+    static let selectedInk = Color(red: 0.12, green: 0.08, blue: 0.02)
+    static let warn = Color(red: 1, green: 0.78, blue: 0.32)
+    static let chip = Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.94)
+}
+
 /// 既存の RTK 入口ボタンの寸法。文字は footnote / heavy（14pt 指定が載るスタイル）、
 /// 左右 10・上下 4・角 8・線 1。対話ボタンの下限であり基準。この数値は変えない。
 enum RTKControlMetrics {
@@ -43,26 +59,19 @@ extension View {
 private struct RTKControlChromeModifier: ViewModifier {
     var prominent: Bool
     var destructive: Bool
-    @Environment(\.commandReadableChrome) private var readable
-
     func body(content: Content) -> some View {
         content
             .font(RTKControlMetrics.font)
-            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .foregroundStyle(prominent ? CommandTowerTheme.selectedInk : (destructive ? CommandTowerTheme.danger : CommandTowerTheme.ink))
             .padding(.horizontal, RTKControlMetrics.horizontalPadding)
             .padding(.vertical, RTKControlMetrics.verticalPadding)
             .background {
-                if readable {
-                    RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
-                        .fill(.regularMaterial)
-                } else {
-                    RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                }
+                RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
+                    .fill(prominent ? CommandTowerTheme.selected : CommandTowerTheme.panelSolid)
             }
             .overlay(
                 RoundedRectangle(cornerRadius: RTKControlMetrics.cornerRadius, style: .continuous)
-                    .stroke(Color.primary.opacity(prominent ? 0.55 : (readable ? 0.38 : 0.22)), lineWidth: RTKControlMetrics.lineWidth)
+                    .stroke(prominent ? CommandTowerTheme.selected : CommandTowerTheme.line, lineWidth: prominent ? 2 : RTKControlMetrics.lineWidth)
             )
             .fixedSize()
     }
@@ -84,7 +93,7 @@ extension View {
     func commandReadablePlate() -> some View {
         padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(CommandTowerTheme.panelSolid, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -118,12 +127,12 @@ struct GSIAttributionLabel: View {
     var body: some View {
         Text("地理院タイル / 出典：国土地理院")
             .font(GSIAttributionMetrics.font)
-            .foregroundStyle(.primary.opacity(GSIAttributionMetrics.inkOpacity))
+            .foregroundStyle(CommandTowerTheme.ink)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: true)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(CommandTowerTheme.chip, in: Capsule())
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("gsi-attribution")
             .accessibilityLabel("地理院タイル。出典：国土地理院")
@@ -145,7 +154,7 @@ struct CommandButton: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
+        .opacity(isDisabled ? 0.7 : 1)
         .modifier(OptionalAccessibilityID(identifier: identifier))
     }
 }

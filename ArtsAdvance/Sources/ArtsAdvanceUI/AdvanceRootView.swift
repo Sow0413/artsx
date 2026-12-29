@@ -75,6 +75,9 @@ public struct AdvanceRootView: View {
             }
         }
         .environmentObject(vm)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+        .foregroundStyle(CommandTowerTheme.ink)
         .onAppear { vm.start() }
         .onDisappear { vm.stop() }
         .accessibilityElement(children: .contain)
@@ -125,19 +128,10 @@ private struct HuggingPanel<V: View>: View {
         }
         .scrollDisabled(contentHeight > 1 && contentHeight <= maxHeight + 0.5)
         .frame(width: width, height: panelHeight, alignment: .top)
-        .background {
-            switch style {
-            case .sidebar:
-                shape.fill(.ultraThinMaterial)
-            case .detail:
-                ZStack {
-                    shape.fill(.ultraThinMaterial).opacity(0.32)
-                    shape.fill(Color.black.opacity(0.10))
-                }
-            }
-        }
+        .background(shape.fill(CommandTowerTheme.panel))
         .clipShape(shape)
-        .environment(\.commandReadableChrome, style == .detail)
+        .environment(\.commandReadableChrome, true)
+        .foregroundStyle(CommandTowerTheme.ink)
         .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
     }
 }

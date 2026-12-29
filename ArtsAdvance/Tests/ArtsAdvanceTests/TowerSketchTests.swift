@@ -121,7 +121,7 @@ final class TowerSketchTests: XCTestCase {
         XCTAssertEqual(TowerSketchCodes.symbolCodes, ["circle", "triangle", "square", "square_x", "double_circle", "diamond", "cross", "plus"])
         XCTAssertEqual(TowerSketchCodes.colorCodes, ["red", "blue", "green", "orange", "purple", "black"])
         XCTAssertEqual(TowerSketchCodes.lineStyleCodes, ["solid", "dashed", "dotted", "dash_dot", "dash_dot_dot"])
-        XCTAssertEqual(TowerSketchCodes.displayColor("nope"), "blue")
+        XCTAssertEqual(TowerSketchCodes.displayColor("nope"), "orange")
         XCTAssertEqual(TowerSketchCodes.displayLineStyle("nope"), "solid")
     }
 }

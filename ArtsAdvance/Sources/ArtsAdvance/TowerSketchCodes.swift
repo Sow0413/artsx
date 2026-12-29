@@ -42,7 +42,7 @@ public enum TowerSketchCodes {
         "dash_dot_dot": "二点鎖線",
     ]
 
-    public static let defaultColor = "blue"
+    public static let defaultColor = "orange"
     public static let defaultLineStyle = "solid"
 
     /// 画面に出す記号。知らないコードと空は標準（nil）。

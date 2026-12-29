@@ -125,7 +125,8 @@ struct CommandTowerHost: View {
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .foregroundStyle(Color.white)
+                    .background(Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.94), in: Capsule())
                     .accessibilityIdentifier("demo-banner")
                 Button("最初からやり直す") {
                     Task { await restartDemo() }
@@ -133,7 +134,8 @@ struct CommandTowerHost: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+                .foregroundStyle(Color.white)
+                .background(Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.94), in: Capsule())
                 .accessibilityIdentifier("demo-reset")
                 Spacer(minLength: 0)
             }

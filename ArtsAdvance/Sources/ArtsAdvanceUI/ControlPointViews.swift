@@ -12,7 +12,7 @@ struct ControlPointListView: View {
         List {
             CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
             if let summary = store.controls.activeCorrectionSummary(now: store.clock.now()) {
-                Text(summary).font(.caption).foregroundStyle(.secondary)
+                Text(summary).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
                     .accessibilityIdentifier("control-correction-summary")
             }
             if store.controls.activeCorrection != nil {
@@ -24,21 +24,21 @@ struct ControlPointListView: View {
                 .accessibilityIdentifier("control-correction-apply")
             }
             if let notice = store.controls.notice {
-                Text(notice).font(.caption).foregroundStyle(.orange)
+                Text(notice).font(.caption).foregroundStyle(CommandTowerTheme.warn)
             }
             if let notice = store.projectionNotice {
-                Text(notice).font(.caption).foregroundStyle(.orange)
+                Text(notice).font(.caption).foregroundStyle(CommandTowerTheme.warn)
             }
             if store.controlRows.isEmpty {
-                Text("基準点がありません").font(.subheadline).foregroundStyle(.secondary)
+                Text("基準点がありません").font(.subheadline).foregroundStyle(CommandTowerTheme.secondary)
             }
             ForEach(store.controlRows) { row in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.name).font(.subheadline.weight(.semibold))
                     Text("\(row.kind) · \(row.gradeText) · \(row.heightKindText)")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                     Text(row.verificationText).font(.caption2)
-                    Text(row.correctionText).font(.caption2).foregroundStyle(.secondary)
+                    Text(row.correctionText).font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { store.selectControlPoint(row.id) }
@@ -76,14 +76,14 @@ struct ControlPointDetailView: View {
                         LabeledContent("標本", value: samples)
                     }
                     if let optimism = row.optimismText {
-                        Text(optimism).font(.caption).foregroundStyle(.secondary)
+                        Text(optimism).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
                     }
                     if let vertical = row.verticalNoteText {
-                        Text(vertical).font(.caption).foregroundStyle(.secondary)
+                        Text(vertical).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
                     }
                     LabeledContent("補正", value: row.correctionText)
                     if !point.sourceNote.isEmpty {
-                        Text(point.sourceNote).font(.caption2).foregroundStyle(.secondary)
+                        Text(point.sourceNote).font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                     }
                     CommandButton(title: "基準点の一覧", identifier: "control-points-back") { store.show(.controlPoints) }
                 }

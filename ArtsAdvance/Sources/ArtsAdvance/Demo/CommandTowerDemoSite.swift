@@ -10,9 +10,11 @@ public enum CommandTowerDemoSite {
     public static let siteName = "みどり野公園"
     public static let crs = "JGD2011/9"
     public static let zone = 9
-    /// 国営昭和記念公園「みんなの原っぱ」付近。開けた芝生。
-    public static let originLatitude = 35.71048
-    public static let originLongitude = 139.39629
+    /// 都立大島小松川公園の大きな芝生。航空写真でも標準地図でも、点が道や建物に乗らない。
+    public static let originLatitude = 35.6930382
+    public static let originLongitude = 139.8511734
+    /// 元の配置のままでは芝生からはみ出すので、同じ形のまま縮める。
+    public static let layoutScale = 0.48
 
     public struct Spot: Equatable, Sendable {
         public var name: String
@@ -28,13 +30,13 @@ public enum CommandTowerDemoSite {
     }
 
     public static let spots: [Spot] = offsets.map { item in
-        let plane = plane(north: item.n, east: item.e)
+        let plane = plane(north: item.n * layoutScale, east: item.e * layoutScale)
         return Spot(name: item.name, northing: plane.northing, easting: plane.easting, latitude: plane.latitude, longitude: plane.longitude)
     }
 
     public static let controlPoints: [ControlPoint] = [
-        control("CP1", name: "基準点A", kind: "三角点", grade: "四等", north: -150, east: -40),
-        control("CP2", name: "基準点B", kind: "水準点", grade: "二等", north: 145, east: 55),
+        control("CP1", name: "基準点A", kind: "三角点", grade: "四等", north: -150 * layoutScale, east: -40 * layoutScale),
+        control("CP2", name: "基準点B", kind: "水準点", grade: "二等", north: 145 * layoutScale, east: 55 * layoutScale),
     ]
 
     public static func spot(named name: String) -> Spot? {

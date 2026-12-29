@@ -12,7 +12,7 @@ struct SnapshotShareView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("今の現場データをひとまとめにして、ファイルで渡します。圏外でも共有シートと AirDrop が使えます。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             CommandButton(title: "スナップショットを作る", identifier: "snapshot-create") {
                 store.createSnapshot()
@@ -22,11 +22,11 @@ struct SnapshotShareView: View {
                     Text("作りました").font(.subheadline.weight(.semibold))
                     Text(snap.summaryText).font(.caption)
                         .accessibilityIdentifier("snapshot-summary")
-                    Text("作成 \(snap.createdAt)").font(.caption2).foregroundStyle(.secondary)
+                    Text("作成 \(snap.createdAt)").font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                         .accessibilityIdentifier("snapshot-created-at")
-                    Text("現場 \(snap.siteID) · \(snap.crs)").font(.caption2).foregroundStyle(.secondary)
+                    Text("現場 \(snap.siteID) · \(snap.crs)").font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                     Text("割り振りは保存済みだけです。下書きは入れていません。")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(CommandTowerTheme.secondary)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("snapshot-ready")
@@ -38,7 +38,7 @@ struct SnapshotShareView: View {
                 }
             }
             if let message = store.snapshotMessage {
-                Text(message).font(.caption).foregroundStyle(.red)
+                Text(message).font(.caption).foregroundStyle(CommandTowerTheme.danger)
                     .accessibilityIdentifier("snapshot-error")
             }
             CommandButton(title: "採否へ戻る", identifier: "snapshot-back") { store.show(.reviewQueue) }

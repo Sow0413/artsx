@@ -44,7 +44,7 @@ struct OperationsPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("割り振り")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             CommandButton(title: "残りを均等に割る", identifier: "assign-split") { store.splitRemaining() }
             CommandButton(title: "割り振りを保存", identifier: "assign-save", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
                 Task { await store.saveAssignment() }
@@ -60,9 +60,6 @@ struct OperationsPanel: View {
         let showPending = store.capabilities.pendingObservations && !store.book.pending.isEmpty
         if showNewPoint || showPending || store.detail == .newPoint {
             VStack(alignment: .leading, spacing: 6) {
-                Text("観測")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
                 if showNewPoint {
                     CommandButton(title: "新点観測", identifier: "new-point-start", prominent: store.detail == .newPoint) {
                         store.startNewPointObservation()
@@ -74,11 +71,11 @@ struct OperationsPanel: View {
                 if showPending {
                     ForEach(store.book.pending) { item in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.pointName)  \(item.roverNo ?? "")")
+                            Text(pendingTitle(item))
                                 .font(.caption.weight(.semibold))
                             Text(pendingLine(item))
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(CommandTowerTheme.secondary)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("book-pending-\(item.obsID)")
@@ -89,6 +86,11 @@ struct OperationsPanel: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("tower-ops-slot")
         }
+    }
+
+    private func pendingTitle(_ item: PendingBookObservation) -> String {
+        if let rover = item.roverNo, !rover.isEmpty { return "\(item.pointName)  \(rover)" }
+        return item.pointName
     }
 
     private func pendingLine(_ item: PendingBookObservation) -> String {

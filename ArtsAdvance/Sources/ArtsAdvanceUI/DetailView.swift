@@ -73,7 +73,7 @@ struct RoverDetailView: View {
                 LabeledContent("担当", value: t.progressLabel)
                 Section("担当点") { ForEach(store.assignment.points(of: roverNo), id: \.self) { Text($0) } }
                 CommandButton(title: "この子機を外す", role: .destructive) { Task { await store.removeSelectedRover() } }
-                if let m = store.requests.message { Text(m).font(.caption).foregroundStyle(.red) }
+                if let m = store.requests.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
             }
             .navigationTitle(roverNo)
         } else { Text("子機がいません") }
@@ -124,7 +124,7 @@ struct PointDetailView: View {
                         }
                     }
                     if let m = store.bookMessage {
-                        Text(m).font(.caption).foregroundStyle(.secondary)
+                        Text(m).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
                             .accessibilityIdentifier("book-message")
                     }
                 }
@@ -132,7 +132,7 @@ struct PointDetailView: View {
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
                 Text("割り振り")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CommandTowerTheme.secondary)
                 LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
                 Picker("子機", selection: $target) {
                     Text("選ぶ").tag("")
@@ -140,11 +140,25 @@ struct PointDetailView: View {
                 }
                 .pickerStyle(.menu)
                 .font(.footnote)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { pointActions(r.point.name) }
-                    VStack(alignment: .leading, spacing: 6) { pointActions(r.point.name) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        CommandButton(title: "付ける") {
+                            do { try store.assignment.assign([r.point.name], to: target) } catch {}
+                        }
+                        CommandButton(title: "移す") {
+                            do { try store.assignment.move([r.point.name], to: target) } catch {}
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        CommandButton(title: "外す", isDisabled: store.assignment.rover(of: r.point.name) == nil) {
+                            store.assignment.unassign([r.point.name])
+                        }
+                        CommandButton(title: "保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
+                            Task { await store.saveAssignment() }
+                        }
+                    }
                 }
-                if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(.red) }
+                if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
             }
             .font(.footnote)
             .padding(.horizontal, 8)
@@ -154,20 +168,6 @@ struct PointDetailView: View {
         }
     }
 
-    @ViewBuilder private func pointActions(_ name: String) -> some View {
-        CommandButton(title: "付ける") {
-            do { try store.assignment.assign([name], to: target) } catch {}
-        }
-        CommandButton(title: "移す") {
-            do { try store.assignment.move([name], to: target) } catch {}
-        }
-        CommandButton(title: "外す", isDisabled: store.assignment.rover(of: name) == nil) {
-            store.assignment.unassign([name])
-        }
-        CommandButton(title: "保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
-            Task { await store.saveAssignment() }
-        }
-    }
 }
 
 struct ReviewQueueView: View {
@@ -193,7 +193,7 @@ struct ReviewQueueView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text("理由（FLOAT の採用と、却下に必要）")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CommandTowerTheme.secondary)
                     TextField("理由を入力", text: Binding(get: { row.reasonDraft }, set: { store.setReason($0, for: row.id) }), axis: .vertical)
                         .font(.footnote)
                         .lineLimit(3)
@@ -202,7 +202,7 @@ struct ReviewQueueView: View {
                     if let h = row.adoptHint {
                         Text(h)
                             .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(CommandTowerTheme.warn)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("review-reason-hint")
                     }
@@ -218,7 +218,7 @@ struct ReviewQueueView: View {
                 Text("食い違い（同じ観測番号で中身が違う）").font(.caption.weight(.semibold))
                 ForEach(store.mismatched) { Text("\($0.pointName) \($0.roverNo) \($0.obsID)") }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.horizontal, 4)
         .navigationTitle("採否 \(store.pendingCount)")
@@ -259,7 +259,7 @@ struct JoinQRView: View {
                 HStack(spacing: 6) { joinActions }
                 VStack(spacing: 6) { joinActions }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .commandReadablePlate()
@@ -286,7 +286,7 @@ struct SurveyorLoginView: View {
                 HStack(spacing: 6) { loginActions }
                 VStack(alignment: .leading, spacing: 6) { loginActions }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .navigationTitle("測量士ログイン")
@@ -315,7 +315,7 @@ struct CreateSiteView: View {
             TextField("現場の名前", text: $name)
             Stepper("上限 \(cap) 台", value: $cap, in: 1...10)
             CommandButton(title: "作成") { Task { await store.create(caseCode: code, crs: crs, name: name, cap: cap) } }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .task { await store.loadCases() }
         .navigationTitle("現場の作成")
@@ -336,7 +336,7 @@ struct CloseSiteView: View {
             CommandButton(title: "現場を閉じる", role: .destructive) {
                 if store.closeWarning != nil { confirm = true } else { Task { _ = await store.closeSite(confirmed: false) } }
             }
-            if let m = store.site.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.site.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .confirmationDialog(store.closeWarning ?? "", isPresented: $confirm) {
@@ -354,8 +354,6 @@ struct NewPointOperationView: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 8) {
-            Text("新点観測")
-                .font(.headline)
             Text("地図の好きな場所を押すと仮の点を置きます。押した場所はだいたいの目標です。測ったあとは同じ名前のまま、実測の座標と高さに置き換えます。")
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
@@ -369,7 +367,7 @@ struct NewPointOperationView: View {
             }
             Text("子機")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             HStack(spacing: 6) {
                 ForEach(store.assignment.roverList, id: \.self) { rover in
                     CommandButton(title: rover, identifier: "new-point-rover-\(rover)",
@@ -390,7 +388,7 @@ struct NewPointOperationView: View {
             if let m = store.newPointMessage {
                 Text(m)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CommandTowerTheme.secondary)
                     .accessibilityIdentifier("new-point-message")
             }
         }

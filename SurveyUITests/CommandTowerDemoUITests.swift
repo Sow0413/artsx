@@ -35,6 +35,7 @@ final class CommandTowerDemoUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["gsi-attribution"].waitForExistence(timeout: 8), "出典が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["map-fit-all"].waitForExistence(timeout: 5), "全体表示が無い")
         XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].waitForExistence(timeout: 8), "点の印が出ない")
+        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 8), "開始直後に子機の矢印が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["tower-main-bar"].waitForExistence(timeout: 5), "主要ボタンが無い")
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         if orientation == .landscapeLeft {

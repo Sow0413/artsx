@@ -480,6 +480,10 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     private func finishMeasureLocked(rover: inout Rover, point: String, now: Date) {
         let key = PointName.key(point)
         donePoints.insert(key)
+        if let spot = spotLocked(named: point) {
+            donePoints.insert(PointName.key(spot.name))
+            donePoints.insert(PointName.key(pidLocked(for: spot)))
+        }
         rover.measureLeft = 0
         rover.routeDone.insert(key)
         obsSerial += 1
@@ -526,10 +530,10 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     private func nextTargetLocked(for rover: Rover) -> String? {
         let mine = assignments.filter { $0.value == rover.no }.map(\.key).sorted { PointName.areInIncreasingOrder($0, $1) }
         // 「ここを測って」の新点は、残りの計画点より先に向かう。
-        if let next = mine.first(where: { extraSpots[$0] != nil && !donePoints.contains($0) && !rover.routeDone.contains($0) }) {
+        if let next = mine.first(where: { extraSpots[$0] != nil && !isDoneLocked($0) && !rover.routeDone.contains($0) }) {
             return spotLocked(named: next)?.name ?? next
         }
-        if let next = mine.first(where: { !donePoints.contains($0) && !rover.routeDone.contains($0) }) {
+        if let next = mine.first(where: { !isDoneLocked($0) && !rover.routeDone.contains($0) }) {
             return spotLocked(named: next)?.name ?? next
         }
         // 担当が終わっても止まらない。芝生の上の計画点を順に回る。
@@ -542,13 +546,13 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
 
     private func retargetLocked() {
         for i in rovers.indices {
-            let pendingNew = assignments.contains { $0.value == rovers[i].no && extraSpots[$0.key] != nil && !donePoints.contains($0.key) }
+            let pendingNew = assignments.contains { $0.value == rovers[i].no && extraSpots[$0.key] != nil && !isDoneLocked($0.key) }
             if pendingNew {
                 rovers[i].measureLeft = 0
                 rovers[i].target = nextTargetLocked(for: rovers[i])
                 continue
             }
-            if let target = rovers[i].target, assignments[PointName.key(target)] == rovers[i].no, !donePoints.contains(PointName.key(target)) {
+            if let target = rovers[i].target, roverLocked(forTarget: target) == rovers[i].no, !isDoneLocked(target) {
                 continue
             }
             rovers[i].target = nextTargetLocked(for: rovers[i])
@@ -755,8 +759,8 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
             let origin = SitePlane.project(latitude: CommandTowerDemoSite.originLatitude, longitude: CommandTowerDemoSite.originLongitude, zone: CommandTowerDemoSite.zone)
             var rover = Rover(
                 no: item.0, device: item.1, name: item.2,
-                northing: (origin?.northing ?? 0) + item.4,
-                easting: (origin?.easting ?? 0) + item.5,
+                northing: (origin?.northing ?? 0) + item.4 * CommandTowerDemoSite.layoutScale,
+                easting: (origin?.easting ?? 0) + item.5 * CommandTowerDemoSite.layoutScale,
                 heading: 30, hacc: item.7, battery: item.8, fix: item.6,
                 source: item.6 == "単独" ? "" : "NTRIP", age: item.6 == "FLOAT" ? 12 : 1.2,
                 correctionOK: item.6 == "FIX", lastAt: now, staleAfter: nil,
@@ -857,21 +861,38 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     }
 
     private func pendingBookJSON() -> [[String: Any]] {
-        var rows: [[String: Any]] = observations.map { item in
-            [
-                "obs_id": item.candidate.obsID, "point_id": item.candidate.pointUUID, "pid": item.markName,
+        var seen = Set<String>()
+        var rows: [[String: Any]] = []
+        for item in observations {
+            let obs = item.candidate.obsID
+            guard seen.insert(obs).inserted else { continue }
+            rows.append([
+                "obs_id": obs, "point_id": item.candidate.pointUUID, "pid": item.markName,
                 "point_name": item.markName, "rover_no": item.candidate.roverNo,
                 "N": item.northing, "E": item.easting, "fix_state": item.solution == .fix ? "fix" : "float",
-            ]
+            ])
         }
         for (key, fix) in measured {
-            guard adoptedBook[key] == nil, let obs = fix.obsID else { continue }
+            guard adoptedBook[key] == nil, let obs = fix.obsID, seen.insert(obs).inserted else { continue }
             rows.append([
                 "obs_id": obs, "point_id": key, "pid": key, "point_name": extraSpots[key]?.name ?? key,
                 "N": fix.n as Any, "E": fix.e as Any, "height": fix.h as Any, "fix_state": "fix",
             ])
         }
         return rows
+    }
+
+    private func isDoneLocked(_ name: String) -> Bool {
+        let key = PointName.key(name)
+        if donePoints.contains(key) { return true }
+        guard let spot = spotLocked(named: name) else { return false }
+        return donePoints.contains(PointName.key(spot.name)) || donePoints.contains(PointName.key(pidLocked(for: spot)))
+    }
+
+    private func roverLocked(forTarget target: String) -> String? {
+        if let rover = assignments[PointName.key(target)] { return rover }
+        guard let spot = spotLocked(named: target) else { return nil }
+        return roverLocked(for: spot)
     }
 
     private func adoptBook(pid: String, body: [String: Any]?) -> Reply {

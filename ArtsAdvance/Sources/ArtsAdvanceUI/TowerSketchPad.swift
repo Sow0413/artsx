@@ -163,7 +163,7 @@ struct TowerSketchPad: View {
                 if area.crosses {
                     Text("線が交差しています")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(CommandTowerTheme.danger)
                         .accessibilityIdentifier("tower-sketch-cross-warning")
                 }
             }

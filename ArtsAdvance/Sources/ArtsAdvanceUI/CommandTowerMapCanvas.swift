@@ -10,6 +10,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
     let store: AdvanceStore
     var plotInsets: CommandPlotInsets
     var fitToken: Int
+    var baseMap: BaseMapStyle = .gsiPhoto
     var onSelect: (String) -> Void
     var onMapTap: ((Double, Double) -> Void)? = nil
 
@@ -26,7 +27,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         map.isZoomEnabled = true
         map.isScrollEnabled = true
         map.backgroundColor = UIColor(red: 0.80, green: 0.86, blue: 0.78, alpha: 1)
-        context.coordinator.installTiles(on: map)
+        context.coordinator.installTiles(on: map, style: baseMap)
         context.coordinator.installTap(on: map)
         map.accessibilityIdentifier = "command-tower-map"
         return map
@@ -35,7 +36,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.onSelect = onSelect
         context.coordinator.onMapTap = onMapTap
-        context.coordinator.sync(map: map, store: store, insets: plotInsets, fitToken: fitToken)
+        context.coordinator.sync(map: map, store: store, insets: plotInsets, fitToken: fitToken, style: baseMap)
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
@@ -48,6 +49,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         private var fittedToken = -1
         private var tileFailures = 0
         private var drawing = false
+        private var tileStyle: BaseMapStyle = .gsiPhoto
 
         init(onSelect: @escaping (String) -> Void, onMapTap: ((Double, Double) -> Void)?) {
             self.onSelect = onSelect
@@ -88,8 +90,9 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             onMapTap?(coord.latitude, coord.longitude)
         }
 
-        func installTiles(on map: MKMapView) {
-            let overlay = GSICommandTileOverlay()
+        func installTiles(on map: MKMapView, style: BaseMapStyle) {
+            tileStyle = style
+            let overlay = GSICommandTileOverlay(style: style)
             overlay.canReplaceMapContent = true
             overlay.onLoadFailed = { [weak self, weak map] in
                 DispatchQueue.main.async {
@@ -102,14 +105,30 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             map.addOverlay(overlay, level: .aboveLabels)
         }
 
+        private func replaceTiles(on map: MKMapView, style: BaseMapStyle) {
+            if let overlay = tileOverlay { map.removeOverlay(overlay) }
+            tileFailures = 0
+            installTiles(on: map, style: style)
+            restackSketches(on: map)
+        }
+
         private func showAppleMap(on map: MKMapView) {
             guard let overlay = tileOverlay, overlay.canReplaceMapContent else { return }
             overlay.canReplaceMapContent = false
             map.removeOverlay(overlay)
             map.addOverlay(overlay, level: .aboveLabels)
+            restackSketches(on: map)
         }
 
-        func sync(map: MKMapView, store: AdvanceStore, insets: CommandPlotInsets, fitToken: Int) {
+        private func restackSketches(on map: MKMapView) {
+            for overlay in sketchOverlays {
+                map.removeOverlay(overlay)
+                map.addOverlay(overlay, level: .aboveLabels)
+            }
+        }
+
+        func sync(map: MKMapView, store: AdvanceStore, insets: CommandPlotInsets, fitToken: Int, style: BaseMapStyle) {
+            if style != tileStyle { replaceTiles(on: map, style: style) }
             drawing = store.sketches.isDrawing
             var next: [String: TowerAnnotation] = [:]
             let crs = store.board?.crs ?? store.commander.crs
@@ -185,7 +204,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 for (offset, edge) in path.edges.enumerated() {
                     if skip && offset % 2 == 1 { continue }
                     guard let geo = SitePlane.inverse(northing: edge.midNorthing, easting: edge.midEasting, crs: crs) else { continue }
-                    let label = TowerSketchGeometry.edgeLengthText(edge.lengthMeters)
+                    let label = "\(TowerSketchGeometry.edgeLengthText(edge.lengthMeters)) m"
                     let annotation = TowerAnnotation(
                         id: "sketch-edge-\(edgeIndex)",
                         coordinate: CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude),
@@ -236,10 +255,12 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 return MKTileOverlayRenderer(tileOverlay: tiles)
             }
             if let line = overlay as? TowerSketchPolyline {
-                let renderer = MKPolylineRenderer(polyline: line)
+                let renderer = TowerSketchRenderer(polyline: line)
                 renderer.strokeColor = TowerSketchPaint.color(line.colorCode)
-                renderer.lineWidth = 3
+                renderer.lineWidth = 4
                 renderer.lineDashPattern = TowerSketchPaint.dash(line.lineStyleCode)
+                renderer.lineCap = .round
+                renderer.lineJoin = .round
                 return renderer
             }
             return MKOverlayRenderer(overlay: overlay)
@@ -253,12 +274,11 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             view.apply(mark)
             view.isEnabled = !drawing || mark.kind == .point
             switch mark.kind {
-            case .point: view.displayPriority = .required
+            case .point, .rover: view.displayPriority = .required
             case .control: view.displayPriority = .defaultHigh
-            case .rover: view.displayPriority = .defaultHigh
             case .edge: view.displayPriority = .defaultLow
             }
-            view.collisionMode = .rectangle
+            view.collisionMode = mark.kind == .rover ? .none : .rectangle
             mark.boundView = view
             return view
         }
@@ -312,7 +332,7 @@ enum TowerSketchPaint {
         case "orange": return .systemOrange
         case "purple": return .systemPurple
         case "black": return .black
-        default: return .systemBlue
+        default: return .systemOrange
         }
     }
 
@@ -343,13 +363,20 @@ final class TowerAnnotationView: MKAnnotationView {
         canShowCallout = false
         collisionMode = .rectangle
         label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .black
-        label.backgroundColor = UIColor.white.withAlphaComponent(0.92)
+        label.textColor = .white
+        label.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.10, alpha: 0.94)
         label.layer.cornerRadius = 6
         label.layer.masksToBounds = true
+        label.layer.borderWidth = 1
+        label.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
         label.textAlignment = .center
         arrow.image = UIImage(systemName: "location.north.fill")
-        arrow.tintColor = .systemBlue
+        arrow.tintColor = .white
+        arrow.backgroundColor = UIColor(red: 0.05, green: 0.28, blue: 0.72, alpha: 1)
+        arrow.layer.cornerRadius = 9
+        arrow.layer.borderWidth = 1.5
+        arrow.layer.borderColor = UIColor.white.cgColor
+        arrow.clipsToBounds = true
         arrow.contentMode = .scaleAspectFit
         addSubview(glyph)
         addSubview(arrow)
@@ -365,11 +392,11 @@ final class TowerAnnotationView: MKAnnotationView {
         if mark.kind == .edge {
             glyph.isHidden = true
             arrow.isHidden = true
-            label.font = .systemFont(ofSize: 10, weight: .semibold)
+            label.font = .systemFont(ofSize: 11, weight: .bold)
             label.text = " \(mark.title ?? "") "
             label.sizeToFit()
-            let width = max(label.bounds.width + 6, 28)
-            bounds = CGRect(x: 0, y: 0, width: width, height: 16)
+            let width = max(label.bounds.width + 8, 36)
+            bounds = CGRect(x: 0, y: 0, width: width, height: 18)
             label.frame = bounds
             centerOffset = .zero
             return
@@ -389,13 +416,13 @@ final class TowerAnnotationView: MKAnnotationView {
         }
         let glyphW: CGFloat = showGlyph ? 18 : 0
         let width = max(label.bounds.width + 8 + glyphW, 36)
-        let height: CGFloat = mark.kind == .rover ? 34 : 22
+        let height: CGFloat = mark.kind == .rover ? 38 : 22
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         if mark.kind == .rover {
             arrow.isHidden = false
-            arrow.frame = CGRect(x: (width - 14) / 2, y: 0, width: 14, height: 14)
+            arrow.frame = CGRect(x: (width - 18) / 2, y: 0, width: 18, height: 18)
             arrow.transform = CGAffineTransform(rotationAngle: CGFloat(mark.heading) * .pi / 180)
-            label.frame = CGRect(x: 0, y: 14, width: width, height: 18)
+            label.frame = CGRect(x: 0, y: 19, width: width, height: 18)
         } else {
             arrow.isHidden = true
             if showGlyph {
@@ -476,14 +503,30 @@ final class TowerSymbolGlyph: UIView {
     }
 }
 
-/// 地理院の標準地図。z18 までを取り、それより寄った画面は親タイルを切り出して拡大する。
+/// 線の下に白い縁取りを置き、明るい地図でも航空写真でも色が見えるようにする。
+final class TowerSketchRenderer: MKPolylineRenderer {
+    override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
+        let ink = strokeColor
+        let width = lineWidth
+        strokeColor = UIColor.white
+        lineWidth = width + 3.5
+        super.draw(mapRect, zoomScale: zoomScale, in: context)
+        strokeColor = ink
+        lineWidth = width
+        super.draw(mapRect, zoomScale: zoomScale, in: context)
+    }
+}
+
+/// 地理院タイル。z18 までを取り、それより寄った画面は親タイルを切り出して拡大する。
 final class GSICommandTileOverlay: MKTileOverlay {
     var onLoadFailed: (() -> Void)?
     private let lock = NSLock()
     private var parentCache: [String: Data] = [:]
+    private let style: BaseMapStyle
 
-    init() {
-        super.init(urlTemplate: "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png")
+    init(style: BaseMapStyle) {
+        self.style = style
+        super.init(urlTemplate: GSITileCatalog.urlTemplate(for: style))
         minimumZ = 5
         maximumZ = 21
         tileSize = CGSize(width: 256, height: 256)
@@ -491,13 +534,13 @@ final class GSICommandTileOverlay: MKTileOverlay {
     }
 
     override func url(forTilePath path: MKTileOverlayPath) -> URL {
-        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y)
+        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y, style: style)
         return GSITileCatalog.url(for: resolved.source)
     }
 
     override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
-        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y)
-        let key = "\(resolved.source.z)/\(resolved.source.x)/\(resolved.source.y)"
+        let resolved = MapTileOverzoom.resolve(z: path.z, x: path.x, y: path.y, style: style)
+        let key = "\(style.rawValue)/\(resolved.source.z)/\(resolved.source.x)/\(resolved.source.y)"
         lock.lock()
         let cached = parentCache[key]
         lock.unlock()

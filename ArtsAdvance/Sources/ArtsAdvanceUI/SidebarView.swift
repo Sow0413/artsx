@@ -31,19 +31,19 @@ struct SiteHeaderSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("現場")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             Text(header.titleText)
                 .font(.headline.weight(.semibold))
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
                 .accessibilityIdentifier("tower-site-name")
             if let crs = WorldSiteCRS.name(header.crs) ?? header.crs {
-                Text("座標系 \(crs)").font(.caption).foregroundStyle(.secondary)
+                Text("座標系 \(crs)").font(.caption).foregroundStyle(CommandTowerTheme.secondary)
             }
-            Text("進み").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("進み").font(.caption.weight(.semibold)).foregroundStyle(CommandTowerTheme.secondary)
             Text(header.summaryText).font(.subheadline).lineLimit(2)
-            if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
-            if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
+            if let g = header.grayText { Text(g).font(.caption).foregroundStyle(CommandTowerTheme.secondary) }
+            if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,12 +60,12 @@ struct RequestsSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("申請 (\(r.requests.count))")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             ForEach(r.requests) { q in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(q.deviceName ?? q.deviceID).font(.caption.weight(.semibold)).lineLimit(1)
-                        Text(q.at ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(q.at ?? "").font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1)
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { requestActions(r, q) }
@@ -73,8 +73,8 @@ struct RequestsSection: View {
                     }
                 }
             }
-            if let t = r.approveBlockedText { Text(t).font(.caption2).foregroundStyle(.orange) }
-            if let m = r.message { Text(m).font(.caption2).foregroundStyle(.red) }
+            if let t = r.approveBlockedText { Text(t).font(.caption2).foregroundStyle(CommandTowerTheme.warn) }
+            if let m = r.message { Text(m).font(.caption2).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.vertical, 2)
         .task { await r.refresh() }
@@ -103,7 +103,7 @@ struct RoverListSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("子機")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             ForEach(store.roverRows) { row in
                 RoverRowView(row: row)
                     .contentShape(Rectangle())
@@ -143,7 +143,7 @@ struct RoverRowView: View {
             if let s = row.silentText {
                 Text(s)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CommandTowerTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("rover-silent-\(row.roverNo)")
             }
@@ -173,7 +173,7 @@ struct PointListSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("点（\(p.countText)）")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
                 .padding(.horizontal, 8)
             TextField("点名", text: $query)
                 .commandPointQuery()
@@ -201,7 +201,7 @@ struct PointListSection: View {
                                 if let note = store.measuredNote(for: r.point.name) {
                                     Text(note)
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(CommandTowerTheme.secondary)
                                         .accessibilityIdentifier("measured-label-\(r.point.name)")
                                 }
                             }

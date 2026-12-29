@@ -27,7 +27,7 @@ struct ConflictResolveView: View {
                             .font(.subheadline.weight(.semibold))
                         Text(ConflictCopy.kindLabel(item.kind))
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(CommandTowerTheme.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -53,7 +53,7 @@ struct ConflictResolveView: View {
                         .accessibilityIdentifier("conflict-incoming-by")
                     Text(ConflictCopy.timeLabel(item.openedAt))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CommandTowerTheme.secondary)
                         .accessibilityIdentifier("conflict-opened-at")
                     TextField("理由", text: Binding(get: { conflicts.reasonDraft }, set: { conflicts.reasonDraft = $0 }))
                         .accessibilityIdentifier("conflict-reason")
@@ -75,7 +75,7 @@ struct ConflictResolveView: View {
                 .accessibilityIdentifier("conflict-detail")
             }
             if let m = conflicts.message {
-                Text(m).font(.caption).foregroundStyle(.red)
+                Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger)
                     .accessibilityIdentifier("conflict-message")
             }
         }

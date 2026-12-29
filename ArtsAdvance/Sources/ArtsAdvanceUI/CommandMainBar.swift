@@ -19,9 +19,14 @@ struct CommandMainBar: View {
                     if let onLeave {
                         Button("現場", action: onLeave)
                             .font(.subheadline.weight(.heavy))
+                            .foregroundStyle(CommandTowerTheme.leave)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(CommandTowerTheme.panelSolid, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(CommandTowerTheme.leave.opacity(0.8), lineWidth: 1)
+                            )
                             .accessibilityIdentifier("command-leave-field")
                             .accessibilityLabel("現場の画面へ戻る")
                     }
@@ -45,7 +50,7 @@ struct CommandMainBar: View {
             }
         }
         .frame(height: 52)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(CommandTowerTheme.panel, in: Capsule())
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tower-main-bar")
@@ -55,13 +60,13 @@ struct CommandMainBar: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(.heavy))
-                .foregroundStyle(destructive ? Color.red : Color.primary)
+                .foregroundStyle(destructive ? CommandTowerTheme.danger : CommandTowerTheme.ink)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(CommandTowerTheme.panelSolid, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.primary.opacity(0.28), lineWidth: 1)
+                        .stroke(destructive ? CommandTowerTheme.danger.opacity(0.85) : CommandTowerTheme.line, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
