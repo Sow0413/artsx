@@ -113,6 +113,62 @@ final class ZumenAlignTests: XCTestCase {
         XCTAssertEqual(ZumenFieldCheck.compare(place: pack!.zumen[0], kumi: [pair!])?.hantei, "合った")
     }
 
+    func testGroundSpaceTapKeepsGroundPointAndPairReturnsDrawingCoordinates() throws {
+        let place = ZumenPlace(
+            ichi: 7,
+            zumen: 1,
+            na: "置いた図面.dxf",
+            kei: 7,
+            a: [0.3, -0.7],
+            b: [-12_345.6, 78_901.2],
+            uragaeshi: false
+        )
+        let drawing = PlanarPoint(x: 12, y: -8)
+        let vertex = try XCTUnwrap(place.ground(x: drawing.x, y: drawing.y))
+        let dxf = """
+        0
+        SECTION
+        2
+        ENTITIES
+        0
+        LINE
+        8
+        0
+        10
+        \(vertex.x)
+        20
+        \(vertex.y)
+        11
+        \(vertex.x + 10)
+        21
+        \(vertex.y)
+        0
+        ENDSEC
+        0
+        EOF
+        """
+        let sheet = try DXFParser.parse(Data(dxf.utf8))
+        let hit = try XCTUnwrap(ZumenAlignSnap.hit(in: sheet, at: PlanarPoint(x: vertex.x + 0.01, y: vertex.y - 0.01), tolerance: 0.05))
+        let target = ZumenFieldTarget.ground(fromHit: hit)
+        let mark = ZumenFieldTarget.highlight(east: target.east, north: target.north)
+        XCTAssertEqual(target.east, vertex.x, accuracy: 1e-9)
+        XCTAssertEqual(target.north, vertex.y, accuracy: 1e-9)
+        XCTAssertEqual(mark.x, target.east, accuracy: 1e-9)
+        XCTAssertEqual(mark.y, target.north, accuracy: 1e-9)
+        XCTAssertNotEqual(hit.x, drawing.x, accuracy: 1e-6)
+        let pair = try XCTUnwrap(ZumenFieldCheck.pair(
+            place: place,
+            east: target.east,
+            north: target.north,
+            measuredEast: target.east,
+            measuredNorth: target.north
+        ))
+        XCTAssertEqual(pair[0], drawing.x, accuracy: 1e-8)
+        XCTAssertEqual(pair[1], drawing.y, accuracy: 1e-8)
+        XCTAssertEqual(pair[2], target.east, accuracy: 1e-9)
+        XCTAssertEqual(pair[3], target.north, accuracy: 1e-9)
+    }
+
     func testLinesStayOffTheMapUntilParsedFromConfirmedCopy() {
         let data = Data(#"{"sen":[[136.9021,35.1156,136.9031,35.1156]],"en":[],"ten":[["T-1",136.9021,35.1156]],"habuita":0}"#.utf8)
         let lines = ZumenAlignParse.lines(data)

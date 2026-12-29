@@ -863,6 +863,17 @@ public enum ZumenAlignSnap {
     }
 }
 
+/// 置いた後の図面は平面直角。x が東、y が北。押した点と印は同じ地上の点で、図面の座標へは送る時だけ戻す。
+public enum ZumenFieldTarget {
+    public static func ground(fromHit hit: PlanarPoint) -> (east: Double, north: Double) {
+        (hit.x, hit.y)
+    }
+
+    public static func highlight(east: Double, north: Double) -> PlanarPoint {
+        PlanarPoint(x: east, y: north)
+    }
+}
+
 /// 現地で測った組 [図面x, 図面y, 東, 北] と、置いた位置の比べ。位置は変えない。
 public enum ZumenFieldCheck {
     public static let allowance = 0.05

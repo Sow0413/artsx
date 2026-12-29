@@ -287,15 +287,12 @@ final class ZumenAlignSession: ObservableObject {
                 message = ZumenAlignSnap.miss
                 return
             }
-            guard let ground = subject?.ground(x: hit.x, y: hit.y) else {
-                message = "この図面の位置の式がありません。"
-                return
-            }
+            let target = ZumenFieldTarget.ground(fromHit: hit)
             message = ""
-            goalEast = ground.x
-            goalNorth = ground.y
-            goalName = aims.first { hypot($0.east - ground.x, $0.north - ground.y) < 0.05 }?.ten
-            spot = hit
+            goalEast = target.east
+            goalNorth = target.north
+            goalName = aims.first { hypot($0.east - target.east, $0.north - target.north) < 0.005 }?.ten
+            spot = ZumenFieldTarget.highlight(east: target.east, north: target.north)
             return
         }
         guard let hit = ZumenAlignSnap.hit(in: sheet, at: point, tolerance: tolerance) else {
@@ -310,7 +307,7 @@ final class ZumenAlignSession: ObservableObject {
         goalEast = aim.east
         goalNorth = aim.north
         goalName = aim.ten
-        spot = subject?.drawing(east: aim.east, north: aim.north) ?? PlanarPoint(x: aim.east, y: aim.north)
+        spot = ZumenFieldTarget.highlight(east: aim.east, north: aim.north)
         message = ""
     }
 
@@ -818,7 +815,7 @@ final class ZumenAlignSession: ObservableObject {
         goalNorth = next?.north
         goalName = next?.ten
         if let next {
-            spot = place.drawing(east: next.east, north: next.north) ?? PlanarPoint(x: next.east, y: next.north)
+            spot = ZumenFieldTarget.highlight(east: next.east, north: next.north)
         } else {
             spot = nil
         }
@@ -895,14 +892,26 @@ extension ZumenMockHTTP {
 
     static var checkBody: Data {
         let ground = mockGround()
+        let place = mockPlace()
+        let first = place.drawing(east: ground.east, north: ground.north) ?? PlanarPoint(x: 0, y: 0)
+        let second = place.drawing(east: ground.east + 40, north: ground.north) ?? PlanarPoint(x: 0, y: 0)
         let json = """
-        {"kakunin":{"matome":"座標データと照らしました。","terashita":[{"nani":"座標データ","kekka":"合った","oita":true,"bun":"4点のうち4点が合いました"}],"mada":["測地系は人が決めます","背景の地図","現地の点"],"sokuru":[{"ten":"T-1","X":\(ground.north),"Y":\(ground.east),"zu":[\(ground.east),\(ground.north)]},{"ten":"T-2","X":\(ground.north),"Y":\(ground.east + 40),"zu":[\(ground.east + 40),\(ground.north)]}],"nozoku":[],"yokeru":[],"shirase":[]},"genchi":[]}
+        {"kakunin":{"matome":"座標データと照らしました。","terashita":[{"nani":"座標データ","kekka":"合った","oita":true,"bun":"4点のうち4点が合いました"}],"mada":["測地系は人が決めます","背景の地図","現地の点"],"sokuru":[{"ten":"T-1","X":\(ground.north),"Y":\(ground.east),"zu":[\(first.x),\(first.y)]},{"ten":"T-2","X":\(ground.north),"Y":\(ground.east + 40),"zu":[\(second.x),\(second.y)]}],"nozoku":[],"yokeru":[],"shirase":[]},"genchi":[]}
         """
         return Data(json.utf8)
     }
 
     static var packBody: Data {
-        Data(#"{"katachi":1,"genba":"g","han":"1","zumen":[{"ichi":7,"zumen":1,"na":"試験図面.dxf","ban":1,"waku":"全体","kei":7,"a":[1,0],"b":[0,0],"uragaeshi":false,"hani":[]}]}"#.utf8)
+        let ground = mockGround()
+        let json = """
+        {"katachi":1,"genba":"g","han":"1","zumen":[{"ichi":7,"zumen":1,"na":"試験図面.dxf","ban":1,"waku":"全体","kei":7,"a":[0,0.5],"b":[\(ground.east),\(ground.north)],"uragaeshi":false,"hani":[]}]}
+        """
+        return Data(json.utf8)
+    }
+
+    static func mockPlace() -> ZumenPlace {
+        let ground = mockGround()
+        return ZumenPlace(ichi: 7, zumen: 1, na: "試験図面.dxf", kei: 7, a: [0, 0.5], b: [ground.east, ground.north])
     }
 
     static var oitaDXF: Data {
