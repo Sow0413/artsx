@@ -19,15 +19,72 @@ public enum PointName {
 }
 
 /// 出す（測る）予定の点。座標簿の1点から作る。平面直角の座標は較差を見る時だけ使う（無くてよい）。
+/// 目録の pid・画面の名前・座標簿の uuid は別物。照合と割り振りは pid、表示は名前。
 public struct PlannedPoint: Equatable, Sendable, Codable, Identifiable {
+    /// 目録の pid。空なら名前を pid として扱う（これまでの計画点）。
+    public var pid: String
     public var name: String
+    /// 座標簿の uuid。全現場で一意の本当の UUID。pid や短い名前は入れない。
+    public var bookUUID: String?
     /// 平面直角座標 X（北, m）・Y（東, m）。現場の系で。
     public var northing: Double?
     public var easting: Double?
+    /// 高さ（m）。無ければ nil。
+    public var height: Double?
     public var kind: String?
-    public var id: String { PointName.key(name) }
-    public init(name: String, northing: Double? = nil, easting: Double? = nil, kind: String? = nil) {
-        self.name = name; self.northing = northing; self.easting = easting; self.kind = kind
+    public var workClass: String?
+    /// 新点の仮の位置。実測で置き換えても消さない。
+    public var provisionalNorthing: Double?
+    public var provisionalEasting: Double?
+    public var provisionalHeight: Double?
+    /// `provisional`＝新点・仮、`measured`＝新点・実測。普通の計画点は nil。
+    public var newPointPhase: String?
+    public var id: String { PointName.key(pid.isEmpty ? name : pid) }
+    public var isNewPoint: Bool { newPointPhase != nil }
+    public var newPointLabel: String? {
+        switch newPointPhase {
+        case "provisional": return "新点・仮"
+        case "measured": return "新点・実測"
+        default: return nil
+        }
+    }
+    public init(name: String, northing: Double? = nil, easting: Double? = nil, kind: String? = nil,
+                pid: String? = nil, bookUUID: String? = nil, height: Double? = nil, workClass: String? = nil,
+                provisionalNorthing: Double? = nil, provisionalEasting: Double? = nil, provisionalHeight: Double? = nil,
+                newPointPhase: String? = nil) {
+        self.pid = pid ?? name
+        self.name = name
+        self.bookUUID = bookUUID
+        self.northing = northing
+        self.easting = easting
+        self.height = height
+        self.kind = kind
+        self.workClass = workClass
+        self.provisionalNorthing = provisionalNorthing
+        self.provisionalEasting = provisionalEasting
+        self.provisionalHeight = provisionalHeight
+        self.newPointPhase = newPointPhase
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case pid, name, bookUUID, northing, easting, height, kind, workClass
+        case provisionalNorthing, provisionalEasting, provisionalHeight, newPointPhase
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        pid = try c.decodeIfPresent(String.self, forKey: .pid) ?? name
+        bookUUID = try c.decodeIfPresent(String.self, forKey: .bookUUID)
+        northing = try c.decodeIfPresent(Double.self, forKey: .northing)
+        easting = try c.decodeIfPresent(Double.self, forKey: .easting)
+        height = try c.decodeIfPresent(Double.self, forKey: .height)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        workClass = try c.decodeIfPresent(String.self, forKey: .workClass)
+        provisionalNorthing = try c.decodeIfPresent(Double.self, forKey: .provisionalNorthing)
+        provisionalEasting = try c.decodeIfPresent(Double.self, forKey: .provisionalEasting)
+        provisionalHeight = try c.decodeIfPresent(Double.self, forKey: .provisionalHeight)
+        newPointPhase = try c.decodeIfPresent(String.self, forKey: .newPointPhase)
     }
 }
 
@@ -123,7 +180,9 @@ public struct PointProgress: Sendable {
         for o in usable { byKey[PointName.key(o.name), default: []].append(o) }
         var built: [PointRow] = []
         for p in points {
-            let os = byKey[p.id] ?? []
+            var os = byKey[p.id] ?? []
+            let nameKey = PointName.key(p.name)
+            if nameKey != p.id { os += byKey[nameKey] ?? [] }
             var best: Double?
             if let pn = p.northing, let pe = p.easting {
                 for o in os { if let on = o.northing, let oe = o.easting { let d = ((on - pn) * (on - pn) + (oe - pe) * (oe - pe)).squareRoot(); best = min(best ?? d, d) } }
@@ -137,7 +196,8 @@ public struct PointProgress: Sendable {
         }
         rows = built.sorted { PointName.areInIncreasingOrder($0.point.name, $1.point.name) }
         duplicatePlanNames = dup
-        unplannedObservationNames = Array(Set(usable.map { PointName.key($0.name) }).subtracting(seen)).sorted { PointName.areInIncreasingOrder($0, $1) }
+        let plannedKeys = Set(points.flatMap { [$0.id, PointName.key($0.name)] })
+        unplannedObservationNames = Array(Set(usable.map { PointName.key($0.name) }).subtracting(plannedKeys)).sorted { PointName.areInIncreasingOrder($0, $1) }
     }
 
     public var total: Int { rows.count }
@@ -146,7 +206,10 @@ public struct PointProgress: Sendable {
     /// 画面の見出し。例「全体 100 点のうち 3 点済み」。
     public var summaryText: String { "全体 \(total) 点のうち \(done) 点済み" }
 
-    public func row(named name: String) -> PointRow? { let k = PointName.key(name); return rows.first { $0.id == k } }
+    public func row(named name: String) -> PointRow? {
+        let k = PointName.key(name)
+        return rows.first { $0.id == k || PointName.key($0.point.name) == k }
+    }
 
     /// 点名検索。前方一致（座標簿の絞り込みと同じ）を先に、続けて途中一致を並べる。空なら全部。
     public func search(_ query: String, filter: PointFilter = .all) -> [PointRow] {
@@ -155,8 +218,9 @@ public struct PointProgress: Sendable {
         }
         let q = PointName.key(query)
         guard !q.isEmpty else { return pool }
-        let head = pool.filter { $0.id.hasPrefix(q) }
-        let middle = pool.filter { !$0.id.hasPrefix(q) && $0.id.contains(q) }
+        func keys(_ r: PointRow) -> [String] { [r.id, PointName.key(r.point.name)] }
+        let head = pool.filter { keys($0).contains { $0.hasPrefix(q) } }
+        let middle = pool.filter { r in !keys(r).contains { $0.hasPrefix(q) } && keys(r).contains { $0.contains(q) } }
         return head + middle
     }
 }

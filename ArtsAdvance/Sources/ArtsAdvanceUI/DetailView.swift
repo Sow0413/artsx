@@ -17,10 +17,17 @@ struct DetailView: View {
                 if case .controlPoint = store.detail {
                     EmptyView()
                 } else {
-                    HStack(spacing: 6) {
-                        CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
-                        CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
-                        CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
+                            CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
+                            CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
+                        }
+                        if store.newPointObservationEnabled {
+                            CommandButton(title: "新点観測", identifier: "new-point-start", prominent: store.detail == .newPoint) {
+                                store.startNewPointObservation()
+                            }
+                        }
                     }
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
@@ -41,6 +48,7 @@ struct DetailView: View {
                 case .controlPoints: ControlPointListView(store: store)
                 case .controlPoint: ControlPointDetailView(store: store)
                 case .snapshot: SnapshotShareView(store: store)
+                case .newPoint: NewPointOperationView(store: store)
                 }
             }
         }
@@ -106,6 +114,14 @@ struct PointDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("点名", value: r.point.name)
                     .accessibilityIdentifier("point-detail-name")
+                if r.point.pid != r.point.name {
+                    LabeledContent("pid", value: r.point.pid)
+                        .accessibilityIdentifier("point-detail-pid")
+                }
+                if let phase = r.point.newPointLabel {
+                    LabeledContent("新点", value: phase)
+                        .accessibilityIdentifier("point-detail-newpoint")
+                }
                 if let note = store.measuredNote(for: r.point.name) {
                     Text(note)
                         .font(.footnote)
@@ -115,6 +131,12 @@ struct PointDetailView: View {
                 }
                 LabeledContent("X（北）", value: r.point.northing.map { String(format: "%.3f", $0) } ?? "—")
                 LabeledContent("Y（東）", value: r.point.easting.map { String(format: "%.3f", $0) } ?? "—")
+                LabeledContent("高さ", value: r.point.height.map { String(format: "%.3f", $0) } ?? "—")
+                    .accessibilityIdentifier("point-detail-height")
+                if let pn = r.point.provisionalNorthing, let pe = r.point.provisionalEasting {
+                    LabeledContent("仮の X", value: String(format: "%.3f", pn))
+                    LabeledContent("仮の Y", value: String(format: "%.3f", pe))
+                }
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
                 LabeledContent("観測の数", value: "\(r.observationCount)")
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
@@ -330,6 +352,63 @@ struct CloseSiteView: View {
             Button("未決のまま閉じる", role: .destructive) { Task { _ = await store.closeSite(confirmed: true) } }
         }
         .navigationTitle("現場を閉じる")
+    }
+}
+
+/// 右の列。新点観測の開始後に、子機を選んで送る。
+struct NewPointOperationView: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+
+    var body: some View {
+        let _ = vm.track()
+        VStack(alignment: .leading, spacing: 8) {
+            Text("新点観測")
+                .font(.headline)
+            Text("地図の好きな場所を押すと仮の点を置きます。押した場所はだいたいの目標です。測ったあとは同じ名前のまま、実測の座標と高さに置き換えます。")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pending = store.pendingNewPoint {
+                LabeledContent("仮の点", value: pending.name)
+                    .accessibilityIdentifier("new-point-pending-name")
+                LabeledContent("pid", value: pending.pid)
+                    .accessibilityIdentifier("new-point-pending-pid")
+            } else {
+                Text(store.newPointArmed ? "地図を押してください" : "「新点観測」から始めてください")
+                    .font(.footnote)
+                    .accessibilityIdentifier("new-point-wait-tap")
+            }
+            Text("子機")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(store.assignment.roverList, id: \.self) { rover in
+                    CommandButton(title: rover, identifier: "new-point-rover-\(rover)",
+                                  prominent: store.newPointRover == rover) {
+                        store.newPointRover = rover
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("new-point-rover")
+            CommandButton(title: "ここを測って", identifier: "new-point-send", prominent: true,
+                          isDisabled: store.pendingNewPoint == nil || store.newPointRover.isEmpty || store.newPointBusy) {
+                Task { await store.sendNewPointOrder() }
+            }
+            CommandButton(title: "やめる", identifier: "new-point-cancel") {
+                store.cancelNewPointObservation()
+            }
+            if let m = store.newPointMessage {
+                Text(m)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("new-point-message")
+            }
+        }
+        .padding(8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("new-point-panel")
+        .navigationTitle("新点観測")
     }
 }
 #endif

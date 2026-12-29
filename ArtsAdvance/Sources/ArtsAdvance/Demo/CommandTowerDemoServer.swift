@@ -37,6 +37,11 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     private var tickets: [String: Ticket] = [:]
     private var login: Login?
     private var obsSerial = 0
+    private var manifestVersion = 1
+    private var manifestPoints: [[String: Any]] = []
+    private var extraSpots: [String: CommandTowerDemoSite.Spot] = [:]
+    private var measured: [String: MeasuredFix] = [:]
+    private var reservedIDs: Set<String> = []
 
     public init(now: Date = Date(), clock: (() -> Date)? = nil) {
         self.clock = clock ?? { Date() }
@@ -48,6 +53,8 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         self.donePoints = ["P1", "P3"]
         self.adoptedPoints = ["P1"]
         self.observations = Self.seedObservations(now: now)
+        self.manifestPoints = Self.initialManifestPoints()
+        self.reservedIDs = Set(CommandTowerDemoSite.spots.map { PointName.key($0.name) })
     }
 
     public func reset(now: Date = Date()) {
@@ -67,6 +74,11 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         tickets = [:]
         login = nil
         obsSerial = 0
+        manifestVersion = 1
+        manifestPoints = Self.initialManifestPoints()
+        extraSpots = [:]
+        measured = [:]
+        reservedIDs = Set(CommandTowerDemoSite.spots.map { PointName.key($0.name) })
     }
 
     /// 試験から位置を読む。
@@ -105,7 +117,9 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/observations"):
             return Reply(status: 200, json: observationsJSON())
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/manifest"):
-            return Reply(status: 404, json: ["error": "no_manifest"])
+            return Reply(status: 200, json: manifestReply())
+        case ("POST", "/v1/sites/\(CommandTowerDemoSite.siteID)/manifest"):
+            return publishManifest(body)
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/pack"):
             return Reply(status: 200, json: ["files": []])
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/crs"):
@@ -146,6 +160,100 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     }
 
     // MARK: 操作
+
+    private func publishManifest(_ body: [String: Any]?) -> Reply {
+        let base = (body?["base_version"] as? NSNumber)?.intValue ?? -1
+        guard base == manifestVersion else { return Reply(status: 409, json: ["error": "version_mismatch"]) }
+        let incoming = body?["points"] as? [[String: Any]] ?? []
+        var nextSpots: [String: CommandTowerDemoSite.Spot] = extraSpots
+        var nextPoints: [[String: Any]] = []
+        var live = Set<String>()
+        for point in incoming {
+            guard let pid = point["pid"] as? String else { continue }
+            let key = PointName.key(pid)
+            live.insert(key)
+            reservedIDs.insert(key)
+            if let name = point["name"] as? String { reservedIDs.insert(PointName.key(name)) }
+            if let uuid = point["uuid"] as? String { reservedIDs.insert(PointName.key(uuid)) }
+            nextPoints.append(point)
+            if CommandTowerDemoSite.spot(named: pid) == nil {
+                let n = (point["n"] as? NSNumber)?.doubleValue
+                let e = (point["e"] as? NSNumber)?.doubleValue
+                let lat = (point["lat"] as? NSNumber)?.doubleValue
+                let lon = (point["lon"] as? NSNumber)?.doubleValue
+                let northing: Double
+                let easting: Double
+                if let n, let e {
+                    northing = n; easting = e
+                } else if let lat, let lon, let plane = SitePlane.project(latitude: lat, longitude: lon, crs: CommandTowerDemoSite.crs) {
+                    northing = plane.northing; easting = plane.easting
+                } else {
+                    continue
+                }
+                let geo = CommandTowerDemoSite.geo(northing: northing, easting: easting)
+                nextSpots[key] = CommandTowerDemoSite.Spot(
+                    name: (point["name"] as? String) ?? pid,
+                    northing: northing, easting: easting, latitude: geo.latitude, longitude: geo.longitude)
+            }
+        }
+        extraSpots = nextSpots.filter { live.contains($0.key) || live.contains(PointName.key($0.value.name)) }
+        assignments = assignments.filter { live.contains($0.key) }
+        manifestPoints = nextPoints
+        manifestVersion += 1
+        retargetLocked()
+        let packed = manifestJSON()
+        return Reply(status: 200, json: ["version": manifestVersion, "manifest_sha256": packed.sha, "points_reset": 0])
+    }
+
+    private func manifestReply() -> [String: Any] {
+        let packed = manifestJSON()
+        return ["version": manifestVersion, "manifest_json": packed.json, "manifest_sha256": packed.sha]
+    }
+
+    private func manifestJSON() -> (json: String, sha: String) {
+        let body: [String: Any] = [
+            "format": "artsx-pack/1",
+            "site_id": CommandTowerDemoSite.siteID,
+            "version": manifestVersion,
+            "crs": CommandTowerDemoSite.crs,
+            "criteria": [
+                "format": "artsx-criteria/1",
+                "criteria_version": 1,
+                "classes": [
+                    "stakeout": NewPointObservation.stakeoutLikeClass(),
+                    "newpoint": NewPointObservation.stakeoutLikeClass(),
+                ],
+            ],
+            "settings": [
+                "fix_loss_s": 60, "comm_loss_s": 180, "resurvey_gap_s": 600,
+                "design_tolerance": ["by_class": ["newpoint": NSNull()]],
+            ],
+            "points": manifestPoints,
+            "files": [],
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8)
+        let json = String(data: data, encoding: .utf8) ?? "{}"
+        return (json, SHA256Hex.of(Data(json.utf8)))
+    }
+
+    private func spotLocked(named name: String) -> CommandTowerDemoSite.Spot? {
+        if let spot = CommandTowerDemoSite.spot(named: name) { return spot }
+        if let spot = extraSpots[PointName.key(name)] { return spot }
+        return extraSpots.values.first { PointName.key($0.name) == PointName.key(name) }
+    }
+
+    private func allSpotsLocked() -> [CommandTowerDemoSite.Spot] {
+        CommandTowerDemoSite.spots + extraSpots.values.sorted { PointName.areInIncreasingOrder($0.name, $1.name) }
+    }
+
+    private static func initialManifestPoints() -> [[String: Any]] {
+        CommandTowerDemoSite.spots.map { spot in
+            [
+                "pid": spot.name, "name": spot.name, "work_class": "stakeout",
+                "n": spot.northing, "e": spot.easting, "lat": spot.latitude, "lon": spot.longitude,
+            ]
+        }
+    }
 
     private func saveAssignments(_ body: [String: Any]?) -> Reply {
         let base = (body?["base_version"] as? NSNumber)?.intValue ?? -1
@@ -274,7 +382,7 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
             rovers[index] = rover
             return
         }
-        guard let targetName = rover.target, let spot = CommandTowerDemoSite.spot(named: targetName) else {
+        guard let targetName = rover.target, let spot = spotLocked(named: targetName) else {
             rover.target = nextTargetLocked(for: rover)
             place(&rover)
             rovers[index] = rover
@@ -307,9 +415,20 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         rover.measureLeft = 0
         rover.routeDone.insert(key)
         obsSerial += 1
-        let spot = CommandTowerDemoSite.spot(named: point)
-        let n = (spot?.northing ?? rover.northing) + 0.012
-        let e = (spot?.easting ?? rover.easting) - 0.008
+        let spot = spotLocked(named: point)
+        // 新点は仮の位置から数 m ずらして測る。ずれでは不合格にしない。
+        let isNew = extraSpots[PointName.key(point)] != nil || extraSpots.values.contains { PointName.key($0.name) == key }
+        let n = (spot?.northing ?? rover.northing) + (isNew ? 2.4 : 0.012)
+        let e = (spot?.easting ?? rover.easting) + (isNew ? 1.1 : -0.008)
+        if isNew {
+            let geo = CommandTowerDemoSite.geo(northing: n, easting: e)
+            measured[key] = MeasuredFix(obsID: "obs-demo-\(obsSerial)", n: n, e: e, h: 91.35, hKind: "ellipsoidal",
+                                        lat: geo.latitude, lon: geo.longitude, at: iso(now))
+            if var stored = extraSpots[key] {
+                stored.northing = n; stored.easting = e; stored.latitude = geo.latitude; stored.longitude = geo.longitude
+                extraSpots[key] = stored
+            }
+        }
         let solution: SolutionKind = rover.fix == "FLOAT" ? .float : (rover.fix == "単独" ? .standalone : .fix)
         let candidate = ReviewCandidate(
             obsID: "obs-demo-\(obsSerial)",
@@ -334,8 +453,12 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
 
     private func nextTargetLocked(for rover: Rover) -> String? {
         let mine = assignments.filter { $0.value == rover.no }.map(\.key).sorted { PointName.areInIncreasingOrder($0, $1) }
+        // 「ここを測って」の新点は、残りの計画点より先に向かう。
+        if let next = mine.first(where: { extraSpots[$0] != nil && !donePoints.contains($0) && !rover.routeDone.contains($0) }) {
+            return spotLocked(named: next)?.name ?? next
+        }
         if let next = mine.first(where: { !donePoints.contains($0) && !rover.routeDone.contains($0) }) {
-            return CommandTowerDemoSite.spot(named: next)?.name ?? next
+            return spotLocked(named: next)?.name ?? next
         }
         // 担当が終わっても止まらない。芝生の上の計画点を順に回る。
         let loop = CommandTowerDemoSite.spots.map(\.name)
@@ -347,6 +470,12 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
 
     private func retargetLocked() {
         for i in rovers.indices {
+            let pendingNew = assignments.contains { $0.value == rovers[i].no && extraSpots[$0.key] != nil && !donePoints.contains($0.key) }
+            if pendingNew {
+                rovers[i].measureLeft = 0
+                rovers[i].target = nextTargetLocked(for: rovers[i])
+                continue
+            }
             if let target = rovers[i].target, assignments[PointName.key(target)] == rovers[i].no, !donePoints.contains(PointName.key(target)) {
                 continue
             }
@@ -425,10 +554,23 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     private func pointsJSON() -> [String: Any] {
         [
             "assign_version": assignVersion,
-            "points": CommandTowerDemoSite.spots.map { spot -> [String: Any] in
+            "points": allSpotsLocked().map { spot -> [String: Any] in
                 var row: [String: Any] = ["pid": spot.name, "name": spot.name]
                 if let rover = assignments[PointName.key(spot.name)] { row["rover_no"] = rover }
                 if spot.name == "P1" { row["last_label"] = ["name": "K6", "name2": "2号機"] }
+                if donePoints.contains(PointName.key(spot.name)) { row["state"] = "passed"; row["last_verdict"] = "pass" }
+                if let fix = measured[PointName.key(spot.name)] {
+                    var m: [String: Any] = [:]
+                    if let v = fix.obsID { m["obs_id"] = v }
+                    if let v = fix.n { m["n"] = v }
+                    if let v = fix.e { m["e"] = v }
+                    if let v = fix.h { m["h"] = v }
+                    if let v = fix.hKind { m["h_kind"] = v }
+                    if let v = fix.lat { m["lat"] = v }
+                    if let v = fix.lon { m["lon"] = v }
+                    if let v = fix.at { m["at"] = v }
+                    row["last_measured"] = m
+                }
                 return row
             },
         ]
@@ -543,7 +685,7 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
                 heading: 30, hacc: item.7, battery: item.8, fix: item.6,
                 source: item.6 == "単独" ? "" : "NTRIP", age: item.6 == "FLOAT" ? 12 : 1.2,
                 correctionOK: item.6 == "FIX", lastAt: now, staleAfter: nil,
-                target: item.3, speed: item.0 == "R04" ? 0.95 : 1.15
+                target: item.3, speed: item.0 == "R04" ? 2.4 : 3.2
             )
             let geo = CommandTowerDemoSite.geo(northing: rover.northing, easting: rover.easting)
             rover.latitude = geo.latitude
