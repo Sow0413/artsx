@@ -26,6 +26,9 @@ final class CommandTowerNewPointUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         start.tap()
         XCTAssertTrue(app.descendants(matching: .any)["new-point-panel"].waitForExistence(timeout: 6), "右に新点の操作が出ない")
+        XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 8), "開始直後に子機の矢印が出ない")
+        // 航空写真のタイルが揃うまで待ってから撮る。
+        RunLoop.current.run(until: Date().addingTimeInterval(6))
         shot("new-point-ready")
 
         let map = app.descendants(matching: .any)["command-tower-map"]

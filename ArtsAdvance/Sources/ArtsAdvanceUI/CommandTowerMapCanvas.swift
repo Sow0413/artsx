@@ -567,6 +567,14 @@ final class GSICommandTileOverlay: MKTileOverlay {
     private let lock = NSLock()
     private var parentCache: [String: Data] = [:]
     private let style: BaseMapStyle
+    /// 画面に出る枚数を一度に取り、黒い欠けが残らないようにする。
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 8
+        config.timeoutIntervalForRequest = 12
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
 
     init(style: BaseMapStyle) {
         self.style = style
@@ -592,20 +600,44 @@ final class GSICommandTileOverlay: MKTileOverlay {
             finish(cached, crop: resolved, result: result)
             return
         }
-        var request = URLRequest(url: GSITileCatalog.url(for: resolved.source))
+        fetch(GSITileCatalog.url(for: resolved.source), key: key, crop: resolved, attempt: 0, result: result)
+    }
+
+    private func fetch(
+        _ url: URL,
+        key: String,
+        crop: OverzoomedTile,
+        attempt: Int,
+        result: @escaping (Data?, Error?) -> Void
+    ) {
+        var request = URLRequest(url: url)
         request.setValue(GSITileCatalog.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 12
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        Self.session.dataTask(with: request) { [weak self] data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if let data, code == 200, !data.isEmpty {
-                self?.lock.lock()
-                self?.parentCache[key] = data
-                self?.lock.unlock()
-                self?.finish(data, crop: resolved, result: result)
-            } else {
-                self?.onLoadFailed?()
-                result(nil, error ?? URLError(.cannotLoadFromNetwork))
+                guard let self else {
+                    result(nil, URLError(.cancelled))
+                    return
+                }
+                self.lock.lock()
+                self.parentCache[key] = data
+                self.lock.unlock()
+                self.finish(data, crop: crop, result: result)
+                return
             }
+            if attempt < 2 {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    guard let self else {
+                        result(nil, URLError(.cancelled))
+                        return
+                    }
+                    self.fetch(url, key: key, crop: crop, attempt: attempt + 1, result: result)
+                }
+                return
+            }
+            self?.onLoadFailed?()
+            result(nil, error ?? URLError(.cannotLoadFromNetwork))
         }.resume()
     }
 
