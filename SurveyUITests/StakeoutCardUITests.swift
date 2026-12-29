@@ -41,6 +41,10 @@ final class StakeoutCardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
         XCTAssertTrue(height.frame.intersects(app.frame), "高さが画面の外")
         XCTAssertTrue(app.buttons["selection-back"].frame.intersects(app.frame), "戻るが画面の外")
+        XCTAssertFalse(height.label.contains("切り") || height.label.contains("盛り"), "高さに切り盛りの言葉がある。今は \(height.label)")
+        let keep = app.buttons["stakeout-record"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), "測設を残すが無い")
+        XCTAssertTrue(keep.isHittable || app.frame.intersects(keep.frame), "測設を残すが押せない")
         shot(deviceShot("stakeout-card-expanded"))
 
         confirmPole("1.500")
@@ -68,12 +72,86 @@ final class StakeoutCardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["stakeout-stop"].waitForExistence(timeout: 5), "開いても測設が終わっている")
         XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "開いても気泡が無い")
         XCTAssertTrue(app.staticTexts["stakeout-cutfill"].waitForExistence(timeout: 5), "開いても高さが無い")
+        XCTAssertTrue(app.buttons["stakeout-record"].waitForExistence(timeout: 5), "開いても測設を残すが無い")
+        app.buttons["stakeout-record"].tap()
+        let recorded = app.staticTexts["stakeout-recorded"]
+        XCTAssertTrue(recorded.waitForExistence(timeout: 5), "残した結果が無い")
+        XCTAssertFalse(recorded.label.isEmpty, "残した結果が空")
+        XCTAssertFalse(recorded.label.contains("切り") || recorded.label.contains("盛り"), "結果に切り盛りの言葉がある")
         app.buttons["stakeout-stop"].tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.descendants(matching: .any)["stakeout-guide"])
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "測設をやめても案内が残る")
     }
 
+    func testDrawingPointCanBeAddedToTheBookOnce() {
+        app.terminate()
+        app.launchArguments = [
+            "-surveyUITest",
+            "-skipStatureAsk",
+            "-uitestField", "vi",
+            "-uitestLatitude", "34.60045",
+            "-uitestLongitude", "135.8",
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+        ]
+        app.launch()
+        allowSystemPrompts()
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが無い")
+        map.tap()
+        let zone = app.staticTexts["map-zone"]
+        XCTAssertTrue(zone.waitForExistence(timeout: 20), "図面が出ない")
+        let before = app.staticTexts["survey-points"]
+        XCTAssertTrue(before.waitForExistence(timeout: 8), "測点が出ない")
+        let beforeCount = Int(before.label.replacingOccurrences(of: "測点 ", with: "")) ?? 0
+        openLoadMenu()
+        let vertex = app.buttons["cad-tap-vertex"]
+        XCTAssertTrue(vertex.waitForExistence(timeout: 5), "図面の頂点が無い")
+        vertex.tap()
+        XCTAssertTrue(app.buttons["cad-stake"].waitForExistence(timeout: 5), "ここへ測設が無い")
+        let add = app.buttons["cad-add"]
+        if add.waitForExistence(timeout: 3) {
+            add.tap()
+            let added = app.staticTexts["cad-added"]
+            XCTAssertTrue(added.waitForExistence(timeout: 5), "座標簿に足した印が無い")
+            XCTAssertTrue(added.label.contains("図面から出した位置"), "出どころが \(added.label)")
+            XCTAssertFalse(app.buttons["cad-add"].exists, "足したあとも座標簿に足すが残っている")
+            let after = app.staticTexts["survey-points"]
+            XCTAssertTrue(after.waitForExistence(timeout: 5))
+            let afterCount = Int(after.label.replacingOccurrences(of: "測点 ", with: "")) ?? 0
+            XCTAssertEqual(afterCount, beforeCount + 1, "同じ点を足したのに測点が \(beforeCount) から \(afterCount)")
+            shot(deviceShot("stakeout-card-cad-added"))
+        } else {
+            XCTAssertFalse(app.buttons["cad-add"].exists, "座標簿にある点に足すが出ている")
+        }
+        XCTAssertTrue(app.buttons["cad-stake"].exists, "ここへ測設が消えた")
+    }
+
+    private func ensureProject() {
+        let measure = app.buttons["tab-measure"]
+        XCTAssertTrue(measure.waitForExistence(timeout: 8), "測るタブが無い")
+        measure.tap()
+        let site = app.buttons["open-site"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "現場管理が無い")
+        site.tap()
+        let name = app.textFields["basic-project-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "現場名が無い")
+        name.tap()
+        name.typeText("測設カード")
+        app.buttons["basic-create"].tap()
+        XCTAssertTrue(app.staticTexts["site-result"].waitForExistence(timeout: 5), "現場を作れない")
+    }
+
+    private func openLoadMenu() {
+        let menu = app.buttons["map-load"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8), "読込が無い")
+        if !app.buttons["cad-tap-vertex"].exists && !app.buttons["図面の頂点"].exists {
+            menu.tap()
+        }
+    }
+
     private func openCoordinateStakeout() {
+        ensureProject()
         let export = app.buttons["tab-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 8), "出すタブが無い")
         export.tap()

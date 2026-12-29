@@ -20,6 +20,7 @@ struct MapTabView: View {
     @State private var showsSiteNames = false
     @State private var showsPaywall = false
     @State private var stakeoutFolded = false
+    @State private var stakeKeepPressed = false
 
     var body: some View {
         GeometryReader { geo in
@@ -344,7 +345,13 @@ struct MapTabView: View {
             }
         }
         .onChange(of: field.mapTargetVisible) { _, visible in
-            if !visible { stakeoutFolded = false }
+            if !visible {
+                stakeoutFolded = false
+                stakeKeepPressed = false
+            }
+        }
+        .onChange(of: field.basicTarget?.name) { _, _ in
+            stakeKeepPressed = false
         }
     }
 
@@ -352,12 +359,12 @@ struct MapTabView: View {
     private var stakeoutCardHeight: CGFloat {
         let screen = UIScreen.main.bounds.height
         if field.precisionStakeout {
-            return min(752, max(420, screen * 0.86))
+            return min(800, max(460, screen * 0.88))
         }
         if screen < 700 {
-            return min(520, max(400, screen * 0.72))
+            return min(560, max(440, screen * 0.78))
         }
-        return min(560, max(460, screen * 0.62))
+        return min(620, max(500, screen * 0.68))
     }
 
     private var stakeoutShortScreen: Bool {
@@ -565,6 +572,24 @@ struct MapTabView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("cad-stake")
+                        if field.cadPick?.fromSheet == true, field.cadPick?.inBook != true {
+                            Button {
+                                field.addCadToBook()
+                            } label: {
+                                Text("座標簿に足す")
+                                    .font(SurveyType(20, .heavy))
+                                    .frame(maxWidth: .infinity, minHeight: 52)
+                                    .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .foregroundStyle(SurveyColor.text)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("cad-add")
+                        } else if field.cadPickShowsAddedNote {
+                            Text("座標簿に足しました（\(DrawingBookOrigin.label)）")
+                                .font(SurveyType(15, .heavy))
+                                .foregroundStyle(SurveyColor.muted)
+                                .accessibilityIdentifier("cad-added")
+                        }
                     } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
                         Button {
                             field.stakeSelectedControlPoint()
@@ -580,6 +605,28 @@ struct MapTabView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if stakeoutActive {
+                if stakeKeepPressed, let message = field.captureMessage {
+                    Text(message)
+                        .font(SurveyType(15, .heavy))
+                        .foregroundStyle(SurveyColor.amber)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("stakeout-recorded")
+                }
+                Button {
+                    field.recordStake()
+                    stakeKeepPressed = true
+                } label: {
+                    Text("測設を残す")
+                        .font(SurveyType(20, .heavy))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(SurveyColor.onAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("stakeout-record")
             }
             HStack(spacing: 16) {
                 Button("戻る") { field.dismissMapTarget() }

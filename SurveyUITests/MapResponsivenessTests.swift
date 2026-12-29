@@ -431,11 +431,18 @@ final class MapResponsivenessTests: XCTestCase {
             "種類が読めない。表示は \(kind.label)"
         )
         shot("57-cad-tap")
+        if app.buttons["cad-add"].waitForExistence(timeout: 2) {
+            app.buttons["cad-add"].tap()
+            let added = app.staticTexts["cad-added"]
+            XCTAssertTrue(added.waitForExistence(timeout: 5), "座標簿に足した印が無い")
+            XCTAssertTrue(added.label.contains("図面から出した位置"), "出どころが \(added.label)")
+        }
         stakeHere.tap()
         let distance = app.staticTexts["cad-distance"]
         let arrived = expectation(for: NSPredicate(format: "label CONTAINS 'あと' OR label CONTAINS '到達'"), evaluatedWith: distance)
         XCTAssertEqual(XCTWaiter().wait(for: [arrived], timeout: 20), .completed, "距離が出ない。表示は \(distance.label)")
         XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "CAD測設に気泡が無い")
+        XCTAssertTrue(app.buttons["stakeout-record"].waitForExistence(timeout: 5), "CAD測設に測設を残すが無い")
         shot("58-cad-target")
         shot("59-cad-guide")
         assertLoadMenuStays()
