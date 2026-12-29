@@ -180,7 +180,8 @@ public final class ZumenClient: @unchecked Sendable {
     public func confirm(site: String, ichi: Int, seen: Int?, datum: String?, layers: [String], reason: String, includeSurveyor: Bool) async -> Result<Int?, ZumenFailure> {
         var payload: [String: Any] = ["ichi": ichi, "riyuu": reason]
         payload["mita"] = seen ?? NSNull()
-        payload["sokuchi"] = datum ?? NSNull()
+        // Android と同じく、確定できる時は世界測地系を渡す。日本測地系と「分からない」は画面で止める。
+        payload["sokuchi"] = (datum?.isEmpty == false ? datum : nil) ?? ZumenAlignCopy.worldDatum
         if !layers.isEmpty { payload["sou"] = layers }
         let body = try? JSONSerialization.data(withJSONObject: payload)
         switch await genba(site: site, leaf: "kakutei", method: "POST", body: body, includeSurveyor: includeSurveyor) {
@@ -234,8 +235,9 @@ public final class ZumenClient: @unchecked Sendable {
         }
     }
 
-    public func placedCopy(site: String, ichi: Int, includeSurveyor: Bool) async -> Result<Data, ZumenFailure> {
-        await genba(site: site, leaf: "oita", method: "GET", query: "ichi=\(ichi)&kouho=1", includeSurveyor: includeSurveyor, json: false)
+    public func placedCopy(site: String, ichi: Int, includeSurveyor: Bool, candidate: Bool = false) async -> Result<Data, ZumenFailure> {
+        let query = candidate ? "ichi=\(ichi)&kouho=1" : "ichi=\(ichi)"
+        return await genba(site: site, leaf: "oita", method: "GET", query: query, includeSurveyor: includeSurveyor, json: false)
     }
 
     private func genba(

@@ -57,6 +57,38 @@ final class ZumenAlignUITests: XCTestCase {
         app.buttons["zumen-align-back"].tap()
     }
 
+    func testStakeAlignOnDevice() {
+        launchApp(extra: ["-kuiFixture"])
+        createSite("杭\(UUID().uuidString.prefix(6))")
+        openLedger()
+        let open = app.buttons["kui-open"]
+        if !open.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(open.waitForExistence(timeout: 8), "杭に合わせるが無い")
+        open.tap()
+        if app.buttons["kui-file-杭図面.dxf"].waitForExistence(timeout: 3) {
+            app.buttons["kui-file-杭図面.dxf"].tap()
+        }
+        XCTAssertTrue(app.staticTexts["kui-guide"].waitForExistence(timeout: 8), "杭合わせの案内が無い")
+        shotBoth("kui-pick")
+        for name in ["K1", "K2", "K3"] {
+            XCTAssertTrue(app.buttons["kui-pick-\(name)"].waitForExistence(timeout: 5), "\(name) が無い")
+            app.buttons["kui-pick-\(name)"].tap()
+            XCTAssertTrue(app.buttons["kui-choose"].waitForExistence(timeout: 3))
+            app.buttons["kui-choose"].tap()
+            XCTAssertTrue(app.buttons["kui-stake-\(name)"].waitForExistence(timeout: 5), "杭 \(name) が無い")
+            app.buttons["kui-stake-\(name)"].tap()
+        }
+        XCTAssertTrue(app.buttons["kui-compare"].waitForExistence(timeout: 5))
+        app.buttons["kui-compare"].tap()
+        XCTAssertTrue(app.staticTexts["kui-edge"].waitForExistence(timeout: 5), "距離の行が無い")
+        shotBoth("kui-compare")
+        app.buttons["kui-fit"].tap()
+        XCTAssertTrue(app.staticTexts["kui-done"].waitForExistence(timeout: 5), "合わせ終わりが無い")
+        shotBoth("kui-done")
+        app.buttons["kui-map"].tap()
+        XCTAssertTrue(app.staticTexts["zumen-map-overlay"].waitForExistence(timeout: 8), "合わせた図面が地図に出ない")
+    }
+
     func testLayersScreen() {
         launchApp()
         sendDrawings()

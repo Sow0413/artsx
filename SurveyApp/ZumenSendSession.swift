@@ -196,6 +196,7 @@ final class ZumenSendSession: ObservableObject {
     @Published var allowDeviceOnly = false
     @Published var offersDeviceOnly = false
     @Published var pendingReturnedZone = false
+    @Published var sentDrawingNames: [String] = []
     private var sentGeneratedCoordinates = false
 
     private var files: [ZumenFile] = []
@@ -236,6 +237,7 @@ final class ZumenSendSession: ObservableObject {
         )
         files = ZumenSiteFiles.collect(projectName: project.name, at: field.drawing.projectsRoot)
         plan = ZumenPlanBuilder.plan(files: files, chosenCoordinateName: chosenCoordinateName.isEmpty ? nil : chosenCoordinateName)
+        sentDrawingNames = ZumenSentStore.load(projectName: project.name, at: field.drawing.projectsRoot)
     }
 
     func begin() {
@@ -583,7 +585,16 @@ final class ZumenSendSession: ObservableObject {
         } else {
             phase = .done
             notice = outcome.doneText
+            rememberSentDrawings()
         }
+    }
+
+    private func rememberSentDrawings() {
+        guard let field, let project = field.drawing.project else { return }
+        let names = plan.drawings.map(\.name)
+        let merged = Array(Set(sentDrawingNames + names)).sorted()
+        sentDrawingNames = merged
+        try? ZumenSentStore.save(merged, projectName: project.name, at: field.drawing.projectsRoot)
     }
 
     private func seedFixture(field: FieldModel, project: SurveyProject) {

@@ -19,7 +19,7 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 8), "送る前の確認が無い")
         XCTAssertTrue(confirm.label.contains("サーバーへ送ります"), "確認の文が \(confirm.label)")
         XCTAssertTrue(app.staticTexts["zumen-destination"].waitForExistence(timeout: 5), "送り先の表示が無い")
-        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "この端末だけに送ります。")
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "サーバーの、この端末専用の置き場に送ります。")
         XCTAssertTrue(app.buttons["zumen-send-confirm"].waitForExistence(timeout: 5), "送るが無い")
         XCTAssertTrue(app.buttons["zumen-cancel"].waitForExistence(timeout: 5), "やめるが無い")
         shotBoth("zumen-confirm")
@@ -71,6 +71,7 @@ final class ZumenSendUITests: XCTestCase {
             object: app.buttons["zumen-import-book"]
         )
         XCTAssertEqual(XCTWaiter().wait(for: [importGone], timeout: 5), .completed, "同じ一覧を二重に入れられる")
+        XCTAssertTrue(app.buttons["zumen-see-map"].waitForExistence(timeout: 5), "地図で見るが無い")
         XCTAssertTrue(app.buttons["zumen-close"].waitForExistence(timeout: 5), "取り込んだあと閉じるが無い")
         XCTAssertTrue(app.buttons["zumen-close"].isHittable, "取り込んだあと閉じるが押せない")
         shotBoth("zumen-imported")
@@ -127,7 +128,13 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 8), "子機の案内が無い")
         XCTAssertEqual(notice.label, "図面は司令塔が送ります")
         XCTAssertFalse(app.buttons["zumen-send"].exists, "子機にサーバー送信が出ている")
+        XCTAssertTrue(app.buttons["zumen-child-see"].waitForExistence(timeout: 5), "司令塔の図面を見るが無い")
         shotBoth("zumen-child")
+        app.buttons["zumen-child-see"].tap()
+        XCTAssertTrue(app.buttons["zumen-child-map"].waitForExistence(timeout: 8), "子機の地図で見るが無い")
+        shotBoth("zumen-child-drawings")
+        app.buttons["zumen-child-map"].tap()
+        XCTAssertTrue(app.staticTexts["zumen-map-overlay"].waitForExistence(timeout: 8), "子機の地図に図面が出ない")
     }
 
     private func launchApp(extra: [String] = []) {

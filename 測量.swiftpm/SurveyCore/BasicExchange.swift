@@ -4,7 +4,7 @@ import Foundation
 public enum CoordinateExchange {
     public static func parse(data: Data, filename: String, zone: Int) -> [CoordinateBookEntry] {
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS) else { return [] }
-        if filename.lowercased().hasSuffix("sima") || text.contains("A01,") {
+        if looksLikeSIMA(text, filename: filename) {
             return parseSIMA(text, zone: zone)
         }
         return parseCSV(text, zone: zone)
@@ -62,7 +62,7 @@ public enum CoordinateExchange {
     public static func firstPlane(data: Data, filename: String) -> (northing: Double, easting: Double)? {
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS) else { return nil }
         if text.contains("latitude_deg") { return nil }
-        if filename.lowercased().hasSuffix("sima") || text.contains("A01,") {
+        if looksLikeSIMA(text, filename: filename) {
             for raw in text.split(whereSeparator: \.isNewline) {
                 let fields = split(String(raw))
                 guard fields.first == "A01", fields.count >= 5,
@@ -105,6 +105,15 @@ public enum CoordinateExchange {
                 kind: "取込",
                 source: "SIMA"
             )
+        }
+    }
+
+    /// SIMA は行の先頭が A01。CSV の点名に A01 が入っていても、SIMA とは見ない。
+    public static func looksLikeSIMA(_ text: String, filename: String) -> Bool {
+        if filename.lowercased().hasSuffix("sima") || filename.lowercased().hasSuffix("sim") { return true }
+        return text.split(whereSeparator: \.isNewline).contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("A01,")
         }
     }
 

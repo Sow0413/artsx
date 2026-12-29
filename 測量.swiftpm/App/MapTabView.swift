@@ -52,7 +52,7 @@ struct MapTabView: View {
                         .background(SurveyColor.card)
                         .accessibilityIdentifier("draw-overlay-status")
                 }
-                if !field.zumenMapPaths.isEmpty {
+                if !field.zumenMapPaths.isEmpty || !field.childMapPaths.isEmpty || !field.kuiMapPaths.isEmpty {
                     Text("合わせた図面を地図に出しています")
                         .font(SurveyType(14, .heavy))
                         .foregroundStyle(SurveyColor.text)

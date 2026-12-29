@@ -511,14 +511,15 @@ public enum ZumenAlignParse {
     public static func aims(_ raw: Any?) -> [ZumenAim] {
         (raw as? [Any] ?? []).compactMap { item in
             guard let row = item as? [String: Any] else { return nil }
-            let north = ZumenJSON.double(row["X"]) ?? ZumenJSON.double(row["x"]) ?? 0
-            let east = ZumenJSON.double(row["Y"]) ?? ZumenJSON.double(row["y"]) ?? 0
+            // サーバーの測る点は X が北、Y が東。図面の座標は別欄のときだけ使う。
+            let north = ZumenJSON.double(row["X"]) ?? 0
+            let east = ZumenJSON.double(row["Y"]) ?? 0
             return ZumenAim(
                 ten: ZumenJSON.string(row["ten"]),
                 north: north,
                 east: east,
-                drawingX: ZumenJSON.double(row["x"]) ?? ZumenJSON.double(row["図面x"]),
-                drawingY: ZumenJSON.double(row["y"]) ?? ZumenJSON.double(row["図面y"])
+                drawingX: ZumenJSON.double(row["図面x"]) ?? ZumenJSON.double(row["x"]),
+                drawingY: ZumenJSON.double(row["図面y"]) ?? ZumenJSON.double(row["y"])
             )
         }
     }

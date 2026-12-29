@@ -68,7 +68,7 @@ struct SurveyMapView: UIViewRepresentable {
         context.coordinator.attachedIndex = field.drawing.mapIndex
         context.coordinator.syncDrawing(
             on: map,
-            paths: field.drawing.mapPaths + field.zumenMapPaths,
+            paths: field.drawing.mapPaths + field.zumenMapPaths + field.childMapPaths + field.kuiMapPaths,
             revision: field.drawing.mapRevision &+ field.zumenMapRevision,
             shown: field.showDrawing
         )
