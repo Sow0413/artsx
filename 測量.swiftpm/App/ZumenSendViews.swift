@@ -5,12 +5,15 @@ import SurveyCore
 struct ZumenLedgerSection: View {
     @ObservedObject var field: FieldModel
     @ObservedObject var session: ZumenSendSession
+    @ObservedObject var align: ZumenAlignSession
+    @ObservedObject var child: ZumenChildSession
+    @ObservedObject var kui: KuiSession
     @EnvironmentObject private var account: ArtsAccountModel
+    @State private var alignAfterSend = false
 
     var body: some View {
         let plan: ZumenPlan = session.plan
-        let child: Bool = session.isChild
-        let showingSheet: Bool = session.phase != .idle
+        let isChildDevice: Bool = session.isChild
         VStack(alignment: .leading, spacing: 12) {
             Text("図面・座標")
                 .font(SurveyType(18, .heavy))
@@ -21,10 +24,15 @@ struct ZumenLedgerSection: View {
                     .foregroundStyle(SurveyColor.muted)
             } else {
                 fileList(plan)
-                if child {
+                sentOnlyList
+                if isChildDevice {
                     Text(ZumenCopy.childNotice)
                         .font(SurveyType(18, .heavy))
                         .accessibilityIdentifier("zumen-child-notice")
+                    ZumenGuideButton(title: ZumenCopy.childSee, systemImage: "map", identifier: "zumen-child-see", prominent: true) {
+                        child.attach(field: field, account: account.account, businessSiteID: businessSiteID)
+                        child.show()
+                    }
                 } else {
                     ZumenGuideButton(title: ZumenCopy.button, systemImage: "arrow.up.doc", identifier: "zumen-send", prominent: true) {
                         session.attach(
@@ -34,6 +42,19 @@ struct ZumenLedgerSection: View {
                             commanderHint: commanderHint
                         )
                         session.begin()
+                    }
+                    ZumenGuideButton(title: ZumenCopy.align, systemImage: "map", identifier: "zumen-align", prominent: false) {
+                        align.attach(
+                            field: field,
+                            account: account.account,
+                            businessSiteID: businessSiteID,
+                            commanderHint: commanderHint
+                        )
+                        align.open()
+                    }
+                    ZumenGuideButton(title: ZumenCopy.kui, systemImage: "ruler", identifier: "kui-open", prominent: false) {
+                        kui.attach(field: field)
+                        kui.open()
                     }
                 }
             }
@@ -45,14 +66,71 @@ struct ZumenLedgerSection: View {
                 businessSiteID: businessSiteID,
                 commanderHint: commanderHint
             )
+            align.attach(
+                field: field,
+                account: account.account,
+                businessSiteID: businessSiteID,
+                commanderHint: commanderHint
+            )
+            child.attach(field: field, account: account.account, businessSiteID: businessSiteID)
+            kui.attach(field: field)
         }
         .sheet(isPresented: Binding(
-            get: { showingSheet },
+            get: { session.phase != .idle },
             set: { presented in
                 if !presented { session.close() }
             }
+        ), onDismiss: {
+            guard alignAfterSend else { return }
+            alignAfterSend = false
+            align.attach(
+                field: field,
+                account: account.account,
+                businessSiteID: businessSiteID,
+                commanderHint: commanderHint
+            )
+            align.open()
+        }) {
+            ZumenSendSheet(session: session, field: field) {
+                alignAfterSend = true
+                session.close()
+            }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { align.isOpen },
+            set: { presented in
+                if !presented { align.close() }
+            }
         )) {
-            ZumenSendSheet(session: session, field: field)
+            ZumenAlignCover(session: align, field: field)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { child.open },
+            set: { presented in
+                if !presented { child.close() }
+            }
+        )) {
+            ZumenChildCover(session: child)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { kui.isOpen },
+            set: { presented in
+                if !presented { kui.close() }
+            }
+        )) {
+            KuiCover(session: kui, field: field)
+        }
+    }
+
+    private var sentOnlyList: some View {
+        let local = Set(session.plan.drawings.map { $0.name.lowercased() })
+        let sent = session.sentDrawingNames.filter { !local.contains($0.lowercased()) }
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(sent, id: \.self) { name in
+                Text("図面 \(name)\(ZumenCopy.sentMark)")
+                    .font(SurveyType(15, .semibold))
+                    .accessibilityIdentifier("zumen-section-sent")
+            }
         }
     }
 
@@ -130,6 +208,7 @@ struct ZumenGuideButton: View {
 struct ZumenSendSheet: View {
     @ObservedObject var session: ZumenSendSession
     @ObservedObject var field: FieldModel
+    var onAlign: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -144,6 +223,7 @@ struct ZumenSendSheet: View {
             .foregroundStyle(SurveyColor.text)
             .navigationTitle(ZumenCopy.button)
             .navigationBarTitleDisplayMode(.inline)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zumen-send-sheet")
         }
     }
@@ -264,6 +344,17 @@ struct ZumenSendSheet: View {
             if showsImport {
                 ZumenGuideButton(title: ZumenCopy.importBook, systemImage: "tray.and.arrow.down", identifier: "zumen-import-book", prominent: true) {
                     session.importReturnedList()
+                }
+            }
+            if imported {
+                ZumenGuideButton(title: ZumenCopy.seeMap, systemImage: "map", identifier: "zumen-see-map", prominent: false) {
+                    session.close()
+                    field.tab = .map
+                }
+            }
+            if (session.outcome?.drawingsSent ?? 0) > 0 {
+                ZumenGuideButton(title: ZumenCopy.align, systemImage: "map", identifier: "zumen-align-after-send", prominent: true) {
+                    onAlign()
                 }
             }
             ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported || !showsImport) {

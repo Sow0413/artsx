@@ -25,6 +25,9 @@ struct BasicDesk: View {
     @State private var confirmImport = false
     @State private var confirmRestore = false
     @StateObject private var zumenSend = ZumenSendSession()
+    @StateObject private var zumenAlign = ZumenAlignSession()
+    @StateObject private var zumenChild = ZumenChildSession()
+    @StateObject private var kui = KuiSession()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -332,7 +335,7 @@ struct BasicDesk: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ZumenLedgerSection(field: field, session: zumenSend)
+            ZumenLedgerSection(field: field, session: zumenSend, align: zumenAlign, child: zumenChild, kui: kui)
             Text("座標簿")
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("basic-book")

@@ -52,6 +52,15 @@ struct MapTabView: View {
                         .background(SurveyColor.card)
                         .accessibilityIdentifier("draw-overlay-status")
                 }
+                if !field.zumenMapPaths.isEmpty || !field.childMapPaths.isEmpty || !field.kuiMapPaths.isEmpty {
+                    Text("合わせた図面を地図に出しています")
+                        .font(SurveyType(14, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(SurveyColor.card)
+                        .accessibilityIdentifier("zumen-map-overlay")
+                }
                 if SurveyBuild.basicMode, field.drawing.overlayCapped, let note = field.drawing.message {
                     Text(note)
                         .font(SurveyType(14, .heavy))

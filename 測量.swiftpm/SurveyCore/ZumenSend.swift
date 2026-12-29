@@ -1,6 +1,6 @@
 import Foundation
 
-/// 図面・座標のサーバー送信（F-53）。最初の版は送るだけ。位置合わせは次の版。
+/// 図面・座標のサーバー送信（F-53）。位置合わせは F-54。
 public enum ZumenLimits {
     public static let drawingBytes = 50 * 1_024 * 1_024
     public static let coordinateBytes = 10 * 1_024 * 1_024
@@ -131,15 +131,20 @@ public enum ZumenCopy {
     public static let close = "閉じる"
     public static let retryRest = "残りを送る"
     public static let button = "サーバー送信"
+    public static let align = "図面の位置を合わせる"
     public static let importBook = "座標簿に入れる"
     public static let missingSurveyor = "司令塔の測量士の印がありません。司令塔に入り直してから送ってください。"
     public static let hashMismatch = "送った座標と、返ってきた一覧が違います。取り込みません。"
     public static let alreadyImported = "この一覧は座標簿に入れてあります。"
     public static let chooseZone = "系を選んでください。"
     public static let sharedDestination = "共有の現場へ送ります。"
-    public static let deviceDestination = "この端末だけに送ります。"
-    public static let sendDeviceOnly = "この端末だけに送る"
-    public static let sharedSiteStandalone = "司令塔の現場につながっていますが、共有の現場としては送れません。この端末だけに送る場合は、確認画面で選んでください。"
+    public static let deviceDestination = "サーバーの、この端末専用の置き場に送ります。"
+    public static let sendDeviceOnly = "サーバーの、この端末専用の置き場に送る"
+    public static let sharedSiteStandalone = "司令塔の現場につながっていますが、共有の現場としては送れません。サーバーの、この端末専用の置き場に送る場合は、確認画面で選んでください。"
+    public static let childSee = "司令塔の図面を見る"
+    public static let sentMark = "（サーバーに送ってあります）"
+    public static let seeMap = "地図で見る"
+    public static let kui = "測ってある杭に合わせる"
     public static let orthometricNotStored = "標高は座標簿に残りません。楕円体高だけが残ります。"
     public static let emptyReturnedList = "返ってきた座標が0点です。取り込みません。"
     public static let countMismatch = "返ってきた点数が合いません。取り込みません。"

@@ -160,6 +160,11 @@ final class FieldModel: ObservableObject {
     @Published var coordinateMessage: String?
     @Published var showDrawing = true
     @Published var showMapTiles = true
+    /// 人が「この位置で使う」と決めた図面だけ。決める前の線は載せない。
+    @Published var zumenMapPaths: [GeographicPath] = []
+    @Published var zumenMapRevision = 0
+    @Published var childMapPaths: [GeographicPath] = []
+    @Published var kuiMapPaths: [GeographicPath] = []
     @Published var cadPick: CadPick?
     /// スナップした目標の平面直角。測設はこのメートルを使い、経緯度へは戻さない。
     private var stakePlane: StakePlane?
@@ -441,6 +446,12 @@ final class FieldModel: ObservableObject {
         drawing.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
+        drawing.$project
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.reloadZumenOverlay()
+            }
+            .store(in: &cancellables)
         radio.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
@@ -510,6 +521,7 @@ final class FieldModel: ObservableObject {
         controlFix = saved.controlFix
         if let name = saved.projectName, let project = drawing.projects.first(where: { $0.name == name }) {
             drawing.select(project)
+            reloadZumenOverlay()
         }
         adoptSiteNaming()
         gnss.onState = { [weak self] state in
@@ -2762,7 +2774,37 @@ final class FieldModel: ObservableObject {
         drawing.select(project)
         adoptSiteNaming()
         reloadProjectMarks()
+        reloadZumenOverlay()
         switchNote = project.name
+    }
+
+    func applyZumenOverlay(_ paths: [GeographicPath]) {
+        zumenMapPaths = paths
+        zumenMapRevision += 1
+    }
+
+    func applyChildOverlay(_ paths: [GeographicPath]) {
+        childMapPaths = paths
+        zumenMapRevision += 1
+    }
+
+    func applyKuiOverlay(_ paths: [GeographicPath]) {
+        kuiMapPaths = paths
+        zumenMapRevision += 1
+    }
+
+    func reloadZumenOverlay() {
+        guard let project = drawing.project else {
+            applyZumenOverlay([])
+            return
+        }
+        applyZumenOverlay(ZumenAlignStore.overlayPaths(projectName: project.name, at: drawing.projectsRoot))
+        applyKuiOverlay([])
+        if ZumenLaunch.childPreview || UserDefaults.standard.bool(forKey: "arts.child.joined") {
+            // 子機の重ねは受け取り側が入れる。現場を替えただけでは消さない。
+        } else {
+            applyChildOverlay([])
+        }
     }
 
     private func loadStagedOwners() {
@@ -5333,7 +5375,7 @@ final class FieldModel: ObservableObject {
             return
         }
         guard let sample = CoordinateExchange.firstPlane(data: data, filename: filename) else {
-            if text.contains("A01,") || text.contains("緯度") || text.contains("北,") {
+            if CoordinateExchange.looksLikeSIMA(text, filename: filename) || text.contains("緯度") || text.contains("北,") {
                 commitPlaneBook(data, filename: filename, zone: trustedZone ?? drawing.zone, adoptZone: false)
             } else {
                 noteCoordinate("見出しが読めません。")
