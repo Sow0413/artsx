@@ -13,6 +13,40 @@ enum KeyboardDismiss {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
+
+    /// ポール高の欄に今出ている文字。入れると Return のときだけ読む。
+    static func poleFieldText() -> String? {
+        #if canImport(UIKit)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if let text = findPoleField(in: window) { return text }
+            }
+        }
+        return nil
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(UIKit)
+    private static func findPoleField(in view: UIView) -> String? {
+        if let field = view as? UITextField, isPoleField(field) {
+            return field.text
+        }
+        for child in view.subviews {
+            if let found = findPoleField(in: child) { return found }
+        }
+        return nil
+    }
+
+    private static func isPoleField(_ field: UITextField) -> Bool {
+        if field.accessibilityIdentifier == "pole-height-inline" { return true }
+        if field.accessibilityLabel == "ポール高" { return true }
+        let placeholder = field.placeholder ?? ""
+        return placeholder.contains("ポール高")
+    }
+    #endif
 }
 
 extension View {

@@ -222,6 +222,16 @@ final class StakeoutCardUITests: XCTestCase {
         if app.keyboards.firstMatch.exists {
             parts.append("キーボード位置 \(app.keyboards.firstMatch.frame)")
         }
+        let apply = app.buttons["pole-height-apply"]
+        if apply.exists {
+            parts.append("束縛 \(String(describing: apply.value))")
+        }
+        let trace = app.staticTexts["pole-height-commit"]
+        if trace.exists {
+            parts.append("確定 \(trace.label)")
+        } else {
+            parts.append("確定の記録なし")
+        }
         return parts.joined(separator: " / ")
     }
 
