@@ -29,7 +29,12 @@ struct CommandTowerHost: View {
                     }
                 )
             } else if ready, let liveStore {
-                AdvanceRootView(store: liveStore, onLeave: onLeave)
+                AdvanceRootView(store: liveStore, onLeave: {
+                    onLeave()
+                })
+                .task {
+                    await watchSurveyorToken(liveStore)
+                }
             } else {
                 statusBody
             }
@@ -54,6 +59,11 @@ struct CommandTowerHost: View {
             let store = liveStore ?? CommandTowerConnection.makeStore()
             liveStore = store
             await store?.open(siteID: CommandTowerConnection.siteID)
+            if let token = store?.commander.client.surveyorToken, !token.isEmpty {
+                ZumenSurveyorStore.token = token
+            } else {
+                ZumenSurveyorStore.clear()
+            }
             if store?.board == nil {
                 failure = store?.boardError ?? "ボードがありません"
                 showsSettings = true
@@ -66,7 +76,12 @@ struct CommandTowerHost: View {
     private var previewBody: some View {
         Group {
             if ready {
-                AdvanceRootView(store: CommandTowerPreview.store, onLeave: onLeave)
+                AdvanceRootView(store: CommandTowerPreview.store, onLeave: {
+                    onLeave()
+                })
+                .task {
+                    await watchSurveyorToken(CommandTowerPreview.store)
+                }
             } else {
                 statusBody
             }
@@ -83,6 +98,20 @@ struct CommandTowerHost: View {
             }
         }
         .accessibilityIdentifier(failure == nil ? "advance-loading" : "advance-failed")
+    }
+
+    @MainActor
+    private func watchSurveyorToken(_ store: AdvanceStore) async {
+        while !Task.isCancelled {
+            if let token = store.commander.client.surveyorToken, !token.isEmpty {
+                if ZumenSurveyorStore.token != token {
+                    ZumenSurveyorStore.token = token
+                }
+            } else if ZumenSurveyorStore.token != nil {
+                ZumenSurveyorStore.clear()
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
     }
 }
 

@@ -24,6 +24,7 @@ struct BasicDesk: View {
     @State private var path: [BasicPage] = []
     @State private var confirmImport = false
     @State private var confirmRestore = false
+    @StateObject private var zumenSend = ZumenSendSession()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -331,6 +332,7 @@ struct BasicDesk: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            ZumenLedgerSection(field: field, session: zumenSend)
             Text("座標簿")
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("basic-book")
