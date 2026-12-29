@@ -72,7 +72,7 @@ final class HeightRegressionTests: XCTestCase {
             designGroundApplied: true
         )
         XCTAssertEqual(orthometric ?? 0, 0.40, accuracy: 1e-9)
-        XCTAssertEqual(CoordinateText.cutFill(current: orthometric, design: 0), "切り 0.40 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: orthometric, design: 0), "−0.40 m")
 
         let ellipsoidal = CoordinateText.stakeoutDifference(
             currentEllipsoidal: 45.20,
@@ -83,7 +83,7 @@ final class HeightRegressionTests: XCTestCase {
             designGroundApplied: true
         )
         XCTAssertEqual(ellipsoidal ?? 0, -4.80, accuracy: 1e-9)
-        XCTAssertEqual(CoordinateText.cutFill(current: ellipsoidal, design: 0), "盛り 4.80 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: ellipsoidal, design: 0), "＋4.80 m")
 
         let guide = BasicStakeout.guide(
             from: position(height: 38),
