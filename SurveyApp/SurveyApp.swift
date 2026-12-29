@@ -119,7 +119,8 @@ struct AppShell: View {
 
     private func openPreviewIfRequested() async {
         #if canImport(ArtsAdvanceUI)
-        guard CommandTowerPreview.requested else { return }
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-commandTowerPreview") || args.contains("-commandTowerDemo") else { return }
         await openCommandTower()
         #endif
     }

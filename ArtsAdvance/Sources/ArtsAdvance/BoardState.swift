@@ -85,6 +85,8 @@ public struct RoverTile: Equatable, Sendable, Identifiable {
 public struct BoardState: Equatable, Sendable {
     public var siteID: String?
     public var siteNo: String?
+    /// 画面に出す現場の名前。無ければ番号だけを出す。
+    public var siteName: String?
     public var crs: String?
     public var assignVersion: Int
     public var rovers: [RoverTile]
@@ -112,7 +114,7 @@ public struct BoardTracker: Sendable {
     public let commLossLimit: TimeInterval
     private struct Seen: Sendable { var at: String?; var changedAt: Date; var lastFixAt: Date; var serverStale: Bool; var tile: RoverTile }
     private var seen: [String: Seen] = [:]
-    private var head: (siteID: String?, siteNo: String?, crs: String?, version: Int, fetchedAt: Date)?
+    private var head: (siteID: String?, siteNo: String?, siteName: String?, crs: String?, version: Int, fetchedAt: Date)?
     /// 秒は現場パックの設定（PackManifest.fixLossS・commLossS）で変えられる。
     public init(fixLossLimit: TimeInterval = BoardTracker.fixLossLimit, commLossLimit: TimeInterval = BoardTracker.commLossLimit) {
         self.fixLossLimit = fixLossLimit; self.commLossLimit = commLossLimit
@@ -143,7 +145,7 @@ public struct BoardTracker: Sendable {
             next[no] = Seen(at: at, changedAt: changedAt, lastFixAt: lastFixAt, serverStale: (r["stale"] as? Bool) ?? true, tile: tile)
         }
         seen = next
-        head = (j["site_id"] as? String, j["site_no"] as? String, j["crs"] as? String, Self.int(j["assign_version"]), now)
+        head = (j["site_id"] as? String, j["site_no"] as? String, j["site_name"] as? String, j["crs"] as? String, Self.int(j["assign_version"]), now)
         return view(now: now)!
     }
 
@@ -161,7 +163,7 @@ public struct BoardTracker: Sendable {
             else { t.health = .ok }
             return t
         }.sorted { PointName.areInIncreasingOrder($0.roverNo, $1.roverNo) }
-        return BoardState(siteID: head.siteID, siteNo: head.siteNo, crs: head.crs, assignVersion: head.version, rovers: tiles, fetchedAt: head.fetchedAt)
+        return BoardState(siteID: head.siteID, siteNo: head.siteNo, siteName: head.siteName, crs: head.crs, assignVersion: head.version, rovers: tiles, fetchedAt: head.fetchedAt)
     }
 
     static func num(_ v: Any?) -> Double? {

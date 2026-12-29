@@ -24,9 +24,24 @@ struct MapTabView: View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 if field.tab == .map {
-                    AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        HStack(alignment: .center, spacing: 8) {
+                            AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                                .frame(maxWidth: .infinity)
+                            if SurveyBuild.basicMode {
+                                siteStatusChip
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
                         .padding(.horizontal, 8)
                         .padding(.top, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("map-status-row")
+                    } else {
+                        AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+                    }
                     if SurveyBuild.basicMode, let message = field.coordinateMessage {
                         Text(message)
                             .font(SurveyType(13, .heavy))
@@ -631,7 +646,7 @@ struct MapTabView: View {
             }
             // 現場の一行と、気泡・現在地は下部カードのすぐ上の同じ帯に置く（2026-12-26 captain）。
             HStack(alignment: .center, spacing: 6) {
-                if SurveyBuild.basicMode {
+                if SurveyBuild.basicMode, UIDevice.current.userInterfaceIdiom != .pad {
                     siteStatusChip
                 }
                 Spacer(minLength: 4)

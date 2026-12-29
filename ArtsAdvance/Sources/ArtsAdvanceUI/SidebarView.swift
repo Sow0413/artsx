@@ -22,7 +22,7 @@ struct SidebarView: View {
             BottomButtons(store: store)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
+        .navigationTitle(store.header.titleText)
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
     }
@@ -32,12 +32,19 @@ struct SiteHeaderSection: View {
     let header: SiteHeaderModel
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(header.siteNo.map { "現場 \($0)" } ?? "現場なし")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let crs = WorldSiteCRS.name(header.crs) ?? header.crs { Text(crs).font(.caption2).foregroundStyle(.secondary) }
-            Text(header.summaryText).font(.caption).lineLimit(2)
+            Text("現場")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(header.titleText)
+                .font(.headline.weight(.semibold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .accessibilityIdentifier("tower-site-name")
+            if let crs = WorldSiteCRS.name(header.crs) ?? header.crs {
+                Text("座標系 \(crs)").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("進み").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(header.summaryText).font(.subheadline).lineLimit(2)
             if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
             if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
         }
