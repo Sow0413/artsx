@@ -642,6 +642,7 @@ struct MapTabView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SurveyColor.background)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("map-target-card")
         .onAppear {
             if bigDistance == "到達" {
