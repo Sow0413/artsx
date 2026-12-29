@@ -19,6 +19,7 @@ struct KuiCover: View {
                     }
                 }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("kui-cover")
     }
 
@@ -94,6 +95,7 @@ struct KuiCover: View {
                     }
                 )
                 .frame(height: 240)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("kui-sheet")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {

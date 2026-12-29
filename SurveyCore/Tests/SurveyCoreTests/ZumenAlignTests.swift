@@ -79,9 +79,12 @@ final class ZumenAlignTests: XCTestCase {
         let lines = ZumenAlignParse.lines(data)
         XCTAssertEqual(lines?.sen.count, 1)
         let paths = ZumenAlignDraw.mapPaths(lines!)
-        XCTAssertEqual(paths.count, 1)
+        XCTAssertEqual(paths.count, 3)
         XCTAssertEqual(paths[0].coordinates[0].longitudeDegrees, 136.9021)
         XCTAssertEqual(paths[0].coordinates[0].latitudeDegrees, 35.1156)
+        let pointsOnly = ZumenAlignParse.lines(Data(#"{"sen":[],"en":[],"ten":[["T-1",136.9021,35.1156]],"habuita":0}"#.utf8))
+        XCTAssertEqual(ZumenAlignDraw.mapPaths(pointsOnly!).count, 2)
+        XCTAssertGreaterThan(ZumenAlignDraw.document(lines!).entities.first?.color.red ?? 0, 0.9)
     }
 
     func testPackIgnoresUnconfirmedAndKeepsConfirmed() {

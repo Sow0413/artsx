@@ -52,6 +52,7 @@ final class ZumenAlignSession: ObservableObject {
     @Published var settled = 0
     @Published var pack: ZumenPack?
     @Published var camera = DrawingCamera()
+    @Published var sheetRevision = 0
 
     private weak var field: FieldModel?
     private var account: ArtsAccount?
@@ -62,6 +63,7 @@ final class ZumenAlignSession: ObservableObject {
     private var draft = ZumenAlignDraft()
     private var work: Task<Void, Never>?
     private var confirmedOnce = false
+    private var fieldOrigin: Page = .done
 
     var isOpen: Bool { page != .idle }
 
@@ -136,7 +138,8 @@ final class ZumenAlignSession: ObservableObject {
             page = frames.count > 1 || waiting.count != 1 ? .list : .confirm
             if current?.ichi == nil { page = waiting.count > 1 ? .list : .points }
         case .field:
-            page = .check
+            page = fieldOrigin
+            work = Task { await loadCheck() }
         case .check:
             page = .done
         case .confirm:
@@ -187,6 +190,7 @@ final class ZumenAlignSession: ObservableObject {
         spot = nil
         pairs = draft.hakatta[current.key] ?? []
         camera = DrawingCamera()
+        sheetRevision += 1
         work = Task { await loadSheet(current) }
     }
 
@@ -236,7 +240,12 @@ final class ZumenAlignSession: ObservableObject {
     }
 
     func goField() {
+        if page == .done || page == .check { fieldOrigin = page }
         page = .field
+        sheet = nil
+        spot = nil
+        camera = DrawingCamera()
+        sheetRevision += 1
         work = Task { await loadFieldPlan() }
     }
 
@@ -397,6 +406,8 @@ final class ZumenAlignSession: ObservableObject {
         if ZumenLaunch.mock {
             sheet = ZumenAlignDraw.document(ZumenAlignParse.lines(ZumenMockHTTP.zuBody)!)
             lines = ZumenAlignParse.lines(ZumenMockHTTP.zuBody)
+            camera = DrawingCamera()
+            sheetRevision += 1
             return
         }
         guard let client = await preparedClient(), let waku = frame.waku else { return }
@@ -404,6 +415,8 @@ final class ZumenAlignSession: ObservableObject {
         case let .success(found):
             lines = found
             sheet = ZumenAlignDraw.document(found)
+            camera = DrawingCamera()
+            sheetRevision += 1
         case let .failure(failure):
             message = failure.reason
         }
@@ -615,12 +628,16 @@ final class ZumenAlignSession: ObservableObject {
                 let found = ZumenAlignParse.lines(ZumenMockHTTP.zuBody)
                 lines = found
                 sheet = found.map(ZumenAlignDraw.document)
+                camera = DrawingCamera()
+                sheetRevision += 1
                 return
             }
             guard let client = await preparedClient() else { return }
             if case let .success(data) = await client.placedCopy(site: site, ichi: ichi, includeSurveyor: includeSurveyor),
                let document = try? DXFParser.parse(data) {
                 sheet = document
+                camera = DrawingCamera()
+                sheetRevision += 1
             }
         }
     }

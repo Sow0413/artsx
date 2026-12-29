@@ -30,28 +30,11 @@ struct ZumenAlignCover: View {
                     .accessibilityIdentifier("zumen-align-back")
                 }
             }
-            .accessibilityIdentifier("zumen-align-\(pageTag)")
         }
         .fileImporter(isPresented: $pickingPoints, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             if case let .success(urls) = result, let url = urls.first {
                 session.addPoints(url: url)
             }
-        }
-    }
-
-    private var pageTag: String {
-        switch session.page {
-        case .idle: return "idle"
-        case .place: return "place"
-        case .reading: return "reading"
-        case .list: return "list"
-        case .points: return "points"
-        case .confirm: return "confirm"
-        case .layers: return "layers"
-        case .measure: return "measure"
-        case .check: return "check"
-        case .field: return "field"
-        case .done: return "done"
         }
     }
 
@@ -127,6 +110,7 @@ struct ZumenAlignCover: View {
                 }
             }
             .listStyle(.plain)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zumen-towns")
         }
         .padding(.top, 12)
@@ -173,6 +157,7 @@ struct ZumenAlignCover: View {
             }
             .padding(20)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zumen-align-list")
     }
 
@@ -244,6 +229,7 @@ struct ZumenAlignCover: View {
             ZumenOverlayMap(lines: session.lines)
                 .frame(maxWidth: .infinity)
                 .frame(height: 240)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("zumen-align-map")
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -417,31 +403,39 @@ struct ZumenAlignCover: View {
     }
 
     private var drawingCanvas: some View {
-        DrawingCanvasView(
-            document: session.sheet,
-            camera: $session.camera,
-            user: nil,
-            tone: .green,
-            accuracyText: "",
-            highlight: session.spot,
-            reachCenter: nil,
-            reachRadius: nil,
-            reachRanges: [],
-            onTap: { point, tolerance in session.touch(point, tolerance: tolerance) },
-            onFit: { size in
-                if session.camera.fittedID == nil, let sheet = session.sheet {
-                    let span = max(max(sheet.bounds.width, sheet.bounds.height), 1e-6)
-                    session.camera = DrawingCamera(
-                        centerX: sheet.bounds.midX,
-                        centerY: sheet.bounds.midY,
-                        pointsPerUnit: min(size.width, size.height) * 0.82 / span,
-                        rotationDegrees: 0,
-                        fittedID: "fit"
-                    )
-                }
+        Group {
+            if let sheet = session.sheet {
+                DrawingCanvasView(
+                    document: sheet,
+                    camera: $session.camera,
+                    user: nil,
+                    tone: .green,
+                    accuracyText: "",
+                    highlight: session.spot,
+                    reachCenter: nil,
+                    reachRadius: nil,
+                    reachRanges: [],
+                    onTap: { point, tolerance in session.touch(point, tolerance: tolerance) },
+                    onFit: { size in
+                        if session.camera.fittedID == nil {
+                            let span = max(max(sheet.bounds.width, sheet.bounds.height), 1e-6)
+                            session.camera = DrawingCamera(
+                                centerX: sheet.bounds.midX,
+                                centerY: sheet.bounds.midY,
+                                pointsPerUnit: min(size.width, size.height) * 0.82 / span,
+                                rotationDegrees: 0,
+                                fittedID: "fit-\(session.sheetRevision)"
+                            )
+                        }
+                    }
+                )
+                .id(session.sheetRevision)
+            } else {
+                SurveyColor.background
             }
-        )
+        }
         .frame(height: 240)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zumen-sheet")
     }
 
@@ -585,10 +579,13 @@ extension ZumenEvidence: Identifiable {
 private struct ZumenOverlayMap: UIViewRepresentable {
     var lines: ZumenLines?
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView(frame: .zero)
         map.isRotateEnabled = false
         map.pointOfInterestFilter = .excludingAll
+        map.delegate = context.coordinator
         return map
     }
 
@@ -611,6 +608,17 @@ private struct ZumenOverlayMap: UIViewRepresentable {
             pin.title = point.name
             map.addAnnotation(pin)
             coords.append(pin.coordinate)
+            let arm = 0.00002
+            var cross = [
+                CLLocationCoordinate2D(latitude: point.y, longitude: point.x - arm),
+                CLLocationCoordinate2D(latitude: point.y, longitude: point.x + arm),
+            ]
+            map.addOverlay(MKPolyline(coordinates: &cross, count: cross.count))
+            var upright = [
+                CLLocationCoordinate2D(latitude: point.y - arm, longitude: point.x),
+                CLLocationCoordinate2D(latitude: point.y + arm, longitude: point.x),
+            ]
+            map.addOverlay(MKPolyline(coordinates: &upright, count: upright.count))
         }
         if let first = coords.first {
             var rect = MKMapRect(origin: MKMapPoint(first), size: MKMapSize(width: 1, height: 1))
@@ -619,6 +627,16 @@ private struct ZumenOverlayMap: UIViewRepresentable {
                 rect = rect.union(MKMapRect(origin: point, size: MKMapSize(width: 1, height: 1)))
             }
             map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 24, left: 24, bottom: 24, right: 24), animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = UIColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1)
+            renderer.lineWidth = 3
+            return renderer
         }
     }
 }

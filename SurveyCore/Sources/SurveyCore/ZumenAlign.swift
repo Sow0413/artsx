@@ -643,13 +643,27 @@ public enum ZumenAlignDraw {
         for row in lines.en where row.count >= 3 {
             paths.append(GeographicPath(coordinates: circle(lon: row[0], lat: row[1], radiusMeters: row[2]), color: color))
         }
+        for point in lines.ten {
+            let arm = 0.00002
+            paths.append(GeographicPath(coordinates: [
+                GeoCoord(latitudeDegrees: point.y, longitudeDegrees: point.x - arm),
+                GeoCoord(latitudeDegrees: point.y, longitudeDegrees: point.x + arm),
+            ], color: color))
+            paths.append(GeographicPath(coordinates: [
+                GeoCoord(latitudeDegrees: point.y - arm, longitudeDegrees: point.x),
+                GeoCoord(latitudeDegrees: point.y + arm, longitudeDegrees: point.x),
+            ], color: color))
+        }
         return paths
     }
+
+    /// 図面画面と同じ扱い。暗い地では明るい線、屋外の白い地では図面画面が黒くする。
+    public static let canvasInk = DrawingColor(red: 0.95, green: 0.96, blue: 0.98)
 
     public static func document(_ lines: ZumenLines) -> DrawingDocument {
         var entities: [DrawingEntity] = []
         var id = 0
-        let color = DrawingColor(red: 0.1, green: 0.1, blue: 0.1)
+        let color = canvasInk
         for row in lines.sen where row.count >= 4 {
             let a = PlanarPoint(x: row[0], y: row[1])
             let b = PlanarPoint(x: row[2], y: row[3])
