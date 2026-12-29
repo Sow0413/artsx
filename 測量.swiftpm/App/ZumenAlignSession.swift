@@ -259,6 +259,9 @@ final class ZumenAlignSession: ObservableObject {
         current = frame
         checkOrigin = .list
         page = .check
+        subject = nil
+        check = nil
+        aims = []
         work = Task {
             await ensureSubject(ichi: ichi)
             await loadCheck()
@@ -284,10 +287,14 @@ final class ZumenAlignSession: ObservableObject {
                 message = ZumenAlignSnap.miss
                 return
             }
+            guard let ground = subject?.ground(x: hit.x, y: hit.y) else {
+                message = "この図面の位置の式がありません。"
+                return
+            }
             message = ""
-            goalEast = hit.x
-            goalNorth = hit.y
-            goalName = aims.first { hypot($0.east - hit.x, $0.north - hit.y) < 0.005 }?.ten
+            goalEast = ground.x
+            goalNorth = ground.y
+            goalName = aims.first { hypot($0.east - ground.x, $0.north - ground.y) < 0.05 }?.ten
             spot = hit
             return
         }
@@ -303,8 +310,14 @@ final class ZumenAlignSession: ObservableObject {
         goalEast = aim.east
         goalNorth = aim.north
         goalName = aim.ten
-        spot = PlanarPoint(x: aim.east, y: aim.north)
+        spot = subject?.drawing(east: aim.east, north: aim.north) ?? PlanarPoint(x: aim.east, y: aim.north)
         message = ""
+    }
+
+    var goalDistanceMeters: Double? {
+        guard page == .field, let east = goalEast, let north = goalNorth else { return nil }
+        guard let sample = currentSample(zone: subject?.kei) else { return nil }
+        return hypot(sample.east - east, sample.north - north)
     }
 
     var canMeasureField: Bool {
@@ -522,9 +535,6 @@ final class ZumenAlignSession: ObservableObject {
             frame.kiku = pairs.count >= 3 ? nil : "確かめる"
             self.current = frame
             frames = frames.map { $0.key == frame.key ? frame : $0 }
-            draft.hakatta[frame.key] = nil
-            saveDraft()
-            pairs = []
             busy = false
             openConfirm(frame)
             return
@@ -545,10 +555,6 @@ final class ZumenAlignSession: ObservableObject {
             frame.mikomiZureM = fit.mikomiZureM
             frame.kakunin = nil
             self.current = frame
-            if let key = current?.key {
-                draft.hakatta[key] = nil
-                saveDraft()
-            }
             busy = false
             if frame.tsukatta >= 2 { openConfirm(frame) }
         case let .failure(failure):
@@ -568,6 +574,9 @@ final class ZumenAlignSession: ObservableObject {
         }
         busy = true
         message = ""
+        subject = nil
+        check = nil
+        aims = []
         if ZumenLaunch.mock {
             for frame in targets {
                 frames = frames.map { item in
@@ -579,7 +588,10 @@ final class ZumenAlignSession: ObservableObject {
                     }
                     return next
                 }
+                draft.hakatta[frame.key] = nil
             }
+            saveDraft()
+            pairs = []
             settled = targets.count
             pack = ZumenAlignParse.pack(ZumenMockHTTP.packBody)
             if let key = targets.first?.key {
@@ -621,6 +633,8 @@ final class ZumenAlignSession: ObservableObject {
                     }
                     return next
                 }
+                draft.hakatta[frame.key] = nil
+                saveDraft()
             case let .failure(failure):
                 busy = false
                 message = failure.reason
@@ -629,11 +643,12 @@ final class ZumenAlignSession: ObservableObject {
             }
         }
         settled = count
+        pairs = []
         await refreshPack(client: client)
         if let key = targets.first?.key {
             current = frames.first { $0.key == key } ?? current
         }
-        subject = pack?.zumen.first { $0.ichi == current?.ichi } ?? (targets.count == 1 ? pack?.zumen.first { $0.ichi == current?.ichi } : pack?.zumen.first)
+        subject = pack?.zumen.first { $0.ichi == current?.ichi }
         busy = false
         page = .done
         checkOrigin = .done
@@ -678,7 +693,7 @@ final class ZumenAlignSession: ObservableObject {
     }
 
     private func loadCheck() async {
-        let ichi = subject?.ichi ?? current?.ichi ?? pack?.zumen.first?.ichi
+        let ichi = subject?.ichi ?? current?.ichi
         guard let ichi else { return }
         await ensureSubject(ichi: ichi)
         if ZumenLaunch.mock {
@@ -785,6 +800,7 @@ final class ZumenAlignSession: ObservableObject {
             goalEast = nil
             goalNorth = nil
             goalName = nil
+            spot = nil
             return
         }
         let done = fieldPairsByIchi[place.ichi] ?? []
@@ -802,14 +818,16 @@ final class ZumenAlignSession: ObservableObject {
         goalNorth = next?.north
         goalName = next?.ten
         if let next {
-            spot = PlanarPoint(x: next.east, y: next.north)
+            spot = place.drawing(east: next.east, north: next.north) ?? PlanarPoint(x: next.east, y: next.north)
+        } else {
+            spot = nil
         }
     }
 
     private func currentSample(zone: Int? = nil) -> (east: Double, north: Double)? {
         guard let position = field?.navigationReading.position else { return nil }
         if !ZumenLaunch.mock, position.fixQuality != .rtkFix { return nil }
-        let zone = zone ?? subject?.kei ?? current?.kei ?? field?.drawing.zone ?? 7
+        let zone = zone ?? current?.kei ?? field?.drawing.zone ?? 7
         guard let plane = PlaneRectangular.forward(
             latitudeDegrees: position.latitudeDegrees,
             longitudeDegrees: position.longitudeDegrees,

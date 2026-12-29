@@ -431,10 +431,11 @@ struct ZumenAlignCover: View {
                         if session.camera.fittedID == nil {
                             let span = max(max(sheet.bounds.width, sheet.bounds.height), 1e-6)
                             let usable = CGSize(width: max(size.width - 76, 1), height: size.height)
+                            let pointsPerUnit = min(usable.width, usable.height) * 0.82 / span
                             session.camera = DrawingCamera(
-                                centerX: sheet.bounds.midX,
+                                centerX: sheet.bounds.midX + 38 / max(pointsPerUnit, 1e-9),
                                 centerY: sheet.bounds.midY,
-                                pointsPerUnit: min(usable.width, usable.height) * 0.82 / span,
+                                pointsPerUnit: pointsPerUnit,
                                 rotationDegrees: 0,
                                 fittedID: "fit-\(session.sheetRevision)"
                             )
@@ -519,6 +520,16 @@ struct ZumenAlignCover: View {
                     Text("図面の上で、現地でも分かる点を押してください。")
                         .font(SurveyType(16, .heavy))
                         .accessibilityIdentifier("zumen-goal")
+                    if session.goalEast != nil {
+                        Text("測る点: \(session.goalName ?? "図面で選んだ場所")")
+                            .font(SurveyType(16, .heavy))
+                            .accessibilityIdentifier("zumen-goal-name")
+                        if let meters = session.goalDistanceMeters {
+                            Text(String(format: "この点まで %.1fm", meters))
+                                .font(SurveyType(15, .semibold))
+                                .accessibilityIdentifier("zumen-goal-distance")
+                        }
+                    }
                     Text(ZumenAlignCopy.fieldUnchanged)
                         .font(SurveyType(14, .semibold))
                         .foregroundStyle(SurveyColor.muted)

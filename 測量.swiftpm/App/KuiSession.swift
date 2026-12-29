@@ -6,7 +6,9 @@ final class KuiSession: ObservableObject {
     enum Page { case idle, pick, choose, compare, done }
 
     @Published var page: Page = .idle
-    @Published var document: DrawingDocument?
+    @Published var document: DrawingDocument? {
+        didSet { rebuildNamedPoints() }
+    }
     @Published var title = ""
     @Published var camera = DrawingCamera()
     @Published var spot: PlanarPoint?
@@ -15,6 +17,8 @@ final class KuiSession: ObservableObject {
     @Published var message = ""
     @Published var files: [ZumenFile] = []
     @Published var needsUnit = false
+    @Published private(set) var namedPoints: [String] = []
+    private var namedMarks: [String: PlanarPoint] = [:]
     private var rawDocument: DrawingDocument?
 
     private weak var field: FieldModel?
@@ -43,18 +47,8 @@ final class KuiSession: ObservableObject {
     private func seed(field: FieldModel, project: SurveyProject) {
         guard let directory = try? ProjectStore.projectDirectory(project.name, at: field.drawing.projectsRoot) else { return }
         let dxf = directory.appendingPathComponent("設計/杭図面.dxf")
-        if !FileManager.default.fileExists(atPath: dxf.path) {
+        do {
             let body = """
-            0
-            SECTION
-            2
-            HEADER
-            9
-            $INSUNITS
-            70
-            6
-            0
-            ENDSEC
             0
             SECTION
             2
@@ -250,13 +244,34 @@ final class KuiSession: ObservableObject {
         page = .pick
     }
 
+    func unitChoiceTitle(_ label: String, metersPerUnit: Double) -> String {
+        guard let rawDocument else { return label }
+        let width = rawDocument.bounds.width * metersPerUnit
+        let height = rawDocument.bounds.height * metersPerUnit
+        return String(format: "%@（%.1fm × %.1fm）", label, width, height)
+    }
+
     var snapTolerance: Double {
         guard let document else { return 1 }
         return max(0.05, max(document.bounds.width, document.bounds.height) * 0.02)
     }
 
-    var namedPoints: [String] {
-        guard let document else { return [] }
+    func point(named name: String) -> PlanarPoint? {
+        namedMarks[name]
+    }
+
+    func selectNamed(_ name: String) {
+        guard let point = namedMarks[name] else { return }
+        spot = point
+        message = ""
+    }
+
+    private func rebuildNamedPoints() {
+        guard let document else {
+            namedMarks = [:]
+            namedPoints = []
+            return
+        }
         let marks = document.entities.compactMap { entity -> PlanarPoint? in
             switch entity.primitive {
             case let .point(point): return point
@@ -266,21 +281,19 @@ final class KuiSession: ObservableObject {
         }
         var seen = Set<String>()
         var names: [String] = []
+        var resolved: [String: PlanarPoint] = [:]
+        let tolerance = max(0.05, max(document.bounds.width, document.bounds.height) * 0.02)
         for entity in document.entities {
             guard case let .text(origin, string, _, _) = entity.primitive else { continue }
             let name = string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name.count <= 16, seen.insert(name).inserted else { continue }
-            guard marks.contains(where: { $0.distance(to: origin) <= snapTolerance }) else { continue }
+            guard let nearest = marks.min(by: { $0.distance(to: origin) < $1.distance(to: origin) }),
+                  nearest.distance(to: origin) <= tolerance else { continue }
             names.append(name)
+            resolved[name] = nearest
         }
-        return names
-    }
-
-    func point(named name: String) -> PlanarPoint? {
-        document?.entities.compactMap { entity -> PlanarPoint? in
-            if case let .text(origin, string, _, _) = entity.primitive, string == name { return origin }
-            return nil
-        }.first
+        namedMarks = resolved
+        namedPoints = names
     }
 
     private func declaredMeters(_ unitCode: Int) -> Double? {
@@ -296,11 +309,11 @@ final class KuiSession: ObservableObject {
 
     func touch(_ point: PlanarPoint, tolerance: Double) {
         guard let document else { return }
-        if let hit = document.nearestVertex(to: point, tolerance: tolerance) {
-            spot = hit.point
+        if let hit = ZumenAlignSnap.hit(in: document, at: point, tolerance: tolerance) {
+            spot = hit
             message = ""
         } else {
-            message = "点・線の端・交点・円の中心を押してください"
+            message = ZumenAlignSnap.miss
         }
     }
 

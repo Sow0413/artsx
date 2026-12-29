@@ -51,7 +51,19 @@ struct KuiCover: View {
 
     private var pickPage: some View {
         VStack(spacing: 0) {
-            if session.document == nil {
+            if session.needsUnit {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("この図面の単位が書いてありません。1を何メートルとして読むか選んでください。")
+                        .font(SurveyType(16, .semibold))
+                    ZumenGuideButton(title: session.unitChoiceTitle("メートル", metersPerUnit: 1), systemImage: "ruler", identifier: "kui-unit-m", prominent: true) {
+                        session.chooseUnit(1)
+                    }
+                    ZumenGuideButton(title: session.unitChoiceTitle("ミリ", metersPerUnit: 0.001), systemImage: "ruler", identifier: "kui-unit-mm", prominent: false) {
+                        session.chooseUnit(0.001)
+                    }
+                }
+                .padding(20)
+            } else if session.document == nil {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("端末で読める DXF、SFC、点の一覧（CSV）を選んでください。")
@@ -69,18 +81,6 @@ struct KuiCover: View {
                     }
                     .padding(20)
                 }
-            } else if session.needsUnit {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("この図面の単位が書いてありません。1を何メートルとして読むか選んでください。")
-                        .font(SurveyType(16, .semibold))
-                    ZumenGuideButton(title: "メートル", systemImage: "ruler", identifier: "kui-unit-m", prominent: true) {
-                        session.chooseUnit(1)
-                    }
-                    ZumenGuideButton(title: "ミリ", systemImage: "ruler", identifier: "kui-unit-mm", prominent: false) {
-                        session.chooseUnit(0.001)
-                    }
-                }
-                .padding(20)
             } else {
                 DrawingCanvasView(
                     document: session.document,
@@ -98,10 +98,11 @@ struct KuiCover: View {
                         if session.camera.fittedID == nil, let document = session.document {
                             let span = max(max(document.bounds.width, document.bounds.height), 1e-6)
                             let usable = CGSize(width: max(size.width - 76, 1), height: size.height)
+                            let pointsPerUnit = min(usable.width, usable.height) * 0.82 / span
                             session.camera = DrawingCamera(
-                                centerX: document.bounds.midX,
+                                centerX: document.bounds.midX + 38 / max(pointsPerUnit, 1e-9),
                                 centerY: document.bounds.midY,
-                                pointsPerUnit: min(usable.width, usable.height) * 0.82 / span,
+                                pointsPerUnit: pointsPerUnit,
                                 rotationDegrees: 0,
                                 fittedID: "fit"
                             )
@@ -119,9 +120,9 @@ struct KuiCover: View {
                         Text(session.pairs.count < 3 ? "図面の点を押し、同じ番号の杭を座標簿から選びます。3点から合わせられます。" : "3点そろいました。距離を見比べてください。")
                             .font(SurveyType(16, .heavy))
                             .accessibilityIdentifier("kui-guide")
-                        ForEach(namedPoints, id: \.self) { name in
+                        ForEach(session.namedPoints, id: \.self) { name in
                             Button("\(name) を選ぶ") {
-                                if let point = point(named: name) { session.touch(point, tolerance: session.snapTolerance) }
+                                session.selectNamed(name)
                             }
                             .accessibilityIdentifier("kui-pick-\(name)")
                         }
@@ -211,14 +212,6 @@ struct KuiCover: View {
             Spacer()
         }
         .padding(20)
-    }
-
-    private var namedPoints: [String] {
-        session.namedPoints
-    }
-
-    private func point(named name: String) -> PlanarPoint? {
-        session.point(named: name)
     }
 }
 

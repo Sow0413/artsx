@@ -70,6 +70,8 @@ final class ZumenAlignUITests: XCTestCase {
         if app.buttons["kui-file-杭図面.dxf"].waitForExistence(timeout: 3) {
             app.buttons["kui-file-杭図面.dxf"].tap()
         }
+        XCTAssertTrue(app.buttons["kui-unit-m"].waitForExistence(timeout: 8), "単位の選択が無い")
+        app.buttons["kui-unit-m"].tap()
         XCTAssertTrue(app.staticTexts["kui-guide"].waitForExistence(timeout: 8), "杭合わせの案内が無い")
         shotBoth("kui-pick")
         for name in ["K1", "K2", "K3"] {
