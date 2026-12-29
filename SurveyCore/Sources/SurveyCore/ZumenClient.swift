@@ -221,6 +221,13 @@ public final class ZumenClient: @unchecked Sendable {
     }
 
     public func pack(site: String, held: String?, includeSurveyor: Bool) async -> Result<ZumenPack, ZumenFailure> {
+        switch await packBody(site: site, held: held, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(found): return .success(found.0)
+        }
+    }
+
+    public func packBody(site: String, held: String?, includeSurveyor: Bool) async -> Result<(ZumenPack, Data), ZumenFailure> {
         var query = ""
         if let held, let encoded = held.addingPercentEncoding(withAllowedCharacters: Self.queryValue) {
             query = "han=\(encoded)"
@@ -231,7 +238,7 @@ public final class ZumenClient: @unchecked Sendable {
             guard let pack = ZumenAlignParse.pack(body) else {
                 return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
             }
-            return .success(pack)
+            return .success((pack, body))
         }
     }
 

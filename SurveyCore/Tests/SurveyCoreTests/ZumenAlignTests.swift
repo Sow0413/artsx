@@ -74,14 +74,112 @@ final class ZumenAlignTests: XCTestCase {
         XCTAssertTrue(http.sent.last?.url.contains("/zumen/v1/genba/site-1/awaseru") ?? false)
     }
 
+    func testPlaceTransformRoundTripAndRealAimShape() {
+        let place = ZumenPlace(
+            ichi: 3,
+            zumen: 1,
+            na: "平面.dxf",
+            kei: 7,
+            a: [0.3, -0.7],
+            b: [-12_345.6, 78_901.2],
+            uragaeshi: true
+        )
+        let ground = place.ground(x: 3, y: 4)
+        XCTAssertNotNil(ground)
+        let drawing = place.drawing(east: ground!.x, north: ground!.y)
+        XCTAssertEqual(drawing?.x ?? 0, 3, accuracy: 1e-9)
+        XCTAssertEqual(drawing?.y ?? 0, 4, accuracy: 1e-9)
+        let flipped = place.ground(x: 3, y: 4)
+        let plain = ZumenPlace(ichi: 3, zumen: 1, na: "平面.dxf", kei: 7, a: [0.3, -0.7], b: [-12_345.6, 78_901.2], uragaeshi: false)
+        XCTAssertNotEqual(flipped?.y ?? 0, plain.ground(x: 3, y: 4)?.y ?? 0)
+
+        let aim = ZumenAlignParse.aims([["ten": "T-1", "X": 20.0, "Y": 10.0, "zu": [3.0, 4.0]]]).first
+        XCTAssertEqual(aim?.drawingX, 3)
+        XCTAssertEqual(aim?.drawingY, 4)
+        XCTAssertEqual(aim?.north, 20)
+        XCTAssertEqual(aim?.east, 10)
+
+        let check = ZumenAlignParse.check(["matome": "まとめ", "yokeru": [[1.0, 2.0]], "sokuru": []])
+        XCTAssertEqual(check.yokeru, [[1, 2]])
+        let verdict = ZumenAlignParse.verdict(["bun": "ずれ", "idou_m": [0.01, -0.02]])
+        XCTAssertEqual(verdict?.idouM, [0.01, -0.02])
+
+        let pack = ZumenAlignParse.pack(Data(#"{"katachi":1,"genba":"g","han":"2","zumen":[{"ichi":7,"zumen":1,"na":"平面.dxf","kei":7,"a":[1,0],"b":[10,20],"uragaeshi":false}]}"#.utf8))
+        XCTAssertEqual(pack?.zumen.first?.hasTransform, true)
+        XCTAssertEqual(pack?.zumen.first?.ground(x: 2, y: 3)?.x, 12)
+
+        let pair = ZumenFieldCheck.pair(place: pack!.zumen[0], east: 12, north: 23, measuredEast: 12, measuredNorth: 23)
+        XCTAssertEqual(pair, [2, 3, 12, 23])
+        XCTAssertEqual(ZumenFieldCheck.compare(place: pack!.zumen[0], kumi: [pair!])?.hantei, "合った")
+    }
+
+    func testGroundSpaceTapKeepsGroundPointAndPairReturnsDrawingCoordinates() throws {
+        let place = ZumenPlace(
+            ichi: 7,
+            zumen: 1,
+            na: "置いた図面.dxf",
+            kei: 7,
+            a: [0.3, -0.7],
+            b: [-12_345.6, 78_901.2],
+            uragaeshi: false
+        )
+        let drawing = PlanarPoint(x: 12, y: -8)
+        let vertex = try XCTUnwrap(place.ground(x: drawing.x, y: drawing.y))
+        let dxf = """
+        0
+        SECTION
+        2
+        ENTITIES
+        0
+        LINE
+        8
+        0
+        10
+        \(vertex.x)
+        20
+        \(vertex.y)
+        11
+        \(vertex.x + 10)
+        21
+        \(vertex.y)
+        0
+        ENDSEC
+        0
+        EOF
+        """
+        let sheet = try DXFParser.parse(Data(dxf.utf8))
+        let hit = try XCTUnwrap(ZumenAlignSnap.hit(in: sheet, at: PlanarPoint(x: vertex.x + 0.01, y: vertex.y - 0.01), tolerance: 0.05))
+        let target = ZumenFieldTarget.ground(fromHit: hit)
+        let mark = ZumenFieldTarget.highlight(east: target.east, north: target.north)
+        XCTAssertEqual(target.east, vertex.x, accuracy: 1e-9)
+        XCTAssertEqual(target.north, vertex.y, accuracy: 1e-9)
+        XCTAssertEqual(mark.x, target.east, accuracy: 1e-9)
+        XCTAssertEqual(mark.y, target.north, accuracy: 1e-9)
+        XCTAssertNotEqual(hit.x, drawing.x, accuracy: 1e-6)
+        let pair = try XCTUnwrap(ZumenFieldCheck.pair(
+            place: place,
+            east: target.east,
+            north: target.north,
+            measuredEast: target.east,
+            measuredNorth: target.north
+        ))
+        XCTAssertEqual(pair[0], drawing.x, accuracy: 1e-8)
+        XCTAssertEqual(pair[1], drawing.y, accuracy: 1e-8)
+        XCTAssertEqual(pair[2], target.east, accuracy: 1e-9)
+        XCTAssertEqual(pair[3], target.north, accuracy: 1e-9)
+    }
+
     func testLinesStayOffTheMapUntilParsedFromConfirmedCopy() {
         let data = Data(#"{"sen":[[136.9021,35.1156,136.9031,35.1156]],"en":[],"ten":[["T-1",136.9021,35.1156]],"habuita":0}"#.utf8)
         let lines = ZumenAlignParse.lines(data)
         XCTAssertEqual(lines?.sen.count, 1)
         let paths = ZumenAlignDraw.mapPaths(lines!)
-        XCTAssertEqual(paths.count, 1)
+        XCTAssertEqual(paths.count, 3)
         XCTAssertEqual(paths[0].coordinates[0].longitudeDegrees, 136.9021)
         XCTAssertEqual(paths[0].coordinates[0].latitudeDegrees, 35.1156)
+        let pointsOnly = ZumenAlignParse.lines(Data(#"{"sen":[],"en":[],"ten":[["T-1",136.9021,35.1156]],"habuita":0}"#.utf8))
+        XCTAssertEqual(ZumenAlignDraw.mapPaths(pointsOnly!).count, 2)
+        XCTAssertGreaterThan(ZumenAlignDraw.document(lines!).entities.first?.color.red ?? 0, 0.9)
     }
 
     func testPackIgnoresUnconfirmedAndKeepsConfirmed() {

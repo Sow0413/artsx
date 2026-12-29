@@ -117,7 +117,7 @@ public enum StakeFit {
     public static func pointSheet(_ points: [(name: String, north: Double, east: Double)]) -> DrawingDocument {
         var entities: [DrawingEntity] = []
         var id = 0
-        let color = DrawingColor(red: 0.1, green: 0.1, blue: 0.1)
+        let color = ZumenAlignDraw.canvasInk
         for point in points {
             let at = PlanarPoint(x: point.east, y: point.north)
             entities.append(DrawingEntity(id: id, layer: "点", color: color, primitive: .point(at), bounds: DrawingBounds(enclosing: [at])))
