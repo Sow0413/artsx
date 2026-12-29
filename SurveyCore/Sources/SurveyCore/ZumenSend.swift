@@ -83,6 +83,11 @@ public struct ZumenSendOutcome: Equatable, Sendable {
     public var remaining: [ZumenFile]
     public var offline: Bool
     public var cancelled: Bool
+    /// 座標の送信の返事に付いた `chui`。途中で切れた SFC など。
+    public var uploadNotes: [String]
+    /// 送れた座標ファイルの SHA-256。受け取りの照合に使う。
+    public var uploadedCoordinateSHA256: String?
+    public var uploadedCoordinateName: String?
 
     public init(
         drawingsSent: Int,
@@ -90,7 +95,10 @@ public struct ZumenSendOutcome: Equatable, Sendable {
         failures: [ZumenFailure],
         remaining: [ZumenFile],
         offline: Bool,
-        cancelled: Bool
+        cancelled: Bool,
+        uploadNotes: [String] = [],
+        uploadedCoordinateSHA256: String? = nil,
+        uploadedCoordinateName: String? = nil
     ) {
         self.drawingsSent = drawingsSent
         self.coordinatePoints = coordinatePoints
@@ -98,6 +106,9 @@ public struct ZumenSendOutcome: Equatable, Sendable {
         self.remaining = remaining
         self.offline = offline
         self.cancelled = cancelled
+        self.uploadNotes = uploadNotes
+        self.uploadedCoordinateSHA256 = uploadedCoordinateSHA256
+        self.uploadedCoordinateName = uploadedCoordinateName
     }
 
     public var allSucceeded: Bool { failures.isEmpty && remaining.isEmpty && !offline && !cancelled }
@@ -120,6 +131,11 @@ public enum ZumenCopy {
     public static let close = "閉じる"
     public static let retryRest = "残りを送る"
     public static let button = "サーバー送信"
+    public static let importBook = "座標簿に入れる"
+    public static let missingSurveyor = "司令塔の測量士の印がありません。司令塔に入り直してから送ってください。"
+    public static let hashMismatch = "送った座標と、返ってきた一覧が違います。取り込みません。"
+    public static let alreadyImported = "この一覧は座標簿に入れてあります。"
+    public static let chooseZone = "系を選んでください。"
 
     public static func progress(done: Int, total: Int) -> String {
         "送っています（\(done)/\(total)）"
@@ -134,6 +150,12 @@ public enum ZumenCopy {
     }
 }
 
+public enum ZumenSiteChoice: Equatable, Sendable {
+    case send(site: String, includeSurveyor: Bool)
+    case stop(reason: String, offline: Bool)
+    case child
+}
+
 public enum ZumenSite {
     /// 業務口で開いた現場は `S-…` をそのまま使う。それ以外は端末の現場番号。
     public static func number(businessSiteID: String?, deviceSiteID: String) -> String {
@@ -142,8 +164,39 @@ public enum ZumenSite {
            isAllowed(business) {
             return business
         }
+        return deviceNumber(deviceSiteID)
+    }
+
+    public static func deviceNumber(_ deviceSiteID: String) -> String {
         let cleaned = sanitize(deviceSiteID)
         return cleaned.isEmpty ? "local" : cleaned
+    }
+
+    /// `/v1/me` の結果だけで送り先を決める。古い `S-…` は使わない。
+    /// `S-…` は commander で site_id がある時だけ。司令塔なのに測量士の印が無い時は止め、端末だけの置き場へは送らない。
+    public static func decide(
+        me: Result<ZumenMe, ZumenFailure>,
+        surveyorToken: String?,
+        deviceSiteID: String
+    ) -> ZumenSiteChoice {
+        switch me {
+        case let .failure(failure):
+            let offline = failure.reason == ZumenCopy.offline
+            return .stop(reason: failure.reason, offline: offline)
+        case let .success(info):
+            if info.isChild { return .child }
+            let token = surveyorToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if info.isCommander,
+               let site = info.siteID?.trimmingCharacters(in: .whitespacesAndNewlines),
+               isShared(site),
+               isAllowed(site) {
+                if token.isEmpty {
+                    return .stop(reason: ZumenCopy.missingSurveyor, offline: false)
+                }
+                return .send(site: site, includeSurveyor: true)
+            }
+            return .send(site: deviceNumber(deviceSiteID), includeSurveyor: false)
+        }
     }
 
     public static func isShared(_ site: String) -> Bool {
@@ -242,6 +295,31 @@ public enum ZumenReply {
         if let n = obj["ten"] as? Int { return n }
         if let n = obj["ten"] as? Double { return Int(n) }
         return 0
+    }
+
+    public static func notes(from body: Data) -> [String] {
+        guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return [] }
+        return stringList(obj["chui"])
+    }
+
+    public static func heightKind(from body: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        return obj["takasa_shurui"] as? String
+    }
+
+    static func stringList(_ raw: Any?) -> [String] {
+        guard let items = raw as? [Any] else { return [] }
+        return items.compactMap { item in
+            guard let text = item as? String else { return nil }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+}
+
+public enum ZumenDigest {
+    public static func sha256Hex(_ data: Data) -> String {
+        SHA256.hex(data)
     }
 }
 

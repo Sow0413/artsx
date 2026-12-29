@@ -90,6 +90,22 @@ public final class ZumenClient: @unchecked Sendable {
         }
     }
 
+    /// 最後に送った座標の一覧。子機では呼ばない。
+    public func getCoordinates(site: String, start: Int, count: Int, includeSurveyor: Bool) async -> Result<(Int, Data), ZumenFailure> {
+        guard let encodedSite = site.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return .failure(ZumenFailure(name: "", reason: "現場の番号がありません"))
+        }
+        let url = root + "/zumen/v1/genba/\(encodedSite)/zahyo?kara=\(start)&kazu=\(count)"
+        do {
+            let (code, body) = try await http.exchange(method: "GET", url: url, headers: headers(includeSurveyor: includeSurveyor), body: nil)
+            return .success((code, body))
+        } catch is CancellationError {
+            return .failure(ZumenFailure(name: "", reason: "やめました"))
+        } catch {
+            return .failure(ZumenFailure(name: "", reason: ZumenCopy.offline))
+        }
+    }
+
     private var root: String {
         base.hasSuffix("/") ? String(base.dropLast()) : base
     }
@@ -115,6 +131,9 @@ public enum ZumenSender {
         var points = 0
         var failures: [ZumenFailure] = []
         var remaining: [ZumenFile] = []
+        var uploadNotes: [String] = []
+        var uploadedSHA: String?
+        var uploadedName: String?
         let total = items.count
         for (index, file) in items.enumerated() {
             if isCancelled() {
@@ -125,7 +144,10 @@ public enum ZumenSender {
                     failures: failures,
                     remaining: remaining,
                     offline: false,
-                    cancelled: true
+                    cancelled: true,
+                    uploadNotes: uploadNotes,
+                    uploadedCoordinateSHA256: uploadedSHA,
+                    uploadedCoordinateName: uploadedName
                 )
             }
             onProgress(index + 1, total)
@@ -142,6 +164,9 @@ public enum ZumenSender {
                     drawingsSent += 1
                 } else {
                     points = ZumenReply.coordinatePoints(from: body)
+                    uploadNotes.append(contentsOf: ZumenReply.notes(from: body))
+                    uploadedSHA = ZumenDigest.sha256Hex(data)
+                    uploadedName = file.name
                 }
             case let .failure(failure):
                 if failure.reason == ZumenCopy.offline {
@@ -152,7 +177,10 @@ public enum ZumenSender {
                         failures: failures,
                         remaining: remaining,
                         offline: true,
-                        cancelled: false
+                        cancelled: false,
+                        uploadNotes: uploadNotes,
+                        uploadedCoordinateSHA256: uploadedSHA,
+                        uploadedCoordinateName: uploadedName
                     )
                 }
                 failures.append(failure)
@@ -164,7 +192,10 @@ public enum ZumenSender {
             failures: failures,
             remaining: remaining,
             offline: false,
-            cancelled: false
+            cancelled: false,
+            uploadNotes: uploadNotes,
+            uploadedCoordinateSHA256: uploadedSHA,
+            uploadedCoordinateName: uploadedName
         )
     }
 }

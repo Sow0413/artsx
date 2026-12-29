@@ -91,6 +91,57 @@ final class ZumenSendTests: XCTestCase {
         XCTAssertFalse(ZumenSite.isShared("site_1"))
     }
 
+    func testDecideUsesSharedSiteOnlyForCommanderWithSite() {
+        let commander = ZumenMe(mode: "commander", siteID: "S-0123456789ab")
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(commander), surveyorToken: "sv-1", deviceSiteID: "device-1"),
+            .send(site: "S-0123456789ab", includeSurveyor: true)
+        )
+        let left = ZumenMe(mode: "solo", siteID: nil)
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(left), surveyorToken: "sv-1", deviceSiteID: "device-1"),
+            .send(site: "device-1", includeSurveyor: false)
+        )
+        let commanderWithoutSite = ZumenMe(mode: "commander", siteID: nil)
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(commanderWithoutSite), surveyorToken: "sv-1", deviceSiteID: "device-1"),
+            .send(site: "device-1", includeSurveyor: false)
+        )
+    }
+
+    func testDecideStopsWhenMeFailsExceptOffline() {
+        let denied = ZumenFailure(name: "", reason: "この現場には入れません")
+        XCTAssertEqual(
+            ZumenSite.decide(me: .failure(denied), surveyorToken: "sv-1", deviceSiteID: "device-1"),
+            .stop(reason: "この現場には入れません", offline: false)
+        )
+        let offline = ZumenFailure(name: "", reason: ZumenCopy.offline)
+        XCTAssertEqual(
+            ZumenSite.decide(me: .failure(offline), surveyorToken: nil, deviceSiteID: "device-1"),
+            .stop(reason: ZumenCopy.offline, offline: true)
+        )
+    }
+
+    func testDecideDoesNotFallBackWhenCommanderHasNoSurveyor() {
+        let commander = ZumenMe(mode: "commander", siteID: "S-0123456789ab")
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(commander), surveyorToken: nil, deviceSiteID: "device-1"),
+            .stop(reason: ZumenCopy.missingSurveyor, offline: false)
+        )
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(commander), surveyorToken: "  ", deviceSiteID: "device-1"),
+            .stop(reason: ZumenCopy.missingSurveyor, offline: false)
+        )
+    }
+
+    func testDecideTreatsChildAsChild() {
+        let child = ZumenMe(mode: "child", siteID: "S-0123456789ab")
+        XCTAssertEqual(
+            ZumenSite.decide(me: .success(child), surveyorToken: nil, deviceSiteID: "device-1"),
+            .child
+        )
+    }
+
     func testAyamariIsShownAsReturned() {
         let body = Data(#"{"ayamari":"座標データです。「座標データを足す」から上げてください"}"#.utf8)
         XCTAssertEqual(
@@ -211,5 +262,141 @@ final class ZumenSendTests: XCTestCase {
         XCTAssertEqual(Set(files.map(\.name)), ["平面.dxf", "案内.pdf", "点.sima"])
         XCTAssertEqual(files.filter { $0.kind == .drawing }.count, 2)
         XCTAssertEqual(files.filter { $0.kind == .coordinate }.count, 1)
+    }
+
+    func testGetAndPutZahyoAreDistinct() async throws {
+        let http = FakeZumenHTTP()
+        let putURL = "https://srv.test/zumen/v1/genba/local-1/zahyo?na=points.csv"
+        let getURL = "https://srv.test/zumen/v1/genba/local-1/zahyo?kara=0&kazu=5000"
+        http.replies["PUT \(putURL)"] = (200, Data(#"{"ten":2,"takasa_ari":0,"takasa_shurui":"不明","chui":["途中で切れた"]}"#.utf8))
+        http.replies["GET \(getURL)"] = (200, Data(#"{"na":"points.csv","sha256":"abc","kazu":2,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":null,"ten":[{"na":"T1","x":10,"y":20,"z":null}]}"#.utf8))
+        let client = ZumenClient(
+            base: "https://srv.test",
+            identity: ZumenIdentity(deviceId: "d-1", token: "tok"),
+            http: http
+        )
+        let file = ZumenFile(name: "points.csv", kind: .coordinate, byteCount: 3)
+        let put = await client.put(site: "local-1", file: file, data: Data("a,b".utf8), includeSurveyor: false)
+        guard case let .success(putBody) = put else { return XCTFail("PUT が失敗") }
+        XCTAssertEqual(ZumenReply.coordinatePoints(from: putBody), 2)
+        XCTAssertEqual(ZumenReply.notes(from: putBody), ["途中で切れた"])
+        let got = await client.getCoordinates(site: "local-1", start: 0, count: 5000, includeSurveyor: false)
+        guard case let .success(pair) = got else { return XCTFail("GET が失敗") }
+        XCTAssertEqual(pair.0, 200)
+        XCTAssertEqual(http.sent.map(\.method), ["PUT", "GET"])
+        XCTAssertTrue(http.sent[1].url.contains("kara=0"))
+        XCTAssertFalse(http.sent[1].url.contains("na="))
+    }
+
+    func testFetchPagesUntilNextIsNull() async {
+        let http = FakeZumenHTTP()
+        let sha = "aa"
+        http.replies["GET https://srv.test/zumen/v1/genba/local-1/zahyo?kara=0&kazu=5000"] = (200, Data("""
+        {"na":"点.csv","sha256":"\(sha)","kazu":2,"takasa_shurui":"標高","kei":8,"chui":["注意"],"kara":0,"tsugi":1,"ten":[{"na":"T1","x":1,"y":2,"z":3}]}
+        """.utf8))
+        http.replies["GET https://srv.test/zumen/v1/genba/local-1/zahyo?kara=1&kazu=5000"] = (200, Data("""
+        {"na":"点.csv","sha256":"\(sha)","kazu":2,"takasa_shurui":"標高","kei":8,"chui":["注意"],"kara":1,"tsugi":null,"ten":[{"na":"T2","x":4,"y":5,"z":null}]}
+        """.utf8))
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: sha)
+        guard case let .list(list) = outcome else { return XCTFail("一覧が取れなかった") }
+        XCTAssertEqual(list.points.map(\.name), ["T1", "T2"])
+        XCTAssertEqual(list.points[0].northingMeters, 1)
+        XCTAssertEqual(list.points[0].eastingMeters, 2)
+        XCTAssertEqual(list.points[0].heightMeters, 3)
+        XCTAssertNil(list.points[1].heightMeters)
+        XCTAssertEqual(list.zone, 8)
+        XCTAssertEqual(list.heightKind, "標高")
+        XCTAssertEqual(list.notes, ["注意"])
+    }
+
+    func testFetchRestartsWhenHashChanges() async {
+        let http = ChangingHashHTTP()
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: "bb")
+        guard case let .list(list) = outcome else { return XCTFail("取り直しのあと一覧が無い") }
+        XCTAssertEqual(list.sha256, "bb")
+        XCTAssertEqual(list.points.map(\.name), ["N1"])
+        XCTAssertGreaterThanOrEqual(http.starts.filter { $0 == 0 }.count, 2)
+    }
+
+    func testFetchRejectsHashThatDoesNotMatchUpload() async {
+        let http = FakeZumenHTTP()
+        http.replies["GET https://srv.test/zumen/v1/genba/local-1/zahyo?kara=0&kazu=5000"] = (200, Data(#"{"na":"点.csv","sha256":"ffff","kazu":1,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":null,"ten":[{"na":"T1","x":1,"y":2,"z":null}]}"#.utf8))
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: "abcd")
+        guard case let .failed(failure) = outcome else { return XCTFail("違う sha256 を通した") }
+        XCTAssertEqual(failure.reason, ZumenCopy.hashMismatch)
+    }
+
+    func testFetchTreatsMissingEndpointAsUnavailable() async {
+        let http = FakeZumenHTTP()
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: "aa")
+        XCTAssertEqual(outcome, .unavailable)
+    }
+
+    func testBookCSVKeepsNorthEastAndOmitsUnknownHeight() {
+        let list = ZumenReturnedList(
+            name: "点.csv",
+            sha256: "aa",
+            count: 2,
+            heightKind: "不明",
+            zone: nil,
+            notes: [],
+            points: [
+                ZumenReturnedPoint(name: "T1", northingMeters: 11, eastingMeters: 22, heightMeters: 33),
+                ZumenReturnedPoint(name: "T2", northingMeters: 44, eastingMeters: 55, heightMeters: nil),
+            ]
+        )
+        let text = String(data: list.bookCSV(), encoding: .utf8) ?? ""
+        XCTAssertTrue(text.contains("点名,北,東,標高,楕円体高"))
+        XCTAssertTrue(text.contains("T1,11.0,22.0,,"))
+        XCTAssertFalse(text.contains("33"))
+        XCTAssertFalse(text.contains("ポール高適用"))
+        let parsed = CoordinateExchange.parse(data: list.bookCSV(), filename: "点.csv", zone: 8)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertNil(parsed[0].ellipsoidalHeightMeters)
+        XCTAssertNil(parsed[0].orthometricHeightMeters)
+        XCTAssertNil(parsed[0].poleHeightApplied)
+        let plane = PlaneRectangular.forward(latitudeDegrees: parsed[0].latitudeDegrees, longitudeDegrees: parsed[0].longitudeDegrees, zone: 8)
+        XCTAssertEqual(plane?.northingMeters ?? 0, 11, accuracy: 0.02)
+        XCTAssertEqual(plane?.eastingMeters ?? 0, 22, accuracy: 0.02)
+    }
+
+    func testSenderRecordsUploadHashAndNotes() async {
+        let http = FakeZumenHTTP()
+        http.replies["PUT"] = (200, Data(#"{"ten":2,"chui":["途中で切れた SFC"]}"#.utf8))
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let data = Data("点名,北,東\nT1,0,0\n".utf8)
+        let outcome = await ZumenSender.send(
+            items: [ZumenFile(name: "点.csv", kind: .coordinate, byteCount: data.count)],
+            site: "local-1",
+            client: client,
+            includeSurveyor: false,
+            read: { _ in data }
+        )
+        XCTAssertEqual(outcome.uploadNotes, ["途中で切れた SFC"])
+        XCTAssertEqual(outcome.uploadedCoordinateSHA256, ZumenDigest.sha256Hex(data))
+        XCTAssertEqual(outcome.uploadedCoordinateName, "点.csv")
+    }
+}
+
+/// 1回目の続きで sha256 が変わり、取り直すと新しい一覧になる。
+final class ChangingHashHTTP: ZumenHTTP, @unchecked Sendable {
+    var starts: [Int] = []
+    private var firstWalk = true
+
+    func exchange(method: String, url: String, headers: [String: String], body: Data?) async throws -> (Int, Data) {
+        let start = url.contains("kara=1") ? 1 : 0
+        starts.append(start)
+        if firstWalk && start == 0 {
+            return (200, Data(#"{"na":"点.csv","sha256":"aa","kazu":2,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":1,"ten":[{"na":"T1","x":1,"y":2,"z":null}]}"#.utf8))
+        }
+        if firstWalk && start == 1 {
+            firstWalk = false
+            return (200, Data(#"{"na":"点.csv","sha256":"bb","kazu":1,"takasa_shurui":"不明","kei":null,"chui":[],"kara":1,"tsugi":null,"ten":[{"na":"T2","x":3,"y":4,"z":null}]}"#.utf8))
+        }
+        return (200, Data(#"{"na":"点.csv","sha256":"bb","kazu":1,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":null,"ten":[{"na":"N1","x":9,"y":8,"z":null}]}"#.utf8))
     }
 }

@@ -3,6 +3,10 @@ import SurveyCore
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(Security)
+import Security
+#endif
+import notify
 
 /// 図面送信の長い待ち。業務口の 20 秒では足りない。
 struct ZumenURLSessionHTTP: ZumenHTTP {
@@ -43,12 +47,25 @@ struct ZumenMockHTTP: ZumenHTTP {
             return (200, Data(#"{"mode":"solo","device_id":"ui"}"#.utf8))
         }
         if url.contains("/zahyo?") {
-            return (200, Data(#"{"ten":2,"takasa_ari":0,"takasa_shurui":"不明","chui":[]}"#.utf8))
+            if method == "GET" {
+                return (200, ZumenMockHTTP.listBody)
+            }
+            return (200, Data(#"{"ten":2,"takasa_ari":0,"takasa_shurui":"不明","chui":["途中で切れた図面があります"]}"#.utf8))
         }
         if url.contains("/zumen?") {
             return (200, Data(#"{"zumen":1,"atarashii_ban":true}"#.utf8))
         }
         return (404, Data(#"{"ayamari":"その口はありません"}"#.utf8))
+    }
+
+    static var fixtureCSV: Data { Data("点名,北,東\nT1,0,0\nT2,1,1\n".utf8) }
+
+    static var listBody: Data {
+        let sha = ZumenDigest.sha256Hex(fixtureCSV)
+        let json = """
+        {"na":"試験座標.csv","sha256":"\(sha)","kazu":2,"takasa_shurui":"不明","kei":null,"chui":["高さは不明です"],"kara":0,"tsugi":null,"ten":[{"na":"T1","x":0,"y":0,"z":null},{"na":"T2","x":1,"y":1,"z":null}]}
+        """
+        return Data(json.utf8)
     }
 }
 
@@ -61,20 +78,124 @@ enum ZumenLaunch {
     static var mockSlow: Bool { arguments.contains("-zumenSendMockSlow") }
     static var mockPartial: Bool { arguments.contains("-zumenSendMockPartial") }
     static var mockOffline: Bool { arguments.contains("-zumenSendMockOffline") }
+    static var mockNoList: Bool { arguments.contains("-zumenSendMockNoList") }
 }
 
-enum ZumenSurveyorStore {
-    static let key = "arts.zumen.surveyor"
+/// 画面試験の送信中を、撮影が終わるまで保つ。
+enum ZumenMockHold {
+    static let note = "com.artshome.artsx.zumen.mock.release"
 
-    static var token: String? {
-        get { UserDefaults.standard.string(forKey: key) }
-        set {
-            if let newValue, !newValue.isEmpty {
-                UserDefaults.standard.set(newValue, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
+    static func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let gate = HoldGate(continuation: continuation)
+            gate.start()
+        }
+    }
+
+    static func release() {
+        notify_post(note)
+    }
+
+    private final class HoldGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var token: Int32 = 0
+
+        init(continuation: CheckedContinuation<Void, Never>) {
+            self.continuation = continuation
+        }
+
+        func start() {
+            let queue = DispatchQueue(label: "zumen.mock.hold")
+            notify_register_dispatch(ZumenMockHold.note, &token, queue) { [weak self] _ in
+                self?.finish()
+            }
+            queue.asyncAfter(deadline: .now() + 45) { [weak self] in
+                self?.finish()
             }
         }
+
+        private func finish() {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            let registered = token
+            token = 0
+            lock.unlock()
+            if registered != 0 {
+                notify_cancel(registered)
+            }
+            pending?.resume()
+        }
+    }
+}
+
+/// 測量士の印。司令塔と同じ Keychain に置き、UserDefaults には残さない。ログにも出さない。
+enum ZumenSurveyorStore {
+    static let leftoverKey = "arts.zumen.surveyor"
+    private static let service = "arts.survey.command-tower"
+    private static let account = "surveyor"
+
+    static var token: String? {
+        get {
+            migrateLeftover()
+            let stored = load()
+            return stored.isEmpty ? nil : stored
+        }
+        set {
+            UserDefaults.standard.removeObject(forKey: leftoverKey)
+            save(newValue ?? "")
+        }
+    }
+
+    static func clear() {
+        token = nil
+    }
+
+    private static func migrateLeftover() {
+        guard let leftover = UserDefaults.standard.string(forKey: leftoverKey), !leftover.isEmpty else {
+            UserDefaults.standard.removeObject(forKey: leftoverKey)
+            return
+        }
+        if load().isEmpty {
+            save(leftover)
+        }
+        UserDefaults.standard.removeObject(forKey: leftoverKey)
+    }
+
+    private static func save(_ token: String) {
+        #if canImport(Security)
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+        guard !token.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(token.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+        #endif
+    }
+
+    private static func load() -> String {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let text = String(data: data, encoding: .utf8) else { return "" }
+        return text
+        #else
+        return ""
+        #endif
     }
 }
 
@@ -116,6 +237,11 @@ final class ZumenSendSession: ObservableObject {
     @Published var outcome: ZumenSendOutcome?
     @Published var notice = ""
     @Published var chosenCoordinateName = ""
+    @Published var returnedList: ZumenReturnedList?
+    @Published var uploadNotes: [String] = []
+    @Published var listNotice = ""
+    @Published var importedSHA256 = ""
+    @Published var uploadedSHA256 = ""
 
     private var files: [ZumenFile] = []
     private var sendTask: Task<Void, Never>?
@@ -168,6 +294,11 @@ final class ZumenSendSession: ObservableObject {
         reload()
         notice = ""
         outcome = nil
+        returnedList = nil
+        uploadNotes = []
+        listNotice = ""
+        importedSHA256 = ""
+        uploadedSHA256 = ""
         if plan.needsCoordinateChoice {
             phase = .chooseCoordinate
             return
@@ -202,6 +333,9 @@ final class ZumenSendSession: ObservableObject {
         phase = .idle
         outcome = nil
         notice = ""
+        returnedList = nil
+        uploadNotes = []
+        listNotice = ""
     }
 
     func send() {
@@ -247,36 +381,32 @@ final class ZumenSendSession: ObservableObject {
             notice = "この端末の登録が確かめられません。アプリを開き直してください。"
             return
         }
-        let surveyor = commanderHint ? ZumenSurveyorStore.token : nil
+        let surveyor = ZumenSurveyorStore.token
         let client = ZumenClient(
             base: account.base,
             identity: ZumenIdentity(deviceId: identity.deviceId, token: identity.token, surveyorToken: surveyor),
             http: ZumenURLSessionHTTP()
         )
-        var site = ZumenSite.number(businessSiteID: businessSiteID, deviceSiteID: field?.drawing.project?.id ?? "local")
-        var includeSurveyor = commanderHint && surveyor != nil
-        switch await client.me(includeSurveyor: includeSurveyor || commanderHint) {
-        case let .success(me):
-            if me.isChild {
-                phase = .blocked
-                notice = ZumenCopy.childNotice
-                return
-            }
-            includeSurveyor = me.isCommander
-            if me.isCommander, surveyor == nil {
-                includeSurveyor = false
-            }
-            site = ZumenSite.number(
-                businessSiteID: me.siteID ?? businessSiteID,
-                deviceSiteID: field?.drawing.project?.id ?? "local"
-            )
-        case let .failure(failure):
-            if failure.reason == ZumenCopy.offline {
-                phase = .offline
-                notice = ZumenCopy.offline
-                return
-            }
-            notice = failure.reason
+        let me = await client.me(includeSurveyor: surveyor != nil || commanderHint)
+        let choice = ZumenSite.decide(
+            me: me,
+            surveyorToken: surveyor,
+            deviceSiteID: field?.drawing.project?.id ?? "local"
+        )
+        let site: String
+        let includeSurveyor: Bool
+        switch choice {
+        case .child:
+            phase = .blocked
+            notice = ZumenCopy.childNotice
+            return
+        case let .stop(reason, offline):
+            phase = offline ? .offline : .blocked
+            notice = reason
+            return
+        case let .send(resolved, surveyorHeader):
+            site = resolved
+            includeSurveyor = surveyorHeader
         }
         if cancelFlag.get() { return }
         let flag = cancelFlag
@@ -297,7 +427,64 @@ final class ZumenSendSession: ObservableObject {
                 }
             }
         )
+        if outcome.allSucceeded, !isChild, outcome.uploadedCoordinateSHA256 != nil {
+            await fetchReturnedList(client: client, site: site, includeSurveyor: includeSurveyor, outcome: outcome)
+        } else {
+            apply(outcome)
+        }
+    }
+
+    private func fetchReturnedList(client: ZumenClient, site: String, includeSurveyor: Bool, outcome: ZumenSendOutcome) async {
+        uploadedSHA256 = outcome.uploadedCoordinateSHA256 ?? ""
+        uploadNotes = outcome.uploadNotes
+        switch await ZumenCoordinateFetch.fetchAll(
+            site: site,
+            client: client,
+            includeSurveyor: includeSurveyor,
+            uploadedSHA256: outcome.uploadedCoordinateSHA256
+        ) {
+        case let .list(list):
+            returnedList = list
+            listNotice = ""
+        case .unavailable:
+            returnedList = nil
+            listNotice = ""
+        case let .failed(failure):
+            returnedList = nil
+            listNotice = failure.reason
+        }
         apply(outcome)
+    }
+
+    func importReturnedList() {
+        guard let list = returnedList else { return }
+        if importedSHA256 == list.sha256 {
+            listNotice = ZumenCopy.alreadyImported
+            return
+        }
+        if !uploadedSHA256.isEmpty, uploadedSHA256.lowercased() != list.sha256 {
+            listNotice = ZumenCopy.hashMismatch
+            return
+        }
+        guard let field else { return }
+        let result = field.importReturnedCoordinates(list)
+        switch result {
+        case .imported:
+            importedSHA256 = list.sha256
+            listNotice = field.bookNote ?? "座標簿に入れました。"
+        case .needsZone:
+            listNotice = ZumenCopy.chooseZone
+        case let .failed(reason):
+            listNotice = reason
+        }
+    }
+
+    func markImportedIfBookGrew() {
+        guard let list = returnedList else { return }
+        if field?.bookZoneChoices.isEmpty == true, (field?.basicPoints().isEmpty == false) {
+            importedSHA256 = list.sha256
+            listNotice = field?.bookNote ?? "座標簿に入れました。"
+        }
     }
 
     private func finishMock(items: [ZumenFile]) async {
@@ -313,12 +500,13 @@ final class ZumenSendSession: ObservableObject {
             return
         }
         progressTotal = items.count
-        let pause: UInt64 = ZumenLaunch.mockSlow ? 1_200_000_000 : 80_000_000
-        for (index, _) in items.enumerated() {
-            if cancelFlag.get() { break }
-            progressDone = index + 1
-            try? await Task.sleep(nanoseconds: pause)
+        progressDone = 1
+        if ZumenLaunch.mockSlow {
+            await ZumenMockHold.wait()
+        } else {
+            try? await Task.sleep(nanoseconds: 80_000_000)
         }
+        progressDone = items.count
         if cancelFlag.get() {
             apply(ZumenSendOutcome(
                 drawingsSent: 0,
@@ -350,15 +538,37 @@ final class ZumenSendSession: ObservableObject {
             return
         }
         let drawings = items.filter { $0.kind == .drawing }.count
-        let points = items.contains { $0.kind == .coordinate } ? 2 : 0
-        apply(ZumenSendOutcome(
+        let hasCoordinate = items.contains { $0.kind == .coordinate }
+        let points = hasCoordinate ? 2 : 0
+        let sha = hasCoordinate ? ZumenDigest.sha256Hex(ZumenMockHTTP.fixtureCSV) : nil
+        let outcome = ZumenSendOutcome(
             drawingsSent: drawings,
             coordinatePoints: points,
             failures: [],
             remaining: [],
             offline: false,
-            cancelled: false
-        ))
+            cancelled: false,
+            uploadNotes: hasCoordinate ? ["途中で切れた図面があります"] : [],
+            uploadedCoordinateSHA256: sha,
+            uploadedCoordinateName: hasCoordinate ? "試験座標.csv" : nil
+        )
+        uploadNotes = outcome.uploadNotes
+        uploadedSHA256 = sha ?? ""
+        if hasCoordinate, !isChild, !ZumenLaunch.mockNoList,
+           let page = ZumenCoordinatePage.parse(ZumenMockHTTP.listBody) {
+            returnedList = ZumenReturnedList(
+                name: page.name,
+                sha256: page.sha256,
+                count: page.count,
+                heightKind: page.heightKind,
+                zone: page.zone,
+                notes: page.notes,
+                points: page.points
+            )
+        } else {
+            returnedList = nil
+        }
+        apply(outcome)
     }
 
     private func apply(_ outcome: ZumenSendOutcome) {
@@ -387,7 +597,7 @@ final class ZumenSendSession: ObservableObject {
         }
         let csv = directory.appendingPathComponent("座標簿/試験座標.csv")
         if !FileManager.default.fileExists(atPath: csv.path) {
-            try? Data("点名,北,東\nT1,0,0\nT2,1,1\n".utf8).write(to: csv)
+            try? ZumenMockHTTP.fixtureCSV.write(to: csv)
         }
     }
 }

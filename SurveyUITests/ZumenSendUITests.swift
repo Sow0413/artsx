@@ -1,5 +1,6 @@
 import UIKit
 import XCTest
+import notify
 
 /// データ管理のサーバー送信。モックだけで、本番へは送らない。
 final class ZumenSendUITests: XCTestCase {
@@ -33,12 +34,41 @@ final class ZumenSendUITests: XCTestCase {
         let progress = app.staticTexts["zumen-progress"]
         XCTAssertTrue(progress.waitForExistence(timeout: 8), "送信中の表示が無い")
         XCTAssertTrue(progress.label.contains("送っています"), "送信中の文が \(progress.label)")
-        shotBoth("zumen-sending")
+        shotBoth("zumen-sending", sending: true)
+        notify_post("com.artshome.artsx.zumen.mock.release")
         let done = app.staticTexts["zumen-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 12), "送り終わりの表示が無い")
         XCTAssertTrue(done.label.contains("送りました"), "終わりの文が \(done.label)")
+        XCTAssertTrue(app.staticTexts["zumen-returned-count"].waitForExistence(timeout: 5), "返ってきた点数が無い")
+        XCTAssertTrue(app.staticTexts["zumen-returned-height"].waitForExistence(timeout: 5), "高さの種類が無い")
+        XCTAssertTrue(app.buttons["zumen-import-book"].waitForExistence(timeout: 5), "座標簿に入れるが無い")
         XCTAssertFalse(app.buttons["図面の位置を合わせる"].exists, "位置合わせのボタンが出ている")
         shotBoth("zumen-done")
+        app.buttons["zumen-import-book"].tap()
+        XCTAssertTrue(app.staticTexts["zumen-choose-zone"].waitForExistence(timeout: 5) || app.staticTexts["zumen-list-notice"].waitForExistence(timeout: 5), "取り込みの結果が無い")
+        if app.buttons["zumen-book-zone-8"].waitForExistence(timeout: 2) {
+            app.buttons["zumen-book-zone-8"].tap()
+        }
+        let importGone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: app.buttons["zumen-import-book"]
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [importGone], timeout: 5), .completed, "同じ一覧を二重に入れられる")
+        app.buttons["zumen-close"].tap()
+    }
+
+    func testLegacyServerKeepsPlainDoneScreen() {
+        launchApp(extra: ["-zumenSendMockNoList"])
+        openPreparedLedger()
+        app.buttons["zumen-send"].tap()
+        XCTAssertTrue(app.buttons["zumen-send-confirm"].waitForExistence(timeout: 8))
+        app.buttons["zumen-send-confirm"].tap()
+        let done = app.staticTexts["zumen-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8), "送り終わりの表示が無い")
+        XCTAssertTrue(done.label.contains("送りました"), "終わりの文が \(done.label)")
+        XCTAssertFalse(app.buttons["zumen-import-book"].exists, "古いサーバーなのに取り込みが出ている")
+        XCTAssertFalse(app.staticTexts["zumen-returned-count"].exists, "古いサーバーなのに一覧が出ている")
+        shotBoth("zumen-done-legacy")
         app.buttons["zumen-close"].tap()
     }
 
@@ -133,17 +163,27 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertTrue(app.scrollViews["screen-ledger"].waitForExistence(timeout: 5), "データ管理が開かない")
     }
 
-    private func shotBoth(_ stem: String) {
+    private func shotBoth(_ stem: String, sending: Bool = false) {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         if pad {
             setOrientation(.portrait)
+            if sending { assertSendingStillVisible() }
             shot("\(stem)-ipad-portrait")
             setOrientation(.landscapeLeft)
+            if sending { assertSendingStillVisible() }
             shot("\(stem)-ipad-landscape")
             setOrientation(.portrait)
         } else {
+            if sending { assertSendingStillVisible() }
             shot("\(stem)-iphone")
         }
+    }
+
+    private func assertSendingStillVisible() {
+        let progress = app.staticTexts["zumen-progress"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 3), "撮影の直前に送信中が消えた")
+        XCTAssertTrue(progress.label.contains("送っています"), "撮影の直前の文が \(progress.label)")
+        XCTAssertFalse(app.staticTexts["zumen-done"].exists, "撮影の前に完了画面になった")
     }
 
     private func setOrientation(_ orientation: UIDeviceOrientation) {

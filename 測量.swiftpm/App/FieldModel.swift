@@ -4224,6 +4224,38 @@ final class FieldModel: ObservableObject {
         sheetMessage = "現場の系のままにします。図面は置いていません。"
     }
 
+    enum ReturnedImport {
+        case imported
+        case needsZone
+        case failed(String)
+    }
+
+    /// サーバーから返った一覧を座標簿へ入れる。系が無い時は推測しない。
+    func importReturnedCoordinates(_ list: ZumenReturnedList) -> ReturnedImport {
+        guard drawing.project != nil else { return .failed("先に現場を選んでください。") }
+        let data = list.bookCSV()
+        let filename = list.name.isEmpty ? "返却座標.csv" : list.name
+        if let zone = list.zone, PlaneRectangular.isKnown(zone) {
+            commitPlaneBook(data, filename: filename, zone: zone, adoptZone: true, source: .chosen)
+            return bookNote == "読み込めませんでした。" ? .failed(bookNote ?? "読み込めませんでした。") : .imported
+        }
+        if zoneIsExplicit, let trustedZone {
+            commitPlaneBook(
+                data,
+                filename: filename,
+                zone: trustedZone,
+                adoptZone: true,
+                source: trustedZoneSource ?? .chosen
+            )
+            return bookNote == "読み込めませんでした。" ? .failed(bookNote ?? "読み込めませんでした。") : .imported
+        }
+        pendingBook = (data, filename)
+        bookZoneChoices = PlaneRectangular.zones.map(\.number)
+        bookNote = ZumenCopy.chooseZone
+        exportMessage = bookNote
+        return .needsZone
+    }
+
     func acceptBookZone(_ zone: Int) {
         guard PlaneRectangular.isKnown(zone) else { return }
         guard let pending = pendingBook else {

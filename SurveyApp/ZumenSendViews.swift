@@ -26,7 +26,7 @@ struct ZumenLedgerSection: View {
                         .font(SurveyType(18, .heavy))
                         .accessibilityIdentifier("zumen-child-notice")
                 } else {
-                    DeskTile(title: ZumenCopy.button, systemImage: "arrow.up.doc", identifier: "zumen-send", prominent: true) {
+                    ZumenGuideButton(title: ZumenCopy.button, systemImage: "arrow.up.doc", identifier: "zumen-send", prominent: true) {
                         session.attach(
                             field: field,
                             account: account.account,
@@ -52,7 +52,7 @@ struct ZumenLedgerSection: View {
                 if !presented { session.close() }
             }
         )) {
-            ZumenSendSheet(session: session)
+            ZumenSendSheet(session: session, field: field)
         }
     }
 
@@ -99,8 +99,37 @@ struct ZumenLedgerSection: View {
     }
 }
 
+/// `BasicDesk.guideButton` と同じ横並び・中央揃え。DeskTile は変えない。
+struct ZumenGuideButton: View {
+    var title: String
+    var systemImage: String
+    var identifier: String
+    var prominent: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(SurveyType(18, .heavy))
+                .frame(maxWidth: .infinity, minHeight: 72)
+                .background(
+                    prominent ? SurveyColor.blue : SurveyColor.card,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .foregroundStyle(prominent ? SurveyColor.onAccent : SurveyColor.text)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(prominent ? SurveyColor.blue : SurveyColor.line, lineWidth: SurveyColor.stroke)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 struct ZumenSendSheet: View {
     @ObservedObject var session: ZumenSendSession
+    @ObservedObject var field: FieldModel
 
     var body: some View {
         NavigationStack {
@@ -153,14 +182,13 @@ struct ZumenSendSheet: View {
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("zumen-choose-coord")
             ForEach(choices) { file in
-                DeskTile(title: file.name, systemImage: "doc", identifier: "zumen-pick-\(file.name)") {
+                ZumenGuideButton(title: file.name, systemImage: "doc", identifier: "zumen-pick-\(file.name)", prominent: false) {
                     session.chooseCoordinate(file.name)
                 }
             }
-            Button(ZumenCopy.cancel) { session.close() }
-                .font(SurveyType(18, .heavy))
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .accessibilityIdentifier("zumen-cancel")
+            ZumenGuideButton(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel", prominent: false) {
+                session.close()
+            }
         }
     }
 
@@ -176,10 +204,10 @@ struct ZumenSendSheet: View {
                     .font(SurveyType(16, .semibold))
                     .accessibilityIdentifier("zumen-blocked-\(failure.name)")
             }
-            DeskTile(title: ZumenCopy.send, systemImage: "arrow.up", identifier: "zumen-send-confirm", prominent: true) {
+            ZumenGuideButton(title: ZumenCopy.send, systemImage: "arrow.up", identifier: "zumen-send-confirm", prominent: true) {
                 session.send()
             }
-            DeskTile(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel") {
+            ZumenGuideButton(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel", prominent: false) {
                 session.close()
             }
         }
@@ -191,7 +219,7 @@ struct ZumenSendSheet: View {
             Text(line)
                 .font(SurveyType(22, .heavy))
                 .accessibilityIdentifier("zumen-progress")
-            DeskTile(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel-send") {
+            ZumenGuideButton(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel-send", prominent: false) {
                 session.cancel()
             }
         }
@@ -199,11 +227,48 @@ struct ZumenSendSheet: View {
 
     private var doneContent: some View {
         let text: String = session.outcome?.doneText ?? session.notice
+        let notes: [String] = session.uploadNotes + (session.returnedList?.notes ?? [])
+        let list: ZumenReturnedList? = session.returnedList
+        let imported: Bool = list.map { session.importedSHA256 == $0.sha256 } ?? false
         return VStack(alignment: .leading, spacing: 16) {
             Text(text)
                 .font(SurveyType(22, .heavy))
                 .accessibilityIdentifier("zumen-done")
-            DeskTile(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: true) {
+            if let list {
+                Text("返ってきた座標 \(list.count)点")
+                    .font(SurveyType(18, .heavy))
+                    .accessibilityIdentifier("zumen-returned-count")
+                Text("高さ \(list.heightKind)")
+                    .font(SurveyType(16, .semibold))
+                    .accessibilityIdentifier("zumen-returned-height")
+            }
+            ForEach(Array(notes.enumerated()), id: \.offset) { index, note in
+                Text(note)
+                    .font(SurveyType(16, .semibold))
+                    .accessibilityIdentifier("zumen-chui-\(index)")
+            }
+            if !session.listNotice.isEmpty {
+                Text(session.listNotice)
+                    .font(SurveyType(16, .semibold))
+                    .accessibilityIdentifier("zumen-list-notice")
+            }
+            if list != nil, !imported {
+                ZumenGuideButton(title: ZumenCopy.importBook, systemImage: "tray.and.arrow.down", identifier: "zumen-import-book", prominent: true) {
+                    session.importReturnedList()
+                }
+            }
+            if !field.bookZoneChoices.isEmpty {
+                Text(ZumenCopy.chooseZone)
+                    .font(SurveyType(16, .semibold))
+                    .accessibilityIdentifier("zumen-choose-zone")
+                ForEach(field.bookZoneChoices, id: \.self) { zone in
+                    ZumenGuideButton(title: WorldCrsRegistry.label(zone), systemImage: "globe", identifier: "zumen-book-zone-\(zone)", prominent: false) {
+                        field.acceptBookZone(zone)
+                        session.markImportedIfBookGrew()
+                    }
+                }
+            }
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported) {
                 session.close()
             }
         }
@@ -221,10 +286,10 @@ struct ZumenSendSheet: View {
                     .font(SurveyType(16, .semibold))
                     .accessibilityIdentifier("zumen-fail-\(failure.name)")
             }
-            DeskTile(title: ZumenCopy.retryRest, systemImage: "arrow.clockwise", identifier: "zumen-retry", prominent: true) {
+            ZumenGuideButton(title: ZumenCopy.retryRest, systemImage: "arrow.clockwise", identifier: "zumen-retry", prominent: true) {
                 session.sendRest()
             }
-            DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close", prominent: false) {
                 session.close()
             }
         }
@@ -235,7 +300,7 @@ struct ZumenSendSheet: View {
             Text(ZumenCopy.offline)
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("zumen-offline")
-            DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close", prominent: false) {
                 session.close()
             }
         }
@@ -247,7 +312,7 @@ struct ZumenSendSheet: View {
             Text(text)
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("zumen-blocked")
-            DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close", prominent: false) {
                 session.close()
             }
         }
