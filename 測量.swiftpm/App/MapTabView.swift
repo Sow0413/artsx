@@ -503,6 +503,7 @@ struct MapTabView: View {
                         .accessibilityIdentifier("cad-snap-kind")
                 }
                 Spacer(minLength: 4)
+                HelpQuestionButton(anchor: .stakeout)
                 Button {
                     field.dismissMapTarget()
                 } label: {

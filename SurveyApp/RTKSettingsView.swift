@@ -195,6 +195,9 @@ struct RTKSettingsView: View {
             .accessibilityIdentifier("rtk-settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HelpQuestionButton(anchor: .rtk)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("閉じる") { dismiss() }
                         .font(SurveyType(17, .heavy))

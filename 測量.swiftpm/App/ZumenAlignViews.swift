@@ -29,6 +29,9 @@ struct ZumenAlignCover: View {
                     }
                     .accessibilityIdentifier("zumen-align-back")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HelpQuestionButton(anchor: .align)
+                }
             }
             .accessibilityIdentifier("zumen-align-\(pageTag)")
         }

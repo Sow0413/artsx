@@ -15,9 +15,13 @@ struct ZumenLedgerSection: View {
         let child: Bool = session.isChild
         let showingSheet: Bool = session.phase != .idle
         VStack(alignment: .leading, spacing: 12) {
-            Text("図面・座標")
-                .font(SurveyType(18, .heavy))
-                .accessibilityIdentifier("zumen-section")
+            HStack(alignment: .center, spacing: 8) {
+                Text("図面・座標")
+                    .font(SurveyType(18, .heavy))
+                    .accessibilityIdentifier("zumen-section")
+                Spacer(minLength: 8)
+                HelpQuestionButton(anchor: .serverSend)
+            }
             if field.drawing.project == nil {
                 Text("先に現場を選びます。")
                     .font(SurveyType(16, .semibold))
@@ -26,9 +30,13 @@ struct ZumenLedgerSection: View {
                 fileList(plan)
                 sentOnlyList
                 if child {
-                    Text(ZumenCopy.childNotice)
-                        .font(SurveyType(18, .heavy))
-                        .accessibilityIdentifier("zumen-child-notice")
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(ZumenCopy.childNotice)
+                            .font(SurveyType(18, .heavy))
+                            .accessibilityIdentifier("zumen-child-notice")
+                        Spacer(minLength: 8)
+                        HelpQuestionButton(anchor: .childDrawings)
+                    }
                     ZumenGuideButton(title: ZumenCopy.childSee, systemImage: "map", identifier: "zumen-child-see", prominent: true) {
                         child.attach(field: field, account: account.account, businessSiteID: businessSiteID)
                         child.show()
@@ -210,6 +218,11 @@ struct ZumenSendSheet: View {
             .foregroundStyle(SurveyColor.text)
             .navigationTitle(ZumenCopy.button)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HelpQuestionButton(anchor: .serverSend)
+                }
+            }
             .accessibilityIdentifier("zumen-send-sheet")
         }
     }

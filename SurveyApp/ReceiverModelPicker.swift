@@ -71,6 +71,11 @@ struct ReceiverModelPicker: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "メーカー・機種名")
         .navigationTitle("受信機を選ぶ")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                HelpQuestionButton(anchor: .r10)
+            }
+        }
         .confirmationDialog(
             "接続を切って機種を替えますか",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),

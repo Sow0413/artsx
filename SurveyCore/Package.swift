@@ -19,6 +19,9 @@ let package = Package(
             dependencies: [
                 .target(name: "CSQLite", condition: .when(platforms: [.linux]))
             ],
+            resources: [
+                .copy("help_ios.json")
+            ],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.iOS, .macOS, .watchOS, .tvOS]))
             ]

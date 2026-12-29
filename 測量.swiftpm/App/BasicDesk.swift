@@ -8,6 +8,7 @@ private enum BasicPage: Hashable {
     case ledger
     case export
     case setup
+    case help
 }
 
 /// ベーシックの現場、データ管理、書き出し。測設は出すタブ。ほかの測量機能は出さない。
@@ -89,6 +90,16 @@ struct BasicDesk: View {
                         identifier: "open-export",
                         page: .export
                     )
+                    menuTile(
+                        title: "使い方",
+                        systemImage: "questionmark.circle",
+                        detail: "手順を読む。圏外でも使えます。",
+                        status: "項目一覧",
+                        badge: nil,
+                        emphasized: false,
+                        identifier: "open-help",
+                        page: .help
+                    )
                 }
                 .padding(20)
                 .padding(.bottom, 92)
@@ -104,6 +115,7 @@ struct BasicDesk: View {
                 case .ledger: ledgerPage
                 case .export: exportPage
                 case .setup: setupPage
+                case .help: helpPage
                 }
             }
         }
@@ -229,6 +241,15 @@ struct BasicDesk: View {
         }
     }
 
+    private var helpPage: some View {
+        HelpHomePage {
+            if !path.isEmpty { path.removeLast() }
+        }
+        .background(SurveyColor.background)
+        .foregroundStyle(SurveyColor.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
     private var sitePage: some View {
         subpage(title: "現場管理", identifier: "screen-site") {
             Text("現場管理")
@@ -336,9 +357,13 @@ struct BasicDesk: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             ZumenLedgerSection(field: field, session: zumenSend, align: zumenAlign, child: zumenChild, kui: kui)
-            Text("座標簿")
-                .font(SurveyType(18, .heavy))
-                .accessibilityIdentifier("basic-book")
+            HStack(alignment: .center, spacing: 8) {
+                Text("座標簿")
+                    .font(SurveyType(18, .heavy))
+                    .accessibilityIdentifier("basic-book")
+                Spacer(minLength: 8)
+                HelpQuestionButton(anchor: .sameName)
+            }
             if let note = field.bookNote {
                 Text(note)
                     .font(SurveyType(18, .heavy))

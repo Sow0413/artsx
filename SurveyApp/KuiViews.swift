@@ -17,6 +17,9 @@ struct KuiCover: View {
                         Button(session.page == .pick ? "閉じる" : "戻る") { session.back() }
                             .accessibilityIdentifier("kui-back")
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        HelpQuestionButton(anchor: .stakeAlign)
+                    }
                 }
         }
         .accessibilityIdentifier("kui-cover")
@@ -256,6 +259,9 @@ struct ZumenChildCover: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") { session.close() }
                         .accessibilityIdentifier("zumen-child-close")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HelpQuestionButton(anchor: .childDrawings)
                 }
             }
         }
