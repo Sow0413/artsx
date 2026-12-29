@@ -69,6 +69,7 @@ struct PoleHeightRow: View {
     var onCommit: ((Double) -> Void)?
     @State private var text = ""
     @State private var commitTrace = ""
+    @State private var pressCommitted = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -94,8 +95,19 @@ struct PoleHeightRow: View {
                     .onSubmit(commit)
                 Button("入れる", action: commit)
                     .font(SurveyType(12, .heavy))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                     .accessibilityIdentifier("pole-height-apply")
                     .accessibilityValue(text)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard !pressCommitted else { return }
+                                pressCommitted = true
+                                commit()
+                            }
+                            .onEnded { _ in pressCommitted = false }
+                    )
             }
             Text(commitTrace)
                 .font(.system(size: 1))
@@ -129,6 +141,7 @@ struct PoleHeightRow: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: ".")
         guard let value = Double(normalized) else { return }
+        if confirmed, abs(meters - value) < 0.0005 { return }
         onCommit?(value)
         text = String(format: "%.3f", value)
     }

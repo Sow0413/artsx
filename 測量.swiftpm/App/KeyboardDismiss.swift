@@ -103,6 +103,9 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
         var current = touch.view
         while let view = current {
             if view is UITextField || view is UITextView || view is UIControl { return false }
+            // SwiftUI の Button は UIControl ではない。ここで閉じるとシートが動き、入れるの動作が届かない。
+            if view.accessibilityIdentifier == "pole-height-apply" { return false }
+            if view.accessibilityTraits.contains(.button) { return false }
             current = view.superview
         }
         return true
