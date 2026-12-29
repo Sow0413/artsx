@@ -22,6 +22,24 @@ final class BookIdentityUITests: XCTestCase {
         setOrientation(.portrait)
     }
 
+    override func tearDownWithError() throws {
+        // 測設の板がタブバーを覆う。やめてから地図へ戻し、次の試験がデータ画面を引き継がないようにする。
+        if app.state == .runningForeground || app.state == .runningBackground {
+            if app.buttons["stakeout-stop"].waitForExistence(timeout: 2) {
+                app.buttons["stakeout-stop"].tap()
+            }
+            if app.buttons["data-back"].exists {
+                app.buttons["data-back"].tap()
+            }
+            let map = app.buttons["tab-map"]
+            if map.waitForExistence(timeout: 3) {
+                map.tap()
+            }
+        }
+        setOrientation(.portrait)
+        app.terminate()
+    }
+
     func testDuplicateNamesShowDateName2OnListMapAndStakeout() {
         openLedger()
         let first = app.descendants(matching: .any)["book-name-T1-dup-t1-a"]

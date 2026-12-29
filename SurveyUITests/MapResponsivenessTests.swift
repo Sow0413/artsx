@@ -17,6 +17,7 @@ final class MapResponsivenessTests: XCTestCase {
         allowSystemPrompts()
         dismissStaturePrompt()
         allowSystemPrompts()
+        returnToMapTab()
     }
 
     func testDrawingFixtureMapOverlays() {
@@ -645,6 +646,7 @@ final class MapResponsivenessTests: XCTestCase {
     func testBasicMapMeasureExportAndRTK() {
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
+        returnToMapTab()
         waitUntilSelected(map, name: "地図")
         XCTAssertFalse(app.buttons["tab-drawing"].exists, "図面タブがベーシックに残っている")
         XCTAssertFalse(app.buttons["tab-seat"].exists, "オペタブがベーシックに残っている")
@@ -1351,6 +1353,14 @@ final class MapResponsivenessTests: XCTestCase {
         app.launch()
         allowSystemPrompts()
         dismissStaturePrompt()
+        returnToMapTab()
+    }
+
+    /// 前の試験が残したタブを、起動のたびに地図へ戻す。
+    private func returnToMapTab() {
+        let map = app.buttons["tab-map"]
+        guard map.waitForExistence(timeout: 8) else { return }
+        if !map.isSelected { map.tap() }
     }
 
     private func dismissStaturePrompt() {
