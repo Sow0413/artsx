@@ -2799,6 +2799,7 @@ final class FieldModel: ObservableObject {
             return
         }
         applyZumenOverlay(ZumenAlignStore.overlayPaths(projectName: project.name, at: drawing.projectsRoot))
+        applyKuiOverlay([])
         if ZumenLaunch.childPreview || UserDefaults.standard.bool(forKey: "arts.child.joined") {
             // 子機の重ねは受け取り側が入れる。現場を替えただけでは消さない。
         } else {

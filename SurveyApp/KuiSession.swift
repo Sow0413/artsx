@@ -14,6 +14,8 @@ final class KuiSession: ObservableObject {
     @Published var comparison: StakeComparison?
     @Published var message = ""
     @Published var files: [ZumenFile] = []
+    @Published var needsUnit = false
+    private var rawDocument: DrawingDocument?
 
     private weak var field: FieldModel?
 
@@ -43,6 +45,16 @@ final class KuiSession: ObservableObject {
         let dxf = directory.appendingPathComponent("設計/杭図面.dxf")
         if !FileManager.default.fileExists(atPath: dxf.path) {
             let body = """
+            0
+            SECTION
+            2
+            HEADER
+            9
+            $INSUNITS
+            70
+            6
+            0
+            ENDSEC
             0
             SECTION
             2
@@ -108,6 +120,30 @@ final class KuiSession: ObservableObject {
             1
             K3
             0
+            LINE
+            8
+            0
+            10
+            0
+            20
+            0
+            11
+            10
+            21
+            0
+            0
+            LINE
+            8
+            0
+            10
+            10
+            20
+            0
+            11
+            10
+            21
+            8
+            0
             ENDSEC
             0
             EOF
@@ -144,6 +180,8 @@ final class KuiSession: ObservableObject {
         reloadFiles()
         page = .pick
         document = nil
+        rawDocument = nil
+        needsUnit = false
         pairs = []
         comparison = nil
         message = ""
@@ -176,9 +214,18 @@ final class KuiSession: ObservableObject {
         let ext = (file.name as NSString).pathExtension.lowercased()
         do {
             if ext == "dxf" {
-                document = try DXFParser.parse(data)
+                let parsed = try DXFParser.parse(data)
+                if let meters = declaredMeters(parsed.unitCode) {
+                    document = parsed.scaled(by: meters)
+                    needsUnit = false
+                } else {
+                    rawDocument = parsed
+                    document = nil
+                    needsUnit = true
+                }
             } else if ext == "sfc" {
                 document = try SFCParser.parse(data)
+                needsUnit = false
             } else {
                 let zone = field?.drawing.zone ?? 7
                 let entries = CoordinateExchange.parse(data: data, filename: file.name, zone: zone)
@@ -187,10 +234,63 @@ final class KuiSession: ObservableObject {
                     return (entry.name, plane.northingMeters, plane.eastingMeters)
                 }
                 document = StakeFit.pointSheet(points)
+                needsUnit = false
             }
             page = .pick
         } catch {
             message = "この図面は端末で読めません。"
+        }
+    }
+
+    func chooseUnit(_ metersPerUnit: Double) {
+        guard let rawDocument else { return }
+        document = rawDocument.scaled(by: metersPerUnit)
+        self.rawDocument = nil
+        needsUnit = false
+        page = .pick
+    }
+
+    var snapTolerance: Double {
+        guard let document else { return 1 }
+        return max(0.05, max(document.bounds.width, document.bounds.height) * 0.02)
+    }
+
+    var namedPoints: [String] {
+        guard let document else { return [] }
+        let marks = document.entities.compactMap { entity -> PlanarPoint? in
+            switch entity.primitive {
+            case let .point(point): return point
+            case let .circle(center, _): return center
+            default: return nil
+            }
+        }
+        var seen = Set<String>()
+        var names: [String] = []
+        for entity in document.entities {
+            guard case let .text(origin, string, _, _) = entity.primitive else { continue }
+            let name = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.count <= 16, seen.insert(name).inserted else { continue }
+            guard marks.contains(where: { $0.distance(to: origin) <= snapTolerance }) else { continue }
+            names.append(name)
+        }
+        return names
+    }
+
+    func point(named name: String) -> PlanarPoint? {
+        document?.entities.compactMap { entity -> PlanarPoint? in
+            if case let .text(origin, string, _, _) = entity.primitive, string == name { return origin }
+            return nil
+        }.first
+    }
+
+    private func declaredMeters(_ unitCode: Int) -> Double? {
+        switch unitCode {
+        case 1: return 0.0254
+        case 2: return 0.3048
+        case 4: return 0.001
+        case 5: return 0.01
+        case 6: return 1
+        default: return nil
         }
     }
 
@@ -248,6 +348,7 @@ final class KuiSession: ObservableObject {
         field.applyKuiOverlay(StakeFit.overlayPaths(document: document, transform: comparison.fit.transform, zone: field.drawing.zone))
         field.tab = .map
         field.showDrawing = true
+        close()
     }
 
     func seeMap() {
@@ -258,7 +359,7 @@ final class KuiSession: ObservableObject {
 
     private func name(at point: PlanarPoint) -> String? {
         document?.entities.compactMap { entity -> String? in
-            if case let .text(origin, string, _, _) = entity.primitive, origin.distance(to: point) < 1e-6 {
+            if case let .text(origin, string, _, _) = entity.primitive, origin.distance(to: point) <= snapTolerance {
                 return string
             }
             return nil

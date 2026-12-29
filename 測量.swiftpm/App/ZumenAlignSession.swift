@@ -49,6 +49,10 @@ final class ZumenAlignSession: ObservableObject {
     @Published var aims: [ZumenAim] = []
     @Published var verdict: ZumenVerdict?
     @Published var fieldPairs: [[Double]] = []
+    @Published var subject: ZumenPlace?
+    @Published var goalEast: Double?
+    @Published var goalNorth: Double?
+    @Published var goalName: String?
     @Published var settled = 0
     @Published var pack: ZumenPack?
     @Published var camera = DrawingCamera()
@@ -64,6 +68,9 @@ final class ZumenAlignSession: ObservableObject {
     private var work: Task<Void, Never>?
     private var confirmedOnce = false
     private var fieldOrigin: Page = .done
+    private var checkOrigin: Page = .done
+    private var refetching = false
+    private var fieldPairsByIchi: [Int: [[Double]]] = [:]
 
     var isOpen: Bool { page != .idle }
 
@@ -106,6 +113,13 @@ final class ZumenAlignSession: ObservableObject {
         datum = draft.sokuchi
         pack = ZumenAlignStore.loadPack(projectName: project.name, at: field.drawing.projectsRoot)
         field.applyZumenOverlay(ZumenAlignStore.overlayPaths(projectName: project.name, at: field.drawing.projectsRoot))
+        if !refetching, pack?.zumen.contains(where: { !$0.hasTransform }) == true {
+            refetching = true
+            work = Task {
+                await refetchPackWithoutHan()
+                refetching = false
+            }
+        }
     }
 
     func open() {
@@ -141,7 +155,7 @@ final class ZumenAlignSession: ObservableObject {
             page = fieldOrigin
             work = Task { await loadCheck() }
         case .check:
-            page = .done
+            page = checkOrigin
         case .confirm:
             page = waiting.count > 1 || frames.count > 1 ? .list : .idle
             if page == .idle { close() }
@@ -187,6 +201,7 @@ final class ZumenAlignSession: ObservableObject {
         guard let current else { return }
         page = .measure
         sheet = nil
+        lines = nil
         spot = nil
         pairs = draft.hakatta[current.key] ?? []
         camera = DrawingCamera()
@@ -239,19 +254,61 @@ final class ZumenAlignSession: ObservableObject {
         work = Task { await loadCheck() }
     }
 
+    func look(_ frame: ZumenFrame) {
+        guard frame.kakutei, let ichi = frame.ichi else { return }
+        current = frame
+        checkOrigin = .list
+        page = .check
+        work = Task {
+            await ensureSubject(ichi: ichi)
+            await loadCheck()
+        }
+    }
+
     func goField() {
         if page == .done || page == .check { fieldOrigin = page }
         page = .field
         sheet = nil
+        lines = nil
         spot = nil
+        verdict = nil
         camera = DrawingCamera()
         sheetRevision += 1
         work = Task { await loadFieldPlan() }
     }
 
     func touch(_ point: PlanarPoint, tolerance: Double) {
-        spot = point
-        _ = tolerance
+        guard let sheet else { return }
+        if page == .field {
+            guard let hit = ZumenAlignSnap.hit(in: sheet, at: point, tolerance: tolerance) else {
+                message = ZumenAlignSnap.miss
+                return
+            }
+            message = ""
+            goalEast = hit.x
+            goalNorth = hit.y
+            goalName = aims.first { hypot($0.east - hit.x, $0.north - hit.y) < 0.005 }?.ten
+            spot = hit
+            return
+        }
+        guard let hit = ZumenAlignSnap.hit(in: sheet, at: point, tolerance: tolerance) else {
+            message = ZumenAlignSnap.miss
+            return
+        }
+        message = ""
+        spot = hit
+    }
+
+    func chooseAim(_ aim: ZumenAim) {
+        goalEast = aim.east
+        goalNorth = aim.north
+        goalName = aim.ten
+        spot = PlanarPoint(x: aim.east, y: aim.north)
+        message = ""
+    }
+
+    var canMeasureField: Bool {
+        subject?.hasTransform == true && goalEast != nil && goalNorth != nil
     }
 
     func takeMeasure() {
@@ -283,21 +340,26 @@ final class ZumenAlignSession: ObservableObject {
     }
 
     func takeFieldMeasure() {
-        guard let sample = currentSample() else {
+        guard let place = subject, place.hasTransform, let east = goalEast, let north = goalNorth else {
+            message = "測る点を選んでください。"
+            return
+        }
+        guard let sample = currentSample(zone: place.kei) else {
             message = ZumenAlignCopy.needFix
             return
         }
-        let drawing: (Double, Double)
-        if let aim = aims.first, let x = aim.drawingX, let y = aim.drawingY {
-            drawing = (x, y)
-        } else if let spot {
-            drawing = (spot.x, spot.y)
-        } else if let named = lines?.ten.first {
-            drawing = (named.x, named.y)
-        } else {
-            drawing = (0, 0)
+        guard let pair = ZumenFieldCheck.pair(place: place, east: east, north: north, measuredEast: sample.east, measuredNorth: sample.north) else {
+            message = "この図面の位置の式がありません。"
+            return
         }
-        fieldPairs.append([drawing.0, drawing.1, sample.east, sample.north])
+        var kept = (fieldPairsByIchi[place.ichi] ?? []).filter { row in
+            guard row.count >= 2, let ground = place.ground(x: row[0], y: row[1]) else { return true }
+            return hypot(ground.x - east, ground.y - north) >= 0.001
+        }
+        kept.append(pair)
+        fieldPairsByIchi[place.ichi] = kept
+        fieldPairs = kept
+        selectNextAim()
         work = Task { await sendTrial() }
     }
 
@@ -460,6 +522,9 @@ final class ZumenAlignSession: ObservableObject {
             frame.kiku = pairs.count >= 3 ? nil : "確かめる"
             self.current = frame
             frames = frames.map { $0.key == frame.key ? frame : $0 }
+            draft.hakatta[frame.key] = nil
+            saveDraft()
+            pairs = []
             busy = false
             openConfirm(frame)
             return
@@ -478,9 +543,14 @@ final class ZumenAlignSession: ObservableObject {
             frame.tsukatta = pairs.count
             frame.chui = fit.chui
             frame.mikomiZureM = fit.mikomiZureM
+            frame.kakunin = nil
             self.current = frame
+            if let key = current?.key {
+                draft.hakatta[key] = nil
+                saveDraft()
+            }
             busy = false
-            if pairs.count >= 2 { openConfirm(frame) }
+            if frame.tsukatta >= 2 { openConfirm(frame) }
         case let .failure(failure):
             busy = false
             message = failure.reason
@@ -511,10 +581,15 @@ final class ZumenAlignSession: ObservableObject {
                 }
             }
             settled = targets.count
-            pack = ZumenPack(han: "1", zumen: targets.map { ZumenPlace(ichi: 7, zumen: $0.zumen, na: $0.na, kei: $0.kei ?? 7) })
+            pack = ZumenAlignParse.pack(ZumenMockHTTP.packBody)
+            if let key = targets.first?.key {
+                current = frames.first { $0.key == key }
+            }
+            subject = pack?.zumen.first { $0.ichi == current?.ichi }
             persistMockOverlay()
             busy = false
             page = .done
+            checkOrigin = .done
             await loadCheck()
             return
         }
@@ -529,7 +604,7 @@ final class ZumenAlignSession: ObservableObject {
                 site: site,
                 ichi: ichi,
                 seen: frame.ima,
-                datum: datum,
+                datum: ZumenAlignCopy.worldDatum,
                 layers: Array(extraLayers),
                 reason: all ? "" : reason.trimmingCharacters(in: .whitespacesAndNewlines),
                 includeSurveyor: includeSurveyor
@@ -555,24 +630,33 @@ final class ZumenAlignSession: ObservableObject {
         }
         settled = count
         await refreshPack(client: client)
+        if let key = targets.first?.key {
+            current = frames.first { $0.key == key } ?? current
+        }
+        subject = pack?.zumen.first { $0.ichi == current?.ichi } ?? (targets.count == 1 ? pack?.zumen.first { $0.ichi == current?.ichi } : pack?.zumen.first)
         busy = false
         page = .done
+        checkOrigin = .done
         await loadCheck()
     }
 
     private func refreshPack(client: ZumenClient) async {
-        switch await client.pack(site: site, held: pack?.han, includeSurveyor: includeSurveyor) {
-        case let .success(fresh):
+        await storePack(client: client, held: pack?.han)
+    }
+
+    private func refetchPackWithoutHan() async {
+        guard let client = await preparedClient() else { return }
+        await storePack(client: client, held: nil)
+    }
+
+    private func storePack(client: ZumenClient, held: String?) async {
+        switch await client.packBody(site: site, held: held, includeSurveyor: includeSurveyor) {
+        case let .success(found):
+            let fresh = found.0
             if fresh.kawariNashi { break }
             pack = fresh
-            if let field, let project = field.drawing.project,
-               let data = try? JSONSerialization.data(withJSONObject: [
-                "katachi": fresh.katachi, "genba": fresh.genba, "han": fresh.han,
-                "zumen": fresh.zumen.map { place -> [String: Any] in
-                    ["ichi": place.ichi, "zumen": place.zumen, "na": place.na, "ban": place.ban, "kei": place.kei]
-                },
-               ]) {
-                try? ZumenAlignStore.savePack(data, projectName: project.name, at: field.drawing.projectsRoot)
+            if let field, let project = field.drawing.project {
+                try? ZumenAlignStore.savePack(found.1, projectName: project.name, at: field.drawing.projectsRoot)
             }
             for place in fresh.zumen {
                 if case let .success(found) = await client.lines(site: site, ichi: place.ichi, layers: [], includeSurveyor: includeSurveyor),
@@ -594,8 +678,9 @@ final class ZumenAlignSession: ObservableObject {
     }
 
     private func loadCheck() async {
-        let ichi = current?.ichi ?? pack?.zumen.first?.ichi
+        let ichi = subject?.ichi ?? current?.ichi ?? pack?.zumen.first?.ichi
         guard let ichi else { return }
+        await ensureSubject(ichi: ichi)
         if ZumenLaunch.mock {
             check = ZumenAlignParse.checkReply(ZumenMockHTTP.checkBody)?.0
             aims = check?.sokuru ?? []
@@ -623,11 +708,11 @@ final class ZumenAlignSession: ObservableObject {
 
     private func loadFieldPlan() async {
         await loadCheck()
-        if let ichi = current?.ichi ?? pack?.zumen.first?.ichi {
+        fieldPairs = subject.map { fieldPairsByIchi[$0.ichi] ?? [] } ?? []
+        selectNextAim()
+        if let ichi = subject?.ichi ?? current?.ichi {
             if ZumenLaunch.mock {
-                let found = ZumenAlignParse.lines(ZumenMockHTTP.zuBody)
-                lines = found
-                sheet = found.map(ZumenAlignDraw.document)
+                sheet = try? DXFParser.parse(ZumenMockHTTP.oitaDXF)
                 camera = DrawingCamera()
                 sheetRevision += 1
                 return
@@ -643,14 +728,13 @@ final class ZumenAlignSession: ObservableObject {
     }
 
     private func sendTrial() async {
-        let ichi = current?.ichi ?? pack?.zumen.first?.ichi
-        guard let ichi else { return }
+        guard let place = subject else { return }
         if ZumenLaunch.mock {
-            verdict = ZumenVerdict(hantei: "合った", bun: "測った点は図面の位置と合っています。", zureMm: [8])
+            verdict = ZumenFieldCheck.compare(place: place, kumi: fieldPairs)
             return
         }
         guard let client = await preparedClient() else { return }
-        switch await client.tried(site: site, ichi: ichi, pairs: fieldPairs, includeSurveyor: includeSurveyor) {
+        switch await client.tried(site: site, ichi: place.ichi, pairs: fieldPairs, includeSurveyor: includeSurveyor) {
         case let .success(found):
             verdict = found
         case let .failure(failure):
@@ -685,10 +769,47 @@ final class ZumenAlignSession: ObservableObject {
         insides = ["1": ZumenInside(sou: [ZumenLayer(na: "0", kazu: 4), ZumenLayer(na: "旧線", jotai: "非表示", kazu: 2)], kijunWariai: 0.8)]
     }
 
-    private func currentSample() -> (east: Double, north: Double)? {
+    private func ensureSubject(ichi: Int) async {
+        if pack?.zumen.contains(where: { $0.ichi == ichi && $0.hasTransform }) != true {
+            if ZumenLaunch.mock {
+                pack = ZumenAlignParse.pack(ZumenMockHTTP.packBody)
+            } else if let client = await preparedClient() {
+                await storePack(client: client, held: nil)
+            }
+        }
+        subject = pack?.zumen.first { $0.ichi == ichi }
+    }
+
+    private func selectNextAim() {
+        guard let place = subject else {
+            goalEast = nil
+            goalNorth = nil
+            goalName = nil
+            return
+        }
+        let done = fieldPairsByIchi[place.ichi] ?? []
+        let here = currentSample(zone: place.kei)
+        let next = aims.filter { aim in
+            done.allSatisfy { row in
+                guard row.count >= 2, let ground = place.ground(x: row[0], y: row[1]) else { return true }
+                return hypot(ground.x - aim.east, ground.y - aim.north) >= 0.01
+            }
+        }.min { left, right in
+            guard let here else { return false }
+            return hypot(left.east - here.east, left.north - here.north) < hypot(right.east - here.east, right.north - here.north)
+        }
+        goalEast = next?.east
+        goalNorth = next?.north
+        goalName = next?.ten
+        if let next {
+            spot = PlanarPoint(x: next.east, y: next.north)
+        }
+    }
+
+    private func currentSample(zone: Int? = nil) -> (east: Double, north: Double)? {
         guard let position = field?.navigationReading.position else { return nil }
         if !ZumenLaunch.mock, position.fixQuality != .rtkFix { return nil }
-        let zone = current?.kei ?? field?.drawing.zone ?? 7
+        let zone = zone ?? subject?.kei ?? current?.kei ?? field?.drawing.zone ?? 7
         guard let plane = PlaneRectangular.forward(
             latitudeDegrees: position.latitudeDegrees,
             longitudeDegrees: position.longitudeDegrees,
@@ -755,10 +876,83 @@ extension ZumenMockHTTP {
     }
 
     static var checkBody: Data {
-        Data(#"{"kakunin":{"matome":"座標データと照らしました。","terashita":[{"nani":"座標データ","kekka":"合った","oita":true,"bun":"4点のうち4点が合いました"}],"mada":["測地系は人が決めます","背景の地図","現地の点"],"sokuru":[{"ten":"T-1","X":0,"Y":0,"x":0,"y":0}],"shirase":[]},"genchi":[]}"#.utf8)
+        let ground = mockGround()
+        let json = """
+        {"kakunin":{"matome":"座標データと照らしました。","terashita":[{"nani":"座標データ","kekka":"合った","oita":true,"bun":"4点のうち4点が合いました"}],"mada":["測地系は人が決めます","背景の地図","現地の点"],"sokuru":[{"ten":"T-1","X":\(ground.north),"Y":\(ground.east),"zu":[\(ground.east),\(ground.north)]},{"ten":"T-2","X":\(ground.north),"Y":\(ground.east + 40),"zu":[\(ground.east + 40),\(ground.north)]}],"nozoku":[],"yokeru":[],"shirase":[]},"genchi":[]}
+        """
+        return Data(json.utf8)
     }
 
     static var packBody: Data {
-        Data(#"{"katachi":1,"genba":"g","han":"1","zumen":[{"ichi":7,"zumen":1,"na":"試験図面.dxf","ban":1,"waku":"全体","kei":7}]}"#.utf8)
+        Data(#"{"katachi":1,"genba":"g","han":"1","zumen":[{"ichi":7,"zumen":1,"na":"試験図面.dxf","ban":1,"waku":"全体","kei":7,"a":[1,0],"b":[0,0],"uragaeshi":false,"hani":[]}]}"#.utf8)
+    }
+
+    static var oitaDXF: Data {
+        let ground = mockGround()
+        let east = ground.east
+        let north = ground.north
+        let body = """
+        0
+        SECTION
+        2
+        ENTITIES
+        0
+        LINE
+        8
+        0
+        10
+        \(east)
+        20
+        \(north)
+        11
+        \(east + 40)
+        21
+        \(north)
+        0
+        LINE
+        8
+        0
+        10
+        \(east + 40)
+        20
+        \(north)
+        11
+        \(east + 40)
+        21
+        \(north + 20)
+        0
+        CIRCLE
+        8
+        0
+        10
+        \(east)
+        20
+        \(north)
+        40
+        0.4
+        0
+        TEXT
+        8
+        0
+        10
+        \(east)
+        20
+        \(north)
+        40
+        1
+        1
+        T-1
+        0
+        ENDSEC
+        0
+        EOF
+
+        """
+        return Data(body.utf8)
+    }
+
+    static func mockGround() -> (east: Double, north: Double) {
+        let plane = PlaneRectangular.forward(latitudeDegrees: 35.1156, longitudeDegrees: 136.9021, zone: 7)
+        return (plane?.eastingMeters ?? 0, plane?.northingMeters ?? 0)
     }
 }

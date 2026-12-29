@@ -98,7 +98,7 @@ public struct ZumenCheck: Equatable, Sendable {
     public var sokuru: [ZumenAim]
     public var shirase: [String]
     public var nozoku: [String]
-    public var yokeru: [String]
+    public var yokeru: [[Double]]
 
     public init(
         matome: String = "",
@@ -107,7 +107,7 @@ public struct ZumenCheck: Equatable, Sendable {
         sokuru: [ZumenAim] = [],
         shirase: [String] = [],
         nozoku: [String] = [],
-        yokeru: [String] = []
+        yokeru: [[Double]] = []
     ) {
         self.matome = matome
         self.terashita = terashita
@@ -255,9 +255,9 @@ public struct ZumenVerdict: Equatable, Sendable {
     public var hantei: String
     public var bun: String
     public var zureMm: [Double]
-    public var idouM: Double?
+    public var idouM: [Double]
 
-    public init(hantei: String, bun: String, zureMm: [Double] = [], idouM: Double? = nil) {
+    public init(hantei: String, bun: String, zureMm: [Double] = [], idouM: [Double] = []) {
         self.hantei = hantei
         self.bun = bun
         self.zureMm = zureMm
@@ -273,18 +273,57 @@ public struct ZumenPlace: Equatable, Sendable, Identifiable {
     public var ban: Int
     public var waku: String?
     public var kei: Int
+    public var a: [Double]
+    public var b: [Double]
+    public var uragaeshi: Bool
     public var hani: [[Double]]
     public var atarashiiBanAri: Bool
 
-    public init(ichi: Int, zumen: Int, na: String, ban: Int = 1, waku: String? = nil, kei: Int = 0, hani: [[Double]] = [], atarashiiBanAri: Bool = false) {
+    public init(
+        ichi: Int,
+        zumen: Int,
+        na: String,
+        ban: Int = 1,
+        waku: String? = nil,
+        kei: Int = 0,
+        a: [Double] = [],
+        b: [Double] = [],
+        uragaeshi: Bool = false,
+        hani: [[Double]] = [],
+        atarashiiBanAri: Bool = false
+    ) {
         self.ichi = ichi
         self.zumen = zumen
         self.na = na
         self.ban = ban
         self.waku = waku
         self.kei = kei
+        self.a = a
+        self.b = b
+        self.uragaeshi = uragaeshi
         self.hani = hani
         self.atarashiiBanAri = atarashiiBanAri
+    }
+
+    public var hasTransform: Bool {
+        a.count >= 2 && b.count >= 2 && (a[0] * a[0] + a[1] * a[1]) > 0
+    }
+
+    /// 地上(東+北i) = a×(x+yi)+b。uragaeshi なら y の符号を先に変える。
+    public func ground(x: Double, y: Double) -> PlanarPoint? {
+        guard hasTransform else { return nil }
+        let v = uragaeshi ? -y : y
+        return PlanarPoint(x: a[0] * x - a[1] * v + b[0], y: a[0] * v + a[1] * x + b[1])
+    }
+
+    /// ground の逆。地上の点が図面のどこか。
+    public func drawing(east: Double, north: Double) -> PlanarPoint? {
+        guard hasTransform else { return nil }
+        let size = a[0] * a[0] + a[1] * a[1]
+        let x = east - b[0]
+        let y = north - b[1]
+        let v = (a[0] * y - a[1] * x) / size
+        return PlanarPoint(x: (a[0] * x + a[1] * y) / size, y: uragaeshi ? -v : v)
     }
 }
 
@@ -500,7 +539,7 @@ public enum ZumenAlignParse {
             sokuru: aims(row["sokuru"]),
             shirase: ZumenReply.stringList(row["shirase"]),
             nozoku: ZumenReply.stringList(row["nozoku"]),
-            yokeru: ZumenReply.stringList(row["yokeru"])
+            yokeru: ZumenJSON.rows(row["yokeru"])
         )
     }
 
@@ -511,15 +550,16 @@ public enum ZumenAlignParse {
     public static func aims(_ raw: Any?) -> [ZumenAim] {
         (raw as? [Any] ?? []).compactMap { item in
             guard let row = item as? [String: Any] else { return nil }
-            // サーバーの測る点は X が北、Y が東。図面の座標は別欄のときだけ使う。
+            // サーバーの測る点は X が北、Y が東。図面の座標は zu: [x, y]。
             let north = ZumenJSON.double(row["X"]) ?? 0
             let east = ZumenJSON.double(row["Y"]) ?? 0
+            let zu = ZumenJSON.doubles(row["zu"])
             return ZumenAim(
                 ten: ZumenJSON.string(row["ten"]),
                 north: north,
                 east: east,
-                drawingX: ZumenJSON.double(row["図面x"]) ?? ZumenJSON.double(row["x"]),
-                drawingY: ZumenJSON.double(row["図面y"]) ?? ZumenJSON.double(row["y"])
+                drawingX: zu.count >= 2 ? zu[0] : nil,
+                drawingY: zu.count >= 2 ? zu[1] : nil
             )
         }
     }
@@ -535,7 +575,7 @@ public enum ZumenAlignParse {
             hantei: ZumenJSON.string(row["hantei"]) ?? "",
             bun: bun,
             zureMm: ZumenJSON.doubles(row["zure_mm"]),
-            idouM: ZumenJSON.double(row["idou_m"])
+            idouM: ZumenJSON.doubles(row["idou_m"])
         )
     }
 
@@ -553,6 +593,9 @@ public enum ZumenAlignParse {
                 ban: ZumenJSON.int(row["ban"]) ?? 1,
                 waku: ZumenJSON.string(row["waku"]),
                 kei: ZumenJSON.int(row["kei"]) ?? 0,
+                a: ZumenJSON.doubles(row["a"]),
+                b: ZumenJSON.doubles(row["b"]),
+                uragaeshi: ZumenJSON.bool(row["uragaeshi"]),
                 hani: ZumenJSON.rows(row["hani"]),
                 atarashiiBanAri: ZumenJSON.bool(row["atarashii_ban_ari"])
             )
@@ -792,5 +835,77 @@ public enum ZumenAlignStore {
         return pack.zumen.flatMap { place in
             loadLines(ichi: place.ichi, projectName: projectName, at: root).map(ZumenAlignDraw.mapPaths) ?? []
         }
+    }
+}
+
+/// 図面のタップを、点・線の端・交点・円の中心へ寄せる。線の上だけでは測らない。
+public enum ZumenAlignSnap {
+    public static let miss = "点・線の端・交点・円の中心を押してください"
+
+    public static func hit(in document: DrawingDocument, at point: PlanarPoint, tolerance: Double) -> PlanarPoint? {
+        let named = document.entities.compactMap { entity -> PlanarPoint? in
+            if case let .point(vertex) = entity.primitive { return vertex }
+            return nil
+        }.min { $0.distance(to: point) < $1.distance(to: point) }
+        if let named, named.distance(to: point) <= tolerance { return named }
+        if let center = circleCenter(in: document, at: point, tolerance: tolerance) { return center }
+        guard let snap = DrawingSnap.nearest(in: document, to: point, tolerance: tolerance), snap.kind != .onLine else { return nil }
+        return snap.point
+    }
+
+    private static func circleCenter(in document: DrawingDocument, at point: PlanarPoint, tolerance: Double) -> PlanarPoint? {
+        document.entities.compactMap { entity -> PlanarPoint? in
+            if case let .circle(center, _) = entity.primitive { return center }
+            return nil
+        }
+        .filter { $0.distance(to: point) <= tolerance }
+        .min { $0.distance(to: point) < $1.distance(to: point) }
+    }
+}
+
+/// 現地で測った組 [図面x, 図面y, 東, 北] と、置いた位置の比べ。位置は変えない。
+public enum ZumenFieldCheck {
+    public static let allowance = 0.05
+
+    public static func pair(place: ZumenPlace, east: Double, north: Double, measuredEast: Double, measuredNorth: Double) -> [Double]? {
+        guard let drawing = place.drawing(east: east, north: north) else { return nil }
+        return [drawing.x, drawing.y, measuredEast, measuredNorth]
+    }
+
+    public static func compare(place: ZumenPlace, kumi: [[Double]]) -> ZumenVerdict? {
+        guard !kumi.isEmpty, kumi.allSatisfy({ $0.count >= 4 }) else { return nil }
+        let placed = kumi.compactMap { place.ground(x: $0[0], y: $0[1]) }
+        guard placed.count == kumi.count else { return nil }
+        let delta = zip(kumi, placed).map { measured, ground in
+            (east: measured[2] - ground.x, north: measured[3] - ground.y)
+        }
+        let gaps = delta.map { hypot($0.east, $0.north) }
+        let east = delta.map(\.east).reduce(0, +) / Double(delta.count)
+        let north = delta.map(\.north).reduce(0, +) / Double(delta.count)
+        let shift = hypot(east, north)
+        let spread = delta.map { hypot($0.east - east, $0.north - north) }.max() ?? 0
+        let count = kumi.count
+        let worst = gaps.max() ?? 0
+        let verdict: String
+        let text: String
+        if worst <= allowance {
+            verdict = "合った"
+            text = "\(count)点とも\(Int((100 * allowance).rounded()))cm以内で合いました" + (count == 1 ? "。1点では向きを確かめられません。離れたもう1点も測ってください" : "")
+        } else if count >= 2, spread <= allowance {
+            verdict = "合わない"
+            text = String(format: "全部の点が同じ向きに%.2fmずれています。基準局の座標か、図面の座標の年の違いの疑いがあります。別の基準点で受信機を確かめてください", shift)
+        } else if count == 1 {
+            verdict = "合わない"
+            text = String(format: "%.2fmずれています。点の取り違えか、位置の違いかは1点では分かりません。離れたもう1点を測ってください", shift)
+        } else {
+            verdict = "合わない"
+            text = String(format: "点ごとにずれが違います(最大%.2fm)。点の取り違えか、図面と現地の違いか、図面の向きの違いがあります", worst)
+        }
+        return ZumenVerdict(
+            hantei: verdict,
+            bun: text,
+            zureMm: gaps.map { ($0 * 1000 * 10).rounded() / 10 },
+            idouM: [east, north].map { ($0 * 10000).rounded() / 10000 }
+        )
     }
 }
