@@ -45,10 +45,12 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         private var tileOverlay: MKTileOverlay?
         private var marks: [String: TowerAnnotation] = [:]
         private var sketchOverlays: [MKOverlay] = []
-        private var edgeMarks: [TowerAnnotation] = []
+        private var edgeMarks: [String: TowerAnnotation] = [:]
+        private var sketchSignature = ""
         private var fittedToken = -1
         private var tileFailures = 0
         private var drawing = false
+        private var symbolMode = false
         private var tileStyle: BaseMapStyle = .gsiPhoto
 
         init(onSelect: @escaping (String) -> Void, onMapTap: ((Double, Double) -> Void)?) {
@@ -65,7 +67,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended, let map = gesture.view as? MKMapView else { return }
             let point = gesture.location(in: map)
-            if drawing {
+            if drawing || symbolMode {
                 var bestID: String?
                 var bestDistance = CGFloat.greatestFiniteMagnitude
                 for annotation in map.annotations {
@@ -125,11 +127,13 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 map.removeOverlay(overlay)
                 map.addOverlay(overlay, level: .aboveLabels)
             }
+            sketchSignature = ""
         }
 
         func sync(map: MKMapView, store: AdvanceStore, insets: CommandPlotInsets, fitToken: Int, style: BaseMapStyle) {
             if style != tileStyle { replaceTiles(on: map, style: style) }
             drawing = store.sketches.isDrawing
+            symbolMode = store.sketches.tool == .symbol
             var next: [String: TowerAnnotation] = [:]
             let crs = store.board?.crs ?? store.commander.crs
             for mark in store.planMarks {
@@ -172,6 +176,10 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             for annotation in marks.values {
                 annotation.boundView?.isEnabled = !drawing || annotation.kind == .point
             }
+            for annotation in edgeMarks.values {
+                annotation.boundView?.isEnabled = false
+                annotation.boundView?.isUserInteractionEnabled = false
+            }
             if fitToken != fittedToken, !next.isEmpty {
                 fittedToken = fitToken
                 fit(map: map, annotations: Array(next.values), insets: insets)
@@ -180,43 +188,66 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         }
 
         private func syncSketches(map: MKMapView, store: AdvanceStore, crs: String?) {
-            for overlay in sketchOverlays { map.removeOverlay(overlay) }
-            sketchOverlays = []
-            for mark in edgeMarks { map.removeAnnotation(mark) }
-            edgeMarks = []
             var paths = store.sketchLines + store.sketchAreas
             if let draft = store.sketchDraft { paths.append(draft) }
-            var edgeIndex = 0
+            let signature = paths.map { path in
+                let vertices = path.vertices.map { "\($0.id):\($0.northing):\($0.easting)" }.joined(separator: ",")
+                return "\(path.id.uuidString)|\(path.colorCode)|\(path.lineStyleCode)|\(path.closed)|\(vertices)"
+            }.joined(separator: ";")
+            let rebuild = signature != sketchSignature
+            if rebuild {
+                for overlay in sketchOverlays { map.removeOverlay(overlay) }
+                sketchOverlays = []
+                sketchSignature = signature
+            }
+            var nextEdges: [String: TowerAnnotation] = [:]
             for path in paths {
                 let coords = path.vertices.compactMap { vertex -> CLLocationCoordinate2D? in
                     guard let geo = SitePlane.inverse(northing: vertex.northing, easting: vertex.easting, crs: crs) else { return nil }
                     return CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude)
                 }
                 guard coords.count >= 2 else { continue }
-                var lineCoords = coords
-                if path.closed, let first = coords.first { lineCoords.append(first) }
-                let line = TowerSketchPolyline(coordinates: lineCoords, count: lineCoords.count)
-                line.colorCode = path.colorCode
-                line.lineStyleCode = path.lineStyleCode
-                map.addOverlay(line, level: .aboveLabels)
-                sketchOverlays.append(line)
+                if rebuild {
+                    var lineCoords = coords
+                    if path.closed, let first = coords.first { lineCoords.append(first) }
+                    let line = TowerSketchPolyline(coordinates: lineCoords, count: lineCoords.count)
+                    line.colorCode = path.colorCode
+                    line.lineStyleCode = path.lineStyleCode
+                    map.addOverlay(line, level: .aboveLabels)
+                    sketchOverlays.append(line)
+                }
                 let skip = path.edges.count > 8
                 for (offset, edge) in path.edges.enumerated() {
                     if skip && offset % 2 == 1 { continue }
                     guard let geo = SitePlane.inverse(northing: edge.midNorthing, easting: edge.midEasting, crs: crs) else { continue }
                     let label = "\(TowerSketchGeometry.edgeLengthText(edge.lengthMeters)) m"
-                    let annotation = TowerAnnotation(
-                        id: "sketch-edge-\(edgeIndex)",
-                        coordinate: CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude),
-                        title: label,
-                        kind: .edge,
-                        heading: 0
-                    )
-                    edgeIndex += 1
-                    map.addAnnotation(annotation)
-                    edgeMarks.append(annotation)
+                    let id = "sketch-edge-\(path.id.uuidString)-\(offset)"
+                    let coordinate = CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude)
+                    if let existing = edgeMarks[id] {
+                        existing.coordinate = coordinate
+                        existing.title = label
+                        existing.boundView?.apply(existing)
+                        existing.boundView?.isHidden = false
+                        existing.boundView?.alpha = 1
+                        nextEdges[id] = existing
+                    } else {
+                        let annotation = TowerAnnotation(
+                            id: id,
+                            coordinate: coordinate,
+                            title: label,
+                            kind: .edge,
+                            heading: 0
+                        )
+                        map.addAnnotation(annotation)
+                        nextEdges[id] = annotation
+                    }
                 }
             }
+            let stale = Set(edgeMarks.keys).subtracting(nextEdges.keys)
+            for id in stale {
+                if let annotation = edgeMarks[id] { map.removeAnnotation(annotation) }
+            }
+            edgeMarks = nextEdges
         }
 
         private func upsert(id: String, coordinate: (latitude: Double, longitude: Double), title: String, kind: TowerAnnotation.Kind, heading: Double = 0, symbolCode: String? = nil, done: Bool = false, colorIndex: Int? = nil) -> TowerAnnotation {
@@ -272,7 +303,15 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 ?? TowerAnnotationView(annotation: mark, reuseIdentifier: "tower-mark")
             view.annotation = mark
             view.apply(mark)
-            view.isEnabled = !drawing || mark.kind == .point
+            if mark.kind == .edge {
+                view.isEnabled = false
+                view.isUserInteractionEnabled = false
+                view.isAccessibilityElement = false
+            } else {
+                view.isEnabled = !drawing || mark.kind == .point
+                view.isUserInteractionEnabled = true
+                view.isAccessibilityElement = true
+            }
             switch mark.kind {
             case .point, .rover, .edge: view.displayPriority = .required
             case .control: view.displayPriority = .defaultHigh
@@ -389,6 +428,11 @@ final class TowerAnnotationView: MKAnnotationView {
         accessibilityLabel = mark.title
         isAccessibilityElement = true
         if mark.kind == .edge {
+            isHidden = false
+            alpha = 1
+            isEnabled = false
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
             glyph.isHidden = true
             arrow.isHidden = true
             label.font = .systemFont(ofSize: 11, weight: .bold)

@@ -80,6 +80,7 @@ public struct MarksPreviewCanvas: View {
             }
             if store.sketches.tool == .symbol {
                 store.sketches.chooseSymbolPoint(name)
+                return
             }
             store.selectPoint(name)
         } else if id.hasPrefix("rover-mark-") {
