@@ -29,6 +29,7 @@ final class ZumenAlignUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(align.waitForExistence(timeout: 8), "図面・座標の位置合わせが無い")
+        scrollUntilHittable(align)
         shotBoth("zumen-align-ledger")
         app.buttons["zumen-align"].tap()
         pickPlace()
@@ -64,6 +65,7 @@ final class ZumenAlignUITests: XCTestCase {
         let open = app.buttons["kui-open"]
         if !open.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(open.waitForExistence(timeout: 8), "杭に合わせるが無い")
+        scrollUntilHittable(open)
         open.tap()
         if app.buttons["kui-file-杭図面.dxf"].waitForExistence(timeout: 3) {
             app.buttons["kui-file-杭図面.dxf"].tap()
@@ -109,6 +111,8 @@ final class ZumenAlignUITests: XCTestCase {
             "-skipStatureAsk",
             "-zumenSendFixture",
             "-zumenSendMock",
+            "-uitestLatitude", "35.1156",
+            "-uitestLongitude", "136.9021",
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ] + extra
@@ -164,6 +168,7 @@ final class ZumenAlignUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["zumen-goal"].waitForExistence(timeout: 8), "現地で確かめるが無い")
         shotBoth("zumen-align-field")
         if app.buttons["zumen-field-pick-T-1"].waitForExistence(timeout: 3) {
+            scrollUntilHittable(app.buttons["zumen-field-pick-T-1"])
             app.buttons["zumen-field-pick-T-1"].tap()
         }
         app.buttons["zumen-try"].tap()
@@ -179,6 +184,7 @@ final class ZumenAlignUITests: XCTestCase {
         for name in ["T-1", "T-2", "T-3"] {
             let pick = app.buttons["zumen-pick-\(name)"]
             XCTAssertTrue(pick.waitForExistence(timeout: 5), "\(name) が無い")
+            scrollUntilHittable(pick)
             pick.tap()
             XCTAssertTrue(app.buttons["zumen-take"].waitForExistence(timeout: 3))
             app.buttons["zumen-take"].tap()
@@ -210,6 +216,14 @@ final class ZumenAlignUITests: XCTestCase {
         XCTAssertTrue(ledger.waitForExistence(timeout: 5), "データ管理が無い")
         ledger.tap()
         XCTAssertTrue(app.scrollViews["screen-ledger"].waitForExistence(timeout: 5), "データ管理が開かない")
+    }
+
+    private func scrollUntilHittable(_ element: XCUIElement) {
+        var tries = 0
+        while element.exists && !element.isHittable && tries < 6 {
+            app.swipeUp()
+            tries += 1
+        }
     }
 
     private func shotBoth(_ stem: String) {

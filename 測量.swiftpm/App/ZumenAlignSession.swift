@@ -612,7 +612,9 @@ final class ZumenAlignSession: ObservableObject {
         await loadCheck()
         if let ichi = current?.ichi ?? pack?.zumen.first?.ichi {
             if ZumenLaunch.mock {
-                sheet = ZumenAlignDraw.document(ZumenAlignParse.lines(ZumenMockHTTP.zuBody)!)
+                let found = ZumenAlignParse.lines(ZumenMockHTTP.zuBody)
+                lines = found
+                sheet = found.map(ZumenAlignDraw.document)
                 return
             }
             guard let client = await preparedClient() else { return }

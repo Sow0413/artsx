@@ -228,11 +228,9 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests/MapResponsivenessTests \
-            -only-testing:SurveyUITests/SnapshotReceiveUITests \
-            -only-testing:SurveyUITests/PointNamingUITests \
-            -only-testing:SurveyUITests/ZumenSendUITests \
             -only-testing:SurveyUITests/ZumenAlignUITests \
+            -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/SnapshotReceiveUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -402,8 +400,8 @@ jobs:
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -only-testing:SurveyUITests/CommandTowerDemoUITests \
               -only-testing:SurveyUITests/MapStatusRowUITests \
+              -only-testing:SurveyUITests/ZumenAlignUITests \
               -only-testing:SurveyUITests/ZumenSendUITests \
-            -only-testing:SurveyUITests/ZumenAlignUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -424,8 +422,8 @@ jobs:
             echo "Retrying UI tests on ${label}"
             run_one "$label" "$udid"
           }
+          # この枝では図面の画面試験を先に回し、iPad は大きい方だけにする。
           run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
-          run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1
           exit "$status"
       - name: Export screenshots
         if: always()

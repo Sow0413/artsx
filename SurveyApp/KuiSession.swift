@@ -29,7 +29,7 @@ final class KuiSession: ObservableObject {
             files = []
             return
         }
-        if ZumenLaunch.fixture || ZumenLaunch.arguments.contains("-kuiFixture") {
+        if ZumenLaunch.arguments.contains("-kuiFixture") {
             seed(field: field, project: project)
         }
         files = ZumenSiteFiles.collect(projectName: project.name, at: field.drawing.projectsRoot).filter {
