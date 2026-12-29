@@ -51,12 +51,13 @@ struct AppShell: View {
     @State private var showsPaywall = false
     @State private var checkingAccess = false
     @State private var incomingSnapshotURL: URL?
+    @State private var showsLoginPreview = false
 
     var body: some View {
         Group {
             #if canImport(ArtsAdvanceUI)
             if showsCommandTower {
-                CommandTowerHost {
+                CommandTowerHost(account: account.account) {
                     showsCommandTower = false
                 }
             } else {
@@ -69,9 +70,16 @@ struct AppShell: View {
         .sheet(isPresented: $showsPaywall) {
             PaywallView()
         }
+        .sheet(isPresented: $showsLoginPreview) {
+            ArtsQRReadSheet()
+                .environmentObject(account)
+        }
         .task {
             await billing.refreshStoreEntitlement()
             await openPreviewIfRequested()
+            if LoginApprovePreview.kind != nil {
+                showsLoginPreview = true
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -120,7 +128,7 @@ struct AppShell: View {
     private func openPreviewIfRequested() async {
         #if canImport(ArtsAdvanceUI)
         let args = ProcessInfo.processInfo.arguments
-        guard args.contains("-commandTowerPreview") || args.contains("-commandTowerDemo") else { return }
+        guard args.contains("-commandTowerPreview") || args.contains("-commandTowerDemo") || args.contains("-commandTowerConnectMock") else { return }
         await openCommandTower()
         #endif
     }
