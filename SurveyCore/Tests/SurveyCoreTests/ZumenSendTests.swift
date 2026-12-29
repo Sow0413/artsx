@@ -435,24 +435,28 @@ final class ZumenSendTests: XCTestCase {
             poleHeightApplied: true
         )
         try ProjectStore.saveCoordinates([measured], projectName: project.name, at: root)
-        let prepared = ZumenBookImport.prepare(entries: entries, existingNames: ["T2"])
-        XCTAssertEqual(prepared.added.map(\.name), ["A01,北"])
-        XCTAssertEqual(prepared.skippedNames, ["T2"])
+        let prepared = ZumenBookImport.prepare(entries: entries, existing: [measured])
+        XCTAssertEqual(prepared.added.map(\.name), ["A01,北", "T2"])
+        XCTAssertTrue(prepared.skippedNames.isEmpty)
         try ProjectStore.saveCoordinates(prepared.added, projectName: project.name, at: root)
         let book = ProjectStore.coordinateBookEntries(projectName: project.name, at: root)
-        let kept = try XCTUnwrap(book.first { $0.name == "T2" })
+        let kept = try XCTUnwrap(book.first { $0.name == "T2" && $0.source == "rtk" })
+        XCTAssertEqual(book.filter { $0.name == "T2" }.count, 2)
         XCTAssertEqual(kept.horizontalAccuracyMeters, 0.02, accuracy: 1e-9)
         XCTAssertEqual(kept.satelliteCount, 12)
         XCTAssertEqual(kept.receiverLabel, "受信機")
         XCTAssertEqual(kept.name2, "2号機")
         XCTAssertEqual(kept.poleHeightApplied, true)
         XCTAssertEqual(kept.ellipsoidalHeightMeters, 40)
+        let again = ZumenBookImport.prepare(entries: entries, existing: book)
+        XCTAssertTrue(again.added.isEmpty)
+        XCTAssertEqual(again.skippedNames, ["A01,北", "T2"])
         let directory = try ProjectStore.projectDirectory(project.name, at: root)
         let original = directory.appendingPathComponent("座標簿/点.sima")
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
     }
 
-    func testOrthometricHeightDoesNotSurviveBookSave() throws {
+    func testOrthometricHeightSurvivesBookSaveWithoutMixingEllipsoidal() throws {
         let parsed = CoordinateExchange.parse(
             data: Data("点名,北,東,標高\nT1,0,0,12.5\n".utf8),
             filename: "点.csv",
@@ -464,9 +468,20 @@ final class ZumenSendTests: XCTestCase {
         let project = try ProjectStore.create(name: "標高", at: root)
         try ProjectStore.saveCoordinates(parsed, projectName: project.name, at: root)
         let restored = ProjectStore.coordinateBookEntries(projectName: project.name, at: root)
-        XCTAssertNil(restored.first?.orthometricHeightMeters)
+        XCTAssertEqual(restored.first?.orthometricHeightMeters ?? 0, 12.5, accuracy: 1e-9)
         XCTAssertNil(restored.first?.ellipsoidalHeightMeters)
-        XCTAssertEqual(ZumenCopy.orthometricNotStored, "標高は座標簿に残りません。楕円体高だけが残ります。")
+        let returned = ZumenReturnedList(
+            name: "点.csv",
+            sha256: "aa",
+            count: 1,
+            heightKind: "標高",
+            zone: 8,
+            notes: [],
+            points: [ZumenReturnedPoint(name: "T9", northingMeters: 0, eastingMeters: 0, heightMeters: 8.25)]
+        )
+        let imported = returned.bookEntries(zone: 8)
+        XCTAssertEqual(imported.first?.orthometricHeightMeters ?? 0, 8.25, accuracy: 1e-9)
+        XCTAssertNil(imported.first?.ellipsoidalHeightMeters)
     }
 
     func testGeneratedCoordinateFileRefreshesAndLeavesUserFile() throws {

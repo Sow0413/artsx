@@ -571,7 +571,7 @@ struct SiteCalibrationPage: View {
                 ForEach($rows) { $row in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(row.point.name).font(SurveyType(16, .heavy))
+                            Text(CoordinateBookIdentity.displayLabel(row.point, among: field.basicPoints())).font(SurveyType(16, .heavy))
                             Spacer()
                             Button("外す", role: .destructive) { rows.removeAll { $0.id == row.id } }.buttonStyle(.borderless)
                         }
@@ -587,8 +587,8 @@ struct SiteCalibrationPage: View {
                     }
                 }
                 Menu("測った点を足す") {
-                    ForEach(field.basicPoints().filter { point in !rows.contains { $0.point.name == point.name } }, id: \.name) { point in
-                        Button(point.name) { rows.append(Row(point: point)) }
+                    ForEach(field.basicPoints().filter { point in !rows.contains { $0.point.id == point.id } }) { point in
+                        Button(CoordinateBookIdentity.displayLabel(point, among: field.basicPoints())) { rows.append(Row(point: point)) }
                     }
                 }
             } header: {

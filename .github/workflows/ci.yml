@@ -232,6 +232,7 @@ jobs:
             -only-testing:SurveyUITests/SnapshotReceiveUITests \
             -only-testing:SurveyUITests/PointNamingUITests \
             -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/BookIdentityUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -396,6 +397,7 @@ jobs:
               -only-testing:SurveyUITests/SnapshotShareUITests \
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -only-testing:SurveyUITests/ZumenSendUITests \
+              -only-testing:SurveyUITests/BookIdentityUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \

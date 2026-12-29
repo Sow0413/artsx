@@ -197,25 +197,28 @@ public enum ZumenBookImport {
         }
     }
 
-    /// 同じ名前の点は入れない。既存の行は変えない。
-    public static func prepare(entries: [CoordinateBookEntry], existingNames: Set<String>) -> Result {
-        var seen = Set(existingNames.map(nameKey))
+    /// 同じ名前でも座標が違えば別の記録として入れる。同じ名前で同じ座標の点は入れない。既存の行は変えない。
+    public static func prepare(entries: [CoordinateBookEntry], existing: [CoordinateBookEntry]) -> Result {
+        var kept = existing
         var added: [CoordinateBookEntry] = []
         var skipped: [String] = []
-        for entry in entries {
-            let key = nameKey(entry.name)
-            if seen.contains(key) {
+        for raw in entries {
+            var entry = CoordinateBookIdentity.ensuringRecordID(raw)
+            if CoordinateBookIdentity.containsIdentical(entry, in: kept) {
                 skipped.append(entry.name)
                 continue
             }
-            seen.insert(key)
+            if kept.contains(where: { CoordinateBookIdentity.resolvedRecordID($0) == entry.recordID }) {
+                entry.recordID = CoordinateBookIdentity.newRecordID()
+            }
+            kept.append(entry)
             added.append(entry)
         }
         return Result(added: added, skippedNames: skipped)
     }
 
     public static func nameKey(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        CoordinateBookIdentity.nameKey(name)
     }
 }
 

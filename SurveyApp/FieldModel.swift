@@ -1243,14 +1243,15 @@ final class FieldModel: ObservableObject {
             let name = inspection.snapLabel ?? "タップした点"
             targets.append(ARStakeoutTarget(name: name, eastingMeters: east, northingMeters: north))
         }
-        for entry in journal.bookEntries() {
+        let booked = journal.bookEntries()
+        for entry in booked {
             guard let plane = PlaneRectangular.forward(
                 latitudeDegrees: entry.latitudeDegrees,
                 longitudeDegrees: entry.longitudeDegrees,
                 zone: zone
             ) else { continue }
-            if targets.contains(where: { $0.name == entry.name }) { continue }
-            targets.append(ARStakeoutTarget(name: entry.name, eastingMeters: plane.eastingMeters, northingMeters: plane.northingMeters))
+            let label = CoordinateBookIdentity.displayLabel(entry, among: booked)
+            targets.append(ARStakeoutTarget(name: label, eastingMeters: plane.eastingMeters, northingMeters: plane.northingMeters))
         }
         return targets
     }
@@ -2895,27 +2896,32 @@ final class FieldModel: ObservableObject {
         return ProjectStore.coordinateBookEntries(projectName: project.name, at: drawing.projectsRoot)
     }
 
-    func renameBasicPoint(from oldName: String, to rawName: String) {
+    func renameBasicPoint(recordID: String, to rawName: String) {
         guard let project = drawing.project else {
             captureMessage = "先にプロジェクトを作ってください。"
             return
         }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, var entry = basicPoints().first(where: { $0.name == oldName }) else { return }
+        guard !name.isEmpty, var entry = basicPoints().first(where: { $0.id == recordID }) else { return }
+        let oldName = entry.name
         guard name != oldName else { return }
         entry.name = name
         do {
-            try ProjectStore.deleteCoordinate(name: oldName, projectName: project.name, at: drawing.projectsRoot)
             try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+            try? journal.upsertBook(entry)
             sequenceStore.note(project: project.name, prefix: pointPrefix, names: [oldName, name])
             try? sequenceStore.save(to: siteDirectory)
-            if basicTarget?.name == oldName { basicTarget = entry }
+            if basicTarget?.id == recordID { basicTarget = entry }
             basicRevision += 1
             reloadProjectMarks()
             captureMessage = "\(oldName) を \(name) に変えました。"
         } catch {
             captureMessage = "点の名前を変えられませんでした。"
         }
+    }
+
+    func bookDisplayLabel(_ entry: CoordinateBookEntry) -> String {
+        CoordinateBookIdentity.displayLabel(entry, among: basicPoints())
     }
 
     func aimBasic(name: String, latitude: String, longitude: String, height: String, plane: StakePlane? = nil) {
@@ -2938,7 +2944,7 @@ final class FieldModel: ObservableObject {
             poleHeightApplied: Double(height) == nil ? nil : true
         )
         stakePlane = plane
-        captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
+        captureMessage = "\(basicTarget.map(bookDisplayLabel) ?? "入力") へ測設します。"
         tab = .map
         followCad()
         refreshPrecisionGate()
@@ -2947,7 +2953,7 @@ final class FieldModel: ObservableObject {
     func aimBasic(_ entry: CoordinateBookEntry) {
         basicTarget = entry
         stakePlane = nil
-        captureMessage = "\(entry.name) へ測設します。"
+        captureMessage = "\(bookDisplayLabel(entry)) へ測設します。"
         tab = .map
         followCad()
         refreshPrecisionGate()
@@ -3448,11 +3454,12 @@ final class FieldModel: ObservableObject {
             name: point.name,
             explicitBookID: explicit
         ) ?? point
-        if target.id.hasPrefix("book-"), let entry = basicPoints().first(where: { $0.name == target.name }) {
+        if let recordID = SurveyMarkLayer.recordID(fromMarkID: target.id),
+           let entry = basicPoints().first(where: { $0.id == recordID }) {
             aimBasic(entry)
         } else {
             aimBasic(
-                name: target.name,
+                name: bookDisplayLabel(target),
                 latitude: String(target.latitudeDegrees),
                 longitude: String(target.longitudeDegrees),
                 height: ""
@@ -3496,7 +3503,7 @@ final class FieldModel: ObservableObject {
         guard zoneIsExplicit else {
             return StakeoutLines(
                 zone: "系を選んでください",
-                name: target.name,
+                name: bookDisplayLabel(target),
                 distance: "奈良の現場は第VI系です。",
                 north: "",
                 east: "",
@@ -3506,7 +3513,7 @@ final class FieldModel: ObservableObject {
         let zone = PlaneZoneLabel.button(drawing.zone)
         guard let position = navigationReading.position, position.isPlottable,
               let guide = stakeGuide(from: position, to: target) else {
-            return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: height)
+            return StakeoutLines(zone: zone, name: bookDisplayLabel(target), distance: "位置を待っています", north: "", east: "", height: height)
         }
         let close = closeReadout(for: position, guide: guide)
         let north = Self.offsetText(guide.northMeters, positive: "北", negative: "南")
@@ -3514,7 +3521,7 @@ final class FieldModel: ObservableObject {
         if close?.northUp == true { east += "　北基準" }
         return StakeoutLines(
             zone: zone,
-            name: target.name,
+            name: bookDisplayLabel(target),
             distance: Self.horizontalText(guide.distanceMeters),
             north: north,
             east: east,
@@ -4253,11 +4260,14 @@ final class FieldModel: ObservableObject {
         }
         let entries = list.bookEntries(zone: zone)
         if entries.isEmpty { return .failed(ZumenCopy.emptyReturnedList) }
-        let existing = Set(basicPoints().map(\.name))
-        let prepared = ZumenBookImport.prepare(entries: entries, existingNames: existing)
+        let existing = basicPoints()
+        let prepared = ZumenBookImport.prepare(entries: entries, existing: existing)
         do {
             if !prepared.added.isEmpty {
                 try ProjectStore.saveCoordinates(prepared.added, projectName: project.name, at: drawing.projectsRoot)
+                for entry in prepared.added {
+                    try? journal.upsertBook(entry)
+                }
             }
         } catch {
             return .failed("読み込めませんでした。")
@@ -4270,12 +4280,14 @@ final class FieldModel: ObservableObject {
         bookZoneChoices = []
         basicRevision += 1
         reloadProjectMarks()
-        var parts = ["座標簿へ \(prepared.added.count) 点入れました"]
+        var parts: [String] = []
+        if prepared.added.isEmpty {
+            parts.append(ZumenCopy.nothingAdded)
+        } else {
+            parts.append(ZumenCopy.addedPoints(prepared.added, among: existing))
+        }
         if !prepared.skippedNames.isEmpty {
             parts.append(ZumenCopy.skippedNames(prepared.skippedNames))
-        }
-        if list.heightKind == "標高", list.points.contains(where: { $0.heightMeters != nil }) {
-            parts.append(ZumenCopy.orthometricNotStored)
         }
         let note = parts.joined(separator: "。")
         bookNote = note
@@ -4490,13 +4502,18 @@ final class FieldModel: ObservableObject {
 
     private func commitPlaneBook(_ data: Data, filename: String, zone: Int, adoptZone: Bool, source: ZoneSource = .automatic) {
         guard let project = drawing.project else { return }
-        let entries = CoordinateExchange.parse(data: data, filename: filename, zone: zone)
-        guard !entries.isEmpty else {
+        let parsed = CoordinateExchange.parse(data: data, filename: filename, zone: zone)
+        guard !parsed.isEmpty else {
             noteCoordinate("0行です。")
             return
         }
+        let existing = basicPoints()
+        let prepared = ZumenBookImport.prepare(entries: parsed, existing: existing)
+        let entries = prepared.added
         do {
-            try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            if !entries.isEmpty {
+                try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            }
             try? ZumenSiteFiles.saveCoordinateOriginal(
                 data: data,
                 fileName: filename,
@@ -4515,7 +4532,14 @@ final class FieldModel: ObservableObject {
             basicRevision += 1
             showSurveyMarks(entries)
             let total = basicPoints().count
-            let note = adoptZone ? Self.readNote(count: total, zone: zone) : "\(total)点を読みました"
+            var note = adoptZone ? Self.readNote(count: total, zone: zone) : "\(total)点を読みました"
+            if entries.isEmpty {
+                note = ZumenCopy.nothingAdded
+            } else if !prepared.skippedNames.isEmpty {
+                note += "。" + ZumenCopy.addedPoints(entries, among: existing) + "。" + ZumenCopy.skippedNames(prepared.skippedNames)
+            } else if existing.contains(where: { old in entries.contains { CoordinateBookIdentity.nameKey($0.name) == CoordinateBookIdentity.nameKey(old.name) } }) {
+                note = ZumenCopy.addedPoints(entries, among: existing)
+            }
             exportMessage = note
             bookNote = note
         } catch {
@@ -4592,13 +4616,22 @@ final class FieldModel: ObservableObject {
             )
         }
         do {
-            try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            let existing = basicPoints()
+            let prepared = ZumenBookImport.prepare(entries: entries, existing: existing)
+            if !prepared.added.isEmpty {
+                try ProjectStore.saveCoordinates(prepared.added, projectName: project.name, at: drawing.projectsRoot)
+            }
             sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
             try? sequenceStore.save(to: siteDirectory)
             basicRevision += 1
-            showSurveyMarks(entries)
+            showSurveyMarks(prepared.added)
             let total = basicPoints().count
-            let note = trustedZone.map { Self.readNote(count: total, zone: $0) } ?? "\(total)点を読みました"
+            var note = trustedZone.map { Self.readNote(count: total, zone: $0) } ?? "\(total)点を読みました"
+            if prepared.added.isEmpty {
+                note = ZumenCopy.nothingAdded
+            } else if !prepared.skippedNames.isEmpty {
+                note = ZumenCopy.addedPoints(prepared.added, among: existing) + "。" + ZumenCopy.skippedNames(prepared.skippedNames)
+            }
             exportMessage = note
             bookNote = note
         } catch {
@@ -4674,6 +4707,8 @@ final class FieldModel: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-uitestScene"), args.indices.contains(index + 1) else { return }
         switch args[index + 1] {
+        case "duplicate-book":
+            seedDuplicateBook()
         case "epsg-hold":
             prepareEPSGClash(holdFirst: true)
         case "epsg-direct":
@@ -4818,6 +4853,61 @@ final class FieldModel: ObservableObject {
         reloadProjectMarks()
         reloadSiteCatalog()
         sceneFrame = (34.6004, 135.8004)
+    }
+
+    private func seedDuplicateBook() {
+        let site = "同名点"
+        if drawing.projects.first(where: { $0.name == site }) == nil {
+            drawing.createProject(named: site)
+        } else if let existing = drawing.projects.first(where: { $0.name == site }) {
+            drawing.select(existing)
+        }
+        _ = drawing.noteCommittedZone(8, source: .chosen)
+        trustedZone = 8
+        trustedZoneSource = .chosen
+        zoneIsExplicit = true
+        guard let project = drawing.project else { return }
+        let first = CoordinateBookEntry(
+            name: "T1",
+            latitudeDegrees: 35.1156,
+            longitudeDegrees: 136.9021,
+            ellipsoidalHeightMeters: 40,
+            horizontalAccuracyMeters: 0.02,
+            verticalAccuracyMeters: 0.03,
+            satelliteCount: 12,
+            fixDurationSeconds: 8,
+            recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            kind: "観測",
+            source: "観測",
+            solution: .rtkFix,
+            name2: "1号機",
+            poleHeightApplied: true,
+            recordID: "dup-t1-a"
+        )
+        let second = CoordinateBookEntry(
+            name: "T1",
+            latitudeDegrees: 35.1158,
+            longitudeDegrees: 136.9024,
+            ellipsoidalHeightMeters: nil,
+            orthometricHeightMeters: 12.5,
+            horizontalAccuracyMeters: 0,
+            verticalAccuracyMeters: nil,
+            satelliteCount: nil,
+            fixDurationSeconds: 0,
+            recordedAt: Date(timeIntervalSince1970: 1_700_086_400),
+            kind: "図面座標",
+            source: "zumen",
+            name2: "2号機",
+            recordID: "dup-t1-b"
+        )
+        try? ProjectStore.saveCoordinates([first, second], projectName: project.name, at: drawing.projectsRoot)
+        journal.bookProject = project.name
+        try? journal.upsertBook(first)
+        try? journal.upsertBook(second)
+        basicRevision += 1
+        reloadProjectMarks()
+        sceneFrame = (35.1157, 136.90225)
+        tab = .map
     }
 
     private func seedSite(

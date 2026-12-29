@@ -140,12 +140,17 @@ public enum ZumenCopy {
     public static let deviceDestination = "この端末だけに送ります。"
     public static let sendDeviceOnly = "この端末だけに送る"
     public static let sharedSiteStandalone = "司令塔の現場につながっていますが、共有の現場としては送れません。この端末だけに送る場合は、確認画面で選んでください。"
-    public static let orthometricNotStored = "標高は座標簿に残りません。楕円体高だけが残ります。"
     public static let emptyReturnedList = "返ってきた座標が0点です。取り込みません。"
     public static let countMismatch = "返ってきた点数が合いません。取り込みません。"
+    public static let nothingAdded = "新しく入れた点はありません。"
 
     public static func skippedNames(_ names: [String]) -> String {
-        "同じ名前のため入れなかった点 \(names.count)件: \(names.joined(separator: "、"))"
+        "同じ点のため入れなかった点 \(names.count)件: \(names.joined(separator: "、"))"
+    }
+
+    public static func addedPoints(_ entries: [CoordinateBookEntry], among existing: [CoordinateBookEntry]) -> String {
+        let labels = entries.map { CoordinateBookIdentity.displayLabel($0, among: existing + entries) }
+        return "座標簿へ \(entries.count) 点入れました: \(labels.joined(separator: "、"))"
     }
 
     public static func zoneMismatch(returned: Int, site: Int) -> String {

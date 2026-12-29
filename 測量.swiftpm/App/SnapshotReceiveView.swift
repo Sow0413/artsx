@@ -226,21 +226,20 @@ struct SnapshotReceiveView: View {
     }
 
     private func importPlan(_ snapshot: SurveySnapshot) {
+        let existing = field.basicPoints() + field.journal.bookEntries()
         let prepared = SnapshotBookImport.candidates(
             from: snapshot,
-            existingNames: field.journal.bookNames(),
+            existing: existing,
             recordedAt: Date()
         )
         var skipped = prepared.skippedNames
         var added = 0
         for entry in prepared.added {
-            let names = field.journal.bookNames()
-            if names.contains(entry.name) || names.contains(where: { PointName.key($0) == PointName.key(entry.name) }) {
-                skipped.append(entry.name)
-                continue
-            }
             do {
                 try field.journal.upsertBook(entry)
+                if let project = field.drawing.project {
+                    try ProjectStore.saveCoordinate(entry, projectName: project.name, at: field.drawing.projectsRoot)
+                }
                 added += 1
             } catch {
                 notice = "座標簿へ入れられませんでした"
@@ -252,10 +251,12 @@ struct SnapshotReceiveView: View {
             try? archive.markImported(record.id, added: added, skipped: skipped)
             history = archive.loadIndex()
         }
-        if skipped.isEmpty {
+        if added == 0 {
+            notice = skipped.isEmpty ? "新しく入れた点はありません" : "新しく入れた点はありません。同じ点のため入れなかった点: \(skipped.joined(separator: "、"))"
+        } else if skipped.isEmpty {
             notice = "座標簿へ \(added) 点入れました"
         } else {
-            notice = "座標簿へ \(added) 点入れました。同じ名前のため入れなかった点: \(skipped.joined(separator: "、"))"
+            notice = "座標簿へ \(added) 点入れました。同じ点のため入れなかった点: \(skipped.joined(separator: "、"))"
         }
     }
 
