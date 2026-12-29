@@ -68,8 +68,6 @@ struct PoleHeightRow: View {
     var confirmed: Bool
     var onCommit: ((Double) -> Void)?
     @State private var text = ""
-    @State private var commitTrace = ""
-    @State private var pressCommitted = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -98,23 +96,7 @@ struct PoleHeightRow: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("pole-height-apply")
-                    .accessibilityValue(text)
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !pressCommitted else { return }
-                                pressCommitted = true
-                                commit()
-                            }
-                            .onEnded { _ in pressCommitted = false }
-                    )
             }
-            Text(commitTrace)
-                .font(.system(size: 1))
-                .foregroundStyle(.clear)
-                .frame(height: 0)
-                .accessibilityIdentifier("pole-height-commit")
-                .accessibilityHidden(commitTrace.isEmpty)
         }
         .frame(minHeight: 32)
         .onAppear { syncField() }
@@ -131,17 +113,9 @@ struct PoleHeightRow: View {
     }
 
     private func commit() {
-        // 入れると Return だけ。欄に出ている文字を先に読み、焦点が外れただけでは確定しない。
-        let shown = KeyboardDismiss.poleFieldText() ?? ""
-        let raw = shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : shown
-        commitTrace = "束縛 \(text) 画面 \(shown)"
         focused = false
         KeyboardDismiss.resign()
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(normalized) else { return }
-        if confirmed, abs(meters - value) < 0.0005 { return }
+        guard let value = Double(text) else { return }
         onCommit?(value)
         text = String(format: "%.3f", value)
     }
