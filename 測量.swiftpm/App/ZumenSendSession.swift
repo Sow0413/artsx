@@ -74,6 +74,7 @@ enum ZumenLaunch {
     static var mock: Bool { uiTest || arguments.contains("-zumenSendMock") }
     static var childPreview: Bool { arguments.contains("-zumenChildPreview") }
     static var fixture: Bool { arguments.contains("-zumenSendFixture") }
+    static var sharedSitePreview: Bool { arguments.contains("-zumenSharedSitePreview") }
     static var mockSlow: Bool { arguments.contains("-zumenSendMockSlow") }
     static var mockPartial: Bool { arguments.contains("-zumenSendMockPartial") }
     static var mockOffline: Bool { arguments.contains("-zumenSendMockOffline") }
@@ -411,6 +412,9 @@ final class ZumenSendSession: ObservableObject {
         )
         // 送り終わりは一覧の取得を待たない。取得が遅くても閉じられる。
         apply(outcome)
+        if outcome.allSucceeded {
+            rememberDestination(site: site)
+        }
         if outcome.allSucceeded, !isChild, outcome.uploadedCoordinateSHA256 != nil {
             await fetchReturnedList(client: client, site: site, includeSurveyor: includeSurveyor, outcome: outcome)
         }
@@ -569,6 +573,15 @@ final class ZumenSendSession: ObservableObject {
             returnedList = nil
         }
         apply(outcome)
+        if outcome.allSucceeded {
+            let shared = businessSiteID?.hasPrefix("S-") == true && !allowDeviceOnly
+            rememberDestination(site: shared ? (businessSiteID ?? "S-preview") : (field?.drawing.project?.id ?? "local"))
+        }
+    }
+
+    private func rememberDestination(site: String) {
+        guard let field, let project = field.drawing.project else { return }
+        try? ZumenSentStore.saveDeviceOnly(!ZumenSite.isShared(site), projectName: project.name, at: field.drawing.projectsRoot)
     }
 
     private func apply(_ outcome: ZumenSendOutcome) {

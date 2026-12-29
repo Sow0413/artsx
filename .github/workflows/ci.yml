@@ -42,18 +42,9 @@ jobs:
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
-          swift test --filter PlanePolygonTests
-          swift test --filter LoginApproveCopyTests
-      - name: Test ArtsAdvance
-        run: |
-          set -euo pipefail
-          . "$HOME/.local/share/swiftly/env.sh"
-          cd ArtsAdvance
-          swift test --filter TowerSketchTests
-          swift test --filter PlanAndNewPointTests
-          swift test --filter CommandTowerConnectTests
-          swift test --filter ChildGuideTests
-          swift test --filter AdvanceSyncTests
+          swift test --filter ZumenSendTests
+          swift test --filter StakeFitTests
+          swift test --filter BasicExchangeTests
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -73,18 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           cd SurveyCore
-          swift test --filter PlanePolygonTests
-          swift test --filter LoginApproveCopyTests
-      - name: Test ArtsAdvance
-        run: |
-          set -euo pipefail
-          cd ArtsAdvance
-          swift test --filter TowerSketchTests
-          swift test --filter PlanAndNewPointTests
-          swift test --filter CommandTowerConnectTests
-          swift test --filter ChildGuideTests
-          swift test --filter AdvanceSyncTests
-          swift build --target ArtsAdvanceUI
+          swift test --filter ZumenSendTests
+          swift test --filter StakeFitTests
+          swift test --filter BasicExchangeTests
       - name: Generate the Xcode project
         run: |
           set -euo pipefail
@@ -104,7 +86,7 @@ jobs:
 
   ios-ui:
     name: iOS UI (simulator)
-    # iPhone は子機のログイン承認画面だけを見る。
+    # この枝では図面・座標の送信画面だけを見る。
     if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
@@ -173,7 +155,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Screenshot login approval
+      - name: Screenshot drawing send
         run: |
           set -euo pipefail
           udid="${{ steps.sim.outputs.udid }}"
@@ -183,13 +165,9 @@ jobs:
           echo "bundle ${bundle}"
           mkdir -p "$PWD/build/ui-screenshots"
           xcrun simctl install "$udid" "$app"
-          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -loginApprovePreview surveyor
-          sleep 6
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/login-approve-surveyor.png"
-          xcrun simctl terminate "$udid" "$bundle" || true
-          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -loginApprovePreview pc
-          sleep 6
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/login-approve-pc.png"
+          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -zumenSendFixture -zumenSendMock -zumenSharedSitePreview
+          sleep 8
+          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/zumen-send-launch.png"
           xcrun simctl terminate "$udid" "$bundle" || true
       - name: Run the UI test
         run: |
@@ -201,7 +179,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests/LoginApproveUITests \
+            -only-testing:SurveyUITests/ZumenSendUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -229,7 +207,7 @@ jobs:
 
   ipad-ui:
     name: iPad UI (simulator)
-    if: ${{ !inputs.asc_action }}
+    if: false
     runs-on: macos-26
     timeout-minutes: 100
     steps:

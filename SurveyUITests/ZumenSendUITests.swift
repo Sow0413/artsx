@@ -26,6 +26,21 @@ final class ZumenSendUITests: XCTestCase {
         app.buttons["zumen-cancel"].tap()
     }
 
+    func testSharedSiteCanChooseDeviceOnly() {
+        launchApp(extra: ["-zumenSharedSitePreview"])
+        openPreparedLedger()
+        app.buttons["zumen-send"].tap()
+        XCTAssertTrue(app.staticTexts["zumen-confirm-text"].waitForExistence(timeout: 8), "送る前の確認が無い")
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "共有の現場へ送ります。")
+        XCTAssertTrue(app.buttons["zumen-device-only"].waitForExistence(timeout: 5), "端末専用の選択が無い")
+        shotBoth("zumen-shared-destination")
+        app.buttons["zumen-device-only"].tap()
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "サーバーの、この端末専用の置き場に送ります。")
+        XCTAssertFalse(app.buttons["zumen-device-only"].exists, "選んだあとも端末専用のボタンが残っている")
+        shotBoth("zumen-device-only-destination")
+        app.buttons["zumen-cancel"].tap()
+    }
+
     func testSendingScreen() {
         launchApp(extra: ["-zumenSendMockSlow"])
         openPreparedLedger()

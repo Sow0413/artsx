@@ -274,4 +274,17 @@ public enum ZumenSentStore {
               let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names
     }
+
+    /// 最後に送った置き場。位置合わせは送信と同じ現場番号を使う。
+    public static func saveDeviceOnly(_ deviceOnly: Bool, projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        try JSONEncoder().encode(deviceOnly).write(to: url, options: .atomic)
+    }
+
+    public static func loadDeviceOnly(projectName: String, at root: URL) -> Bool {
+        guard let url = try? ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json"),
+              let data = try? Data(contentsOf: url),
+              let deviceOnly = try? JSONDecoder().decode(Bool.self, from: data) else { return false }
+        return deviceOnly
+    }
 }
