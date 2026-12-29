@@ -155,7 +155,7 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
@@ -225,7 +225,7 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${udid}" \
+            -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
             -only-testing:SurveyUITests/MapResponsivenessTests \
@@ -339,7 +339,7 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.large_id }}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.large_id }},arch=arm64" \
             -derivedDataPath "$PWD/build/ipad" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
@@ -389,7 +389,7 @@ jobs:
             if xcodebuild test \
               -project Survey.xcodeproj \
               -scheme SurveyApp \
-              -destination "platform=iOS Simulator,id=${udid}" \
+              -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
               -only-testing:SurveyUITests/CommandTowerLayoutTests \
