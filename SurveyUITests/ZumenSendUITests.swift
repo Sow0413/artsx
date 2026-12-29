@@ -53,7 +53,7 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertTrue(app.buttons["zumen-import-book"].waitForExistence(timeout: 5), "座標簿に入れるが無い")
         XCTAssertTrue(app.buttons["zumen-close"].waitForExistence(timeout: 5), "閉じるが無い")
         XCTAssertTrue(app.buttons["zumen-close"].isHittable, "閉じるが押せない")
-        XCTAssertFalse(app.buttons["図面の位置を合わせる"].exists, "位置合わせのボタンが出ている")
+        XCTAssertTrue(app.buttons["zumen-align-after-send"].waitForExistence(timeout: 5), "図面の位置を合わせるが無い")
         shotBoth("zumen-done")
         app.buttons["zumen-import-book"].tap()
         XCTAssertTrue(

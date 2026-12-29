@@ -5,6 +5,7 @@ import SurveyCore
 struct ZumenLedgerSection: View {
     @ObservedObject var field: FieldModel
     @ObservedObject var session: ZumenSendSession
+    @ObservedObject var align: ZumenAlignSession
     @EnvironmentObject private var account: ArtsAccountModel
 
     var body: some View {
@@ -35,11 +36,26 @@ struct ZumenLedgerSection: View {
                         )
                         session.begin()
                     }
+                    ZumenGuideButton(title: ZumenCopy.align, systemImage: "map", identifier: "zumen-align", prominent: false) {
+                        align.attach(
+                            field: field,
+                            account: account.account,
+                            businessSiteID: businessSiteID,
+                            commanderHint: commanderHint
+                        )
+                        align.open()
+                    }
                 }
             }
         }
         .onAppear {
             session.attach(
+                field: field,
+                account: account.account,
+                businessSiteID: businessSiteID,
+                commanderHint: commanderHint
+            )
+            align.attach(
                 field: field,
                 account: account.account,
                 businessSiteID: businessSiteID,
@@ -52,7 +68,15 @@ struct ZumenLedgerSection: View {
                 if !presented { session.close() }
             }
         )) {
-            ZumenSendSheet(session: session, field: field)
+            ZumenSendSheet(session: session, field: field, align: align)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { align.isOpen },
+            set: { presented in
+                if !presented { align.close() }
+            }
+        )) {
+            ZumenAlignCover(session: align, field: field)
         }
     }
 
@@ -130,6 +154,7 @@ struct ZumenGuideButton: View {
 struct ZumenSendSheet: View {
     @ObservedObject var session: ZumenSendSession
     @ObservedObject var field: FieldModel
+    @ObservedObject var align: ZumenAlignSession
 
     var body: some View {
         NavigationStack {
@@ -264,6 +289,14 @@ struct ZumenSendSheet: View {
             if showsImport {
                 ZumenGuideButton(title: ZumenCopy.importBook, systemImage: "tray.and.arrow.down", identifier: "zumen-import-book", prominent: true) {
                     session.importReturnedList()
+                }
+            }
+            if (session.outcome?.drawingsSent ?? 0) > 0 {
+                ZumenGuideButton(title: ZumenCopy.align, systemImage: "map", identifier: "zumen-align-after-send", prominent: true) {
+                    session.close()
+                    DispatchQueue.main.async {
+                        align.open()
+                    }
                 }
             }
             ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported || !showsImport) {

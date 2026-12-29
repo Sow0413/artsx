@@ -1,6 +1,6 @@
 import Foundation
 
-/// 図面・座標のサーバー送信（F-53）。最初の版は送るだけ。位置合わせは次の版。
+/// 図面・座標のサーバー送信（F-53）。位置合わせは F-54。
 public enum ZumenLimits {
     public static let drawingBytes = 50 * 1_024 * 1_024
     public static let coordinateBytes = 10 * 1_024 * 1_024
@@ -131,6 +131,7 @@ public enum ZumenCopy {
     public static let close = "閉じる"
     public static let retryRest = "残りを送る"
     public static let button = "サーバー送信"
+    public static let align = "図面の位置を合わせる"
     public static let importBook = "座標簿に入れる"
     public static let missingSurveyor = "司令塔の測量士の印がありません。司令塔に入り直してから送ってください。"
     public static let hashMismatch = "送った座標と、返ってきた一覧が違います。取り込みません。"

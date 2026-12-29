@@ -106,6 +106,183 @@ public final class ZumenClient: @unchecked Sendable {
         }
     }
 
+    public func towns(includeSurveyor: Bool) async -> Result<[String: [String]], ZumenFailure> {
+        switch await call(method: "GET", path: "/zumen/v1/shichouson", includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let towns = ZumenAlignParse.towns(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(towns)
+        }
+    }
+
+    public func nearTowns(latitude: Double, longitude: Double, includeSurveyor: Bool) async -> [String] {
+        switch await call(method: "GET", path: "/zumen/v1/chikai?ido=\(latitude)&keido=\(longitude)", includeSurveyor: includeSurveyor) {
+        case .failure: return []
+        case let .success(body): return ZumenAlignParse.nearTowns(body)
+        }
+    }
+
+    public func align(site: String, town: String, includeSurveyor: Bool) async -> Result<ZumenFrames, ZumenFailure> {
+        let payload = try? JSONSerialization.data(withJSONObject: ["shichouson": town])
+        switch await genba(site: site, leaf: "awaseru", method: "POST", body: payload, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let frames = ZumenAlignParse.frames(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(frames)
+        }
+    }
+
+    public func lines(site: String, ichi: Int, layers: [String], includeSurveyor: Bool) async -> Result<(ZumenLines, Data), ZumenFailure> {
+        var query = "ichi=\(ichi)"
+        if !layers.isEmpty, let encoded = layers.joined(separator: "\t").addingPercentEncoding(withAllowedCharacters: Self.queryValue) {
+            query += "&sou=\(encoded)"
+        }
+        switch await genba(site: site, leaf: "sen", method: "GET", query: query, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let lines = ZumenAlignParse.lines(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success((lines, body))
+        }
+    }
+
+    public func sheet(site: String, zumen: Int, waku: String, includeSurveyor: Bool) async -> Result<ZumenLines, ZumenFailure> {
+        let encoded = waku.addingPercentEncoding(withAllowedCharacters: Self.queryValue) ?? waku
+        switch await genba(site: site, leaf: "zu", method: "GET", query: "zumen=\(zumen)&waku=\(encoded)", includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let lines = ZumenAlignParse.lines(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(lines)
+        }
+    }
+
+    public func measured(site: String, zumen: Int, waku: String?, kei: Int, pairs: [[Double]], includeSurveyor: Bool) async -> Result<ZumenFit, ZumenFailure> {
+        var payload: [String: Any] = ["zumen": zumen, "kei": kei, "kumi": pairs]
+        if let waku { payload["waku"] = waku }
+        let body = try? JSONSerialization.data(withJSONObject: payload)
+        switch await genba(site: site, leaf: "genchi", method: "POST", body: body, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(data):
+            guard let fit = ZumenAlignParse.fit(data) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(fit)
+        }
+    }
+
+    public func confirm(site: String, ichi: Int, seen: Int?, datum: String?, layers: [String], reason: String, includeSurveyor: Bool) async -> Result<Int?, ZumenFailure> {
+        var payload: [String: Any] = ["ichi": ichi, "riyuu": reason]
+        payload["mita"] = seen ?? NSNull()
+        payload["sokuchi"] = datum ?? NSNull()
+        if !layers.isEmpty { payload["sou"] = layers }
+        let body = try? JSONSerialization.data(withJSONObject: payload)
+        switch await genba(site: site, leaf: "kakutei", method: "POST", body: body, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(data): return .success(ZumenAlignParse.confirmIma(data))
+        }
+    }
+
+    public func check(site: String, ichi: Int, includeSurveyor: Bool) async -> Result<(ZumenCheck, [ZumenVerdict]), ZumenFailure> {
+        switch await genba(site: site, leaf: "kakunin", method: "GET", query: "ichi=\(ichi)", includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let parsed = ZumenAlignParse.checkReply(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(parsed)
+        }
+    }
+
+    public func aims(site: String, ichi: Int, latitude: Double, longitude: Double, includeSurveyor: Bool) async -> [ZumenAim] {
+        switch await genba(site: site, leaf: "sokuru", method: "GET", query: "ichi=\(ichi)&ido=\(latitude)&keido=\(longitude)", includeSurveyor: includeSurveyor) {
+        case .failure: return []
+        case let .success(body): return ZumenAlignParse.aimsReply(body)
+        }
+    }
+
+    public func tried(site: String, ichi: Int, pairs: [[Double]], includeSurveyor: Bool) async -> Result<ZumenVerdict, ZumenFailure> {
+        let body = try? JSONSerialization.data(withJSONObject: ["ichi": ichi, "kumi": pairs])
+        switch await genba(site: site, leaf: "tashikameru", method: "POST", body: body, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(data):
+            guard let verdict = ZumenAlignParse.verdict(data) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(verdict)
+        }
+    }
+
+    public func pack(site: String, held: String?, includeSurveyor: Bool) async -> Result<ZumenPack, ZumenFailure> {
+        var query = ""
+        if let held, let encoded = held.addingPercentEncoding(withAllowedCharacters: Self.queryValue) {
+            query = "han=\(encoded)"
+        }
+        switch await genba(site: site, leaf: "ichi", method: "GET", query: query, includeSurveyor: includeSurveyor) {
+        case let .failure(failure): return .failure(failure)
+        case let .success(body):
+            guard let pack = ZumenAlignParse.pack(body) else {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(pack)
+        }
+    }
+
+    public func placedCopy(site: String, ichi: Int, includeSurveyor: Bool) async -> Result<Data, ZumenFailure> {
+        await genba(site: site, leaf: "oita", method: "GET", query: "ichi=\(ichi)&kouho=1", includeSurveyor: includeSurveyor, json: false)
+    }
+
+    private func genba(
+        site: String,
+        leaf: String,
+        method: String,
+        query: String = "",
+        body: Data? = nil,
+        includeSurveyor: Bool,
+        json: Bool = true
+    ) async -> Result<Data, ZumenFailure> {
+        guard let encodedSite = site.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return .failure(ZumenFailure(name: "", reason: "現場の番号がありません"))
+        }
+        var path = "/zumen/v1/genba/\(encodedSite)/\(leaf)"
+        if !query.isEmpty { path += "?\(query)" }
+        return await call(method: method, path: path, body: body, includeSurveyor: includeSurveyor, json: json)
+    }
+
+    private func call(
+        method: String,
+        path: String,
+        body: Data? = nil,
+        includeSurveyor: Bool,
+        json: Bool = true
+    ) async -> Result<Data, ZumenFailure> {
+        var headers = headers(includeSurveyor: includeSurveyor)
+        if let body {
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            headers["Content-Length"] = String(body.count)
+        }
+        do {
+            let (code, data) = try await http.exchange(method: method, url: root + path, headers: headers, body: body)
+            if let reason = ZumenReply.ayamari(code: code, body: data) {
+                return .failure(ZumenFailure(name: "", reason: reason))
+            }
+            if json, (try? JSONSerialization.jsonObject(with: data)) == nil, !data.isEmpty {
+                return .failure(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+            }
+            return .success(data)
+        } catch is CancellationError {
+            return .failure(ZumenFailure(name: "", reason: "やめました"))
+        } catch {
+            return .failure(ZumenFailure(name: "", reason: ZumenCopy.offline))
+        }
+    }
+
     private var root: String {
         base.hasSuffix("/") ? String(base.dropLast()) : base
     }
