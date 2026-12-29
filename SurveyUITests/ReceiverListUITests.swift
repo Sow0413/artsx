@@ -40,15 +40,26 @@ final class ReceiverListUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["おすすめの受信機"].waitForExistence(timeout: 5), "おすすめの欄が無い")
         XCTAssertTrue(app.buttons["receiver-pick-vidoc"].waitForExistence(timeout: 5), "おすすめに ViDoc が無い")
         XCTAssertTrue(app.buttons["receiver-pick-allynav-r10"].waitForExistence(timeout: 5), "おすすめに R10 が無い")
-        XCTAssertTrue(app.buttons["receiver-allynav-r10"].waitForExistence(timeout: 5), "つなげる機種に R10 が無い")
-        let dc03 = app.buttons["receiver-drogger-rws-dc03"]
-        XCTAssertTrue(dc03.waitForExistence(timeout: 5), "RWS.DC03 が一覧に無い")
-        XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "receivers-ipad" : "receivers-iphone")
-        app.buttons["receiver-pick-allynav-r10"].tap()
+        // おすすめの下にある「つなげる機種」は、一覧を送らないと画面に出ない。
+        let r10 = app.buttons["receiver-allynav-r10"]
+        scrollUntilFound(r10, in: app)
+        XCTAssertTrue(r10.exists, "つなげる機種に R10 が無い")
+        let dc03 = app.buttons["receiver-drogger-rws-dc03"]
+        scrollUntilFound(dc03, in: app)
+        XCTAssertTrue(dc03.exists, "RWS.DC03 が一覧に無い")
+        XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
+        scrollUntilFound(r10, in: app)
+        r10.tap()
         XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["receiver-model"].label.contains("R10"), "R10 を選べない")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-r10-ipad" : "rtk-r10-iphone")
+    }
+
+    private func scrollUntilFound(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !element.exists {
+            app.swipeUp()
+        }
     }
 
     private func allowPrompts(_ app: XCUIApplication) {
