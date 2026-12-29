@@ -33,7 +33,12 @@ public final class CommandTowerDemoSession {
             if seenObs.contains(item.candidate.obsID) { continue }
             seenObs.insert(item.candidate.obsID)
             server.markDelivered(item.candidate.obsID)
-            _ = store.review.receive(item.candidate)
+            var candidate = item.candidate
+            if let pack = store.commander.pack {
+                candidate.packVersion = pack.version
+                candidate.packSHA256 = pack.sha256
+            }
+            _ = store.review.receive(candidate)
             store.points.add(ObservedMark(
                 name: item.markName, workID: "demo", solution: item.solution,
                 northing: item.northing, easting: item.easting, recordedAt: item.recordedAt
@@ -63,7 +68,7 @@ public final class CommandTowerDemoSession {
         let root = uiTest
             ? FileManager.default.temporaryDirectory.appendingPathComponent("artsx-demo-sketches-\(UUID().uuidString)", isDirectory: true)
             : nil
-        return AdvanceStore(
+        let store = AdvanceStore(
             commander: Commander(client: client),
             surveyor: "demo-surveyor",
             plan: CommandTowerDemoSite.plan,
@@ -76,6 +81,8 @@ public final class CommandTowerDemoSession {
             sketchBucket: .demo,
             sketchRoot: root
         )
+        store.newPointObservationEnabled = true
+        return store
     }
 
     private func seedControls(_ store: AdvanceStore, now: Date) {

@@ -51,9 +51,11 @@ public struct MarksPreviewCanvas: View {
     @ViewBuilder private func mapLayer(size: CGSize, spots: [PlotSpot]) -> some View {
         #if canImport(UIKit) && canImport(MapKit)
         if mode == .map {
-            CommandTowerMapCanvas(store: store, plotInsets: plotInsets, fitToken: fitToken) { id in
+            CommandTowerMapCanvas(store: store, plotInsets: plotInsets, fitToken: fitToken, onSelect: { id in
                 selectMark(id)
-            }
+            }, onMapTap: { lat, lon in
+                store.placeProvisionalPoint(latitude: lat, longitude: lon)
+            })
             .frame(width: size.width, height: size.height)
         } else {
             backdrop(size)

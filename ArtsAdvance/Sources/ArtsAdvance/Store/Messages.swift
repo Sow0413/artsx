@@ -25,6 +25,7 @@ public extension GatewayError {
             case "rover_no_taken": return "その R番号は使われています"
             case "in_other_site": return "その端末は別の現場に参加しています"
             case "version_mismatch": return "割り振りが他で直されました。取り直してください"
+            case "crs_version_mismatch": return "座標系の版が違います。取り直してください"
             case "closed": return "この現場は閉じられています"
             case "already_in_site": return "この iPad は別の現場を開いています"
             default: return "食い違いがありました（\(why)）"
@@ -68,6 +69,10 @@ public enum AdvanceStoreError: Error, Equatable, Sendable {
     case packMismatch(String)
     case noRovers
     case nothingToSplit
+    case badNewPointUUID
+    case newPointDisabled
+    case newPointNeedsTap
+    case newPointNeedsRover
     public var message: String {
         switch self {
         case .noSite: return "現場が開かれていません"
@@ -88,6 +93,10 @@ public enum AdvanceStoreError: Error, Equatable, Sendable {
         case .packMismatch(let p): return "\(p) は今の現場パックの版で測った観測ではありません（採用できません）"
         case .noRovers: return "参加している子機がいません"
         case .nothingToSplit: return "割り振っていない残りの点がありません"
+        case .badNewPointUUID: return "座標簿の番号は現場をまたいで重ならない UUID にしてください"
+        case .newPointDisabled: return "本番では新点観測を止めています。目録の版が上がると、ほかの子機の未送信観測が採用されなくなるためです"
+        case .newPointNeedsTap: return "地図を押して、測る場所を置いてください"
+        case .newPointNeedsRover: return "測る子機を選んでください"
         }
     }
 }

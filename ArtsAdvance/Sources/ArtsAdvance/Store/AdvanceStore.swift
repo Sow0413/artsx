@@ -18,6 +18,8 @@ public enum DetailTarget: Equatable, Sendable {
     case controlPoint(String)
     /// 測量データのスナップショット（機能3）。
     case snapshot
+    /// 新点観測の操作（右の列）。
+    case newPoint
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -56,6 +58,17 @@ public final class AdvanceStore {
     public private(set) var lastSnapshotData: Data?
     public private(set) var lastSnapshotURL: URL?
     public private(set) var snapshotMessage: String?
+    /// 本番は既定で無効。デモだけ有効にする。
+    public var newPointObservationEnabled = false
+    /// 右の列で新点観測を始めたあと、地図のタップを受ける。
+    public private(set) var newPointArmed = false
+    public var newPointRover = "" { didSet { changed() } }
+    public private(set) var pendingNewPoint: PlannedPoint?
+    public private(set) var newPointMessage: String?
+    public private(set) var newPointBusy = false
+    /// 取り下げも含めて、一度使った pid・名前・uuid。
+    private var reservedPointIDs: [String] = []
+    private var loadedManifestVersion: Int?
 
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
                 plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
@@ -162,12 +175,43 @@ public final class AdvanceStore {
     // MARK: 開く・回す
     /// 既にある現場を開き直す（/v1/me の site_id）。
     public func open(siteID: String) async {
-        do { try await commander.adoptSite(siteID); site.adopted(siteID); sketches.load(siteID: siteID); boardError = nil; await assignment.load()
+<<<<<<< HEAD
+        do {
+            try await commander.adoptSite(siteID); site.adopted(siteID); sketches.load(siteID: siteID); boardError = nil
+            await refreshPlanFromManifest(force: true)
+            await assignment.load()
             _ = try? await commander.loadPack()    // 版がまだ無い現場もある（無ければ版は見ない）
             if let files = try? await commander.fetchPackFiles() { controls.loadPackFiles(files) }
         }
         catch { boardError = advanceMessage(error) }
         schedule.fetchSoon(); await tick()
+    }
+
+    /// 目録を読んで計画に入れる。目録が無い現場でも落とさない。版が同じなら読み直さない。
+    public func refreshPlanFromManifest(force: Bool = false) async {
+        do {
+            let doc = try await commander.loadManifestDocument()
+            if !force, loadedManifestVersion == doc.version { return }
+            loadedManifestVersion = doc.version
+            let crs = board?.crs ?? commander.crs ?? doc.pack.crs
+            let server = doc.pack.points.map { NewPointObservation.plannedPoint(from: $0, crs: crs) }
+            for p in server {
+                reservedPointIDs.append(p.pid)
+                reservedPointIDs.append(p.name)
+                if let u = p.bookUUID { reservedPointIDs.append(u) }
+            }
+            applyPlan(NewPointObservation.mergePlan(server: server, local: points.plan))
+            if !assignment.isDirty { await assignment.load(keepDraft: true) }
+        } catch GatewayError.notFound {
+            // 目録がまだ無い現場。今の計画のまま続ける。
+        } catch {
+            // 指紋違いなども、開いている画面は落とさない。
+        }
+    }
+
+    private func applyPlan(_ plan: [PlannedPoint]) {
+        points.setPlan(plan)
+        assignment.setPlan(plan)
     }
 
     /// 1秒ごとに呼ぶ。3秒たっていればボードを取る（取れなければ時間だけ進める）、そうでなければ灰色だけ進める。
@@ -182,6 +226,7 @@ public final class AdvanceStore {
                 let b = tracker.ingest(j, now: clock.now())
                 do { try await commander.followSiteCRS(b.crs); siteCRSError = nil } catch { siteCRSError = advanceMessage(error) }   // 次のボードでまた取りに行く
                 apply(b); boardError = nil; lastBoardOK = clock.now()
+                await refreshPlanFromManifest()
                 await refreshPointLabels()
             } catch {
                 boardError = advanceMessage(error)
@@ -202,12 +247,141 @@ public final class AdvanceStore {
     private func refreshPointLabels() async {
         guard let states = try? await commander.pointStates() else { return }
         var next: [String: MeasuredLabel] = [:]
+        var plan = points.plan
+        var planChanged = false
         for row in states.points {
-            guard let label = row.lastLabel else { continue }
-            next[row.pid] = label
-            if let name = row.name, !name.isEmpty { next[name] = label }
+            if let label = row.lastLabel {
+                next[row.pid] = label
+                if let name = row.name, !name.isEmpty { next[name] = label }
+            }
+            // 将来の last_measured が無ければ何もしない。仮の位置とのずれでは不合格にしない。
+            guard let measured = row.lastMeasured else { continue }
+            guard let index = plan.firstIndex(where: { $0.id == PointName.key(row.pid) || PointName.key($0.name) == PointName.key(row.name ?? "") }) else { continue }
+            guard plan[index].isNewPoint else { continue }
+            if let n = measured.n { plan[index].northing = n }
+            if let e = measured.e { plan[index].easting = e }
+            if let h = measured.h { plan[index].height = h }
+            if plan[index].northing == nil || plan[index].easting == nil,
+               let lat = measured.lat, let lon = measured.lon,
+               let plane = SitePlane.project(latitude: lat, longitude: lon, crs: board?.crs ?? commander.crs) {
+                plan[index].northing = plane.northing
+                plan[index].easting = plane.easting
+            }
+            plan[index].newPointPhase = "measured"
+            planChanged = true
         }
         lastLabels = next
+        if planChanged { applyPlan(plan) }
+    }
+
+    public func startNewPointObservation() {
+        guard newPointObservationEnabled else {
+            newPointMessage = AdvanceStoreError.newPointDisabled.message
+            detail = .newPoint
+            changed()
+            return
+        }
+        newPointArmed = true
+        newPointMessage = "地図の測りたい場所を押してください"
+        detail = .newPoint
+        changed()
+    }
+
+    public func cancelNewPointObservation() {
+        newPointArmed = false
+        pendingNewPoint = nil
+        newPointMessage = nil
+        detail = .reviewQueue
+        changed()
+    }
+
+    /// 地図のタップ。新点観測を右で始めたあとだけ仮の点を置く。
+    public func placeProvisionalPoint(latitude: Double, longitude: Double) {
+        guard newPointObservationEnabled, newPointArmed else { return }
+        let crs = board?.crs ?? commander.crs
+        guard let plane = SitePlane.project(latitude: latitude, longitude: longitude, crs: crs) else {
+            newPointMessage = "この現場の座標系では、押した場所を平面に置けません"
+            changed()
+            return
+        }
+        let usedPIDs = points.plan.map(\.pid) + reservedPointIDs
+        let usedNames = points.plan.map(\.name)
+        let usedUUIDs = points.plan.compactMap(\.bookUUID)
+        let identity = NewPointObservation.nextIdentity(existingPIDs: usedPIDs, existingNames: usedNames, existingUUIDs: usedUUIDs, reserved: reservedPointIDs)
+        reservedPointIDs.append(contentsOf: [identity.pid, identity.name, identity.bookUUID])
+        let point = PlannedPoint(
+            name: identity.name, northing: plane.northing, easting: plane.easting,
+            pid: identity.pid, bookUUID: identity.bookUUID, workClass: NewPointObservation.workClass,
+            provisionalNorthing: plane.northing, provisionalEasting: plane.easting,
+            newPointPhase: "provisional")
+        var plan = points.plan.filter { $0.id != point.id }
+        plan.append(point)
+        applyPlan(plan)
+        pendingNewPoint = point
+        newPointMessage = "\(point.name) を仮に置きました。子機を選んで「ここを測って」を押してください"
+        detail = .newPoint
+        changed()
+    }
+
+    /// 右の列の送信。デモは仮サーバーへ、本番の処理は目録→割り振りの順。
+    @discardableResult
+    public func sendNewPointOrder() async -> Bool {
+        guard newPointObservationEnabled else {
+            newPointMessage = AdvanceStoreError.newPointDisabled.message
+            changed()
+            return false
+        }
+        guard let pending = pendingNewPoint, let latLon = provisionalLatLon(pending) else {
+            newPointMessage = AdvanceStoreError.newPointNeedsTap.message
+            changed()
+            return false
+        }
+        let rover = PointName.key(newPointRover)
+        guard assignment.rovers.contains(rover) else {
+            newPointMessage = AdvanceStoreError.newPointNeedsRover.message
+            changed()
+            return false
+        }
+        newPointBusy = true; changed()
+        defer { newPointBusy = false; changed() }
+        do {
+            var assign: [String: [String]] = [:]
+            for (pidKey, r) in assignment.saved {
+                let pid = assignment.planPoints[pidKey]?.pid ?? pidKey
+                assign[r, default: []].append(pid)
+            }
+            let identity = NewPointObservation.Identity(pid: pending.pid, name: pending.name, bookUUID: pending.bookUUID ?? "")
+            let sent = try await NewPointObservation.publishAndAssign(
+                commander: commander, identity: identity,
+                latitude: latLon.latitude, longitude: latLon.longitude,
+                northing: pending.provisionalNorthing ?? pending.northing ?? 0,
+                easting: pending.provisionalEasting ?? pending.easting ?? 0,
+                rover: rover, currentAssign: assign)
+            if sent.identity.pid != pending.pid {
+                var plan = points.plan.filter { $0.id != pending.id }
+                var renamed = pending
+                renamed.pid = sent.identity.pid
+                renamed.name = sent.identity.name
+                renamed.bookUUID = sent.identity.bookUUID
+                plan.append(renamed)
+                applyPlan(plan)
+                pendingNewPoint = renamed
+            }
+            await refreshPlanFromManifest(force: true)
+            await assignment.load(keepDraft: true)
+            newPointArmed = false
+            newPointMessage = "\(sent.identity.name) を \(rover) へ送りました。測り終わるまで待ちます"
+            schedule.fetchSoon()
+            return true
+        } catch {
+            newPointMessage = advanceMessage(error)
+            return false
+        }
+    }
+
+    private func provisionalLatLon(_ point: PlannedPoint) -> (latitude: Double, longitude: Double)? {
+        guard let n = point.provisionalNorthing ?? point.northing, let e = point.provisionalEasting ?? point.easting else { return nil }
+        return SitePlane.inverse(northing: n, easting: e, crs: board?.crs ?? commander.crs)
     }
 
     /// 回し続ける（画面が出ている間）。Task を止めるか、現場が閉じたら終わる。
@@ -247,7 +421,7 @@ public final class AdvanceStore {
     /// 残りの点（済みでなく、まだ誰にも付いていない点）を参加中の子機へ均等に割り振る。下書きだけ変え、送るのは保存。
     @discardableResult
     public func splitRemaining() -> Int {
-        let done = Set(points.progress.rows.filter(\.isDone).map(\.point.name))
+        let done = Set(points.progress.rows.filter(\.isDone).map(\.point.id))
         do { let n = try assignment.splitEvenly(excluding: done); changed(); return n }
         catch { assignment.report(error); changed(); return 0 }
     }
