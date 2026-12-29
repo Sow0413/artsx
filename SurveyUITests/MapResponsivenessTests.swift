@@ -321,12 +321,17 @@ final class MapResponsivenessTests: XCTestCase {
     private func confirmPoleHeight(_ meters: String) {
         let field = app.textFields["pole-height-inline"]
         XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        // 同じ現場を開き直すと、入れたポール高は残る。未確定のときだけ空欄を確かめる。
+        if state.label.contains("ポール高"), state.label.contains(meters) {
+            return
+        }
         assertUnconfirmedPoleField(field)
         replace(field, with: meters)
         let apply = app.buttons["pole-height-apply"]
         XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
         apply.tap()
-        let state = app.staticTexts["pole-height-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
         XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
     }
