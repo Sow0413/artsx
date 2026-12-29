@@ -36,7 +36,7 @@ enum CommandTowerPreview {
             config: GatewayConfig(baseURL: URL(string: "https://preview.invalid")!, deviceID: "preview-pad", token: { "preview-token" }),
             session: session)
         let store = AdvanceStore(commander: Commander(client: client), surveyor: "preview-surveyor", clock: CommandTowerPreviewGateway.clock,
-                            plan: plan, observations: observations, controlPoints: controlPoints)
+                            plan: plan, observations: observations, controlPoints: controlPoints, sketchBucket: .preview)
         seedControlRecords(store)
         return store
     }

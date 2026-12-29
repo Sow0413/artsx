@@ -4,8 +4,7 @@ import Foundation
 /// 別の子機に付いている点を付けようとしたら断る。移す時は move で明示する。
 /// 保存は版つき（Commander.assign）。基準の版は「今の割り振りの読み込み（load）」と保存の成功でだけ変わる（3秒ごとのボードでは変えない）。
 /// 409 なら下書きを残したまま「他で直された」を出す（自動で取り直して送り直さない＝他の人の割り振りを消さない。箱166-1）。
-// 判断待ち: 割り振りの点を何で呼ぶか。今は点名（照合キー＝空白を除いて大文字）で送る。業務口の試験では uuid を送っている。
-//          読み込み（GET /points）の pid は、計画の点名の照合キーか name で計画に当てる。当たらない点は message に出す。
+/// 割り振りは目録の pid で送り、画面には名前を出す。pid と名前が違っても、どちらでも点を指せる。
 @MainActor
 public final class AssignmentStore {
     public let commander: Commander
@@ -29,7 +28,13 @@ public final class AssignmentStore {
     public init(commander: Commander) { self.commander = commander }
 
     public var isDirty: Bool { draft != saved }
-    public func rover(of point: String) -> String? { draft[PointName.key(point)] }
+    /// pid でも名前でも、計画の照合キーを返す。
+    public func planKey(for point: String) -> String? {
+        let k = PointName.key(point)
+        if pointNames[k] != nil { return k }
+        return planPoints.first { PointName.key($0.value.name) == k }?.key
+    }
+    public func rover(of point: String) -> String? { planKey(for: point).flatMap { draft[$0] } }
     public func points(of rover: String) -> [String] {
         let r = PointName.key(rover)
         return draft.filter { $0.value == r }.map { pointNames[$0.key] ?? $0.key }.sorted { PointName.areInIncreasingOrder($0, $1) }
@@ -51,17 +56,20 @@ public final class AssignmentStore {
     public var isBehindServer: Bool { guard let b = boardVersion else { return false }; return b > (baseVersion ?? -1) }
 
     /// 今の割り振りを読み込む（開いた時・人が「取り直す」を押した時）。下書きは読み込んだ中身で置き換える。
+    /// `keepDraft` が真で、未保存の下書きがあるときは、保存済みだけ更新して下書きは残す。
     @discardableResult
-    public func load() async -> Bool {
+    public func load(keepDraft: Bool = false) async -> Bool {
         guard !saving else { return false }
         do {
             let r = try await commander.loadAssignments()
             var m: [String: String] = [:], unknown: [String] = []
             for p in r.points {
-                let k = [p.pid, p.name].compactMap { $0 }.map(PointName.key).first { pointNames[$0] != nil }
+                let k = planKey(for: p.pid) ?? p.name.flatMap { planKey(for: $0) }
                 if let k { m[k] = PointName.key(p.rover) } else { unknown.append(p.name ?? p.pid) }
             }
-            saved = m; draft = m; needsReload = false
+            saved = m
+            if !(keepDraft && isDirty) { draft = m }
+            needsReload = false
             message = unknown.isEmpty ? nil : "計画に無い点の割り振りがあります: " + unknown.joined(separator: "、")
             changed(); return true
         } catch { message = advanceMessage(error); changed(); return false }
@@ -92,7 +100,7 @@ public final class AssignmentStore {
     public func splitEvenly(excluding done: Set<String> = []) throws -> Int {
         let roverOrder = roverList
         guard !roverOrder.isEmpty else { throw AdvanceStoreError.noRovers }
-        let doneKeys = Set(done.map(PointName.key))
+        let doneKeys = Set(done.compactMap { planKey(for: $0) ?? (pointNames[PointName.key($0)] != nil ? PointName.key($0) : nil) })
         let free = pointNames.keys.filter { draft[$0] == nil && !doneKeys.contains($0) }
         guard !free.isEmpty else { throw AdvanceStoreError.nothingToSplit }
 
@@ -135,18 +143,18 @@ public final class AssignmentStore {
         return index
     }
 
-    public func unassign(_ points: [String]) { for p in points { draft[PointName.key(p)] = nil }; changed() }
+    public func unassign(_ points: [String]) { for p in points { if let k = planKey(for: p) { draft[k] = nil } }; changed() }
     /// 画面の操作で起きた誤りを、割り振りの欄に出す。
     public func report(_ error: Error) { message = advanceMessage(error); changed() }
     public func discardDraft() { draft = saved; message = nil; changed() }
 
-    /// 送る形（R番号 → 点名の列）。1つの点が2台に入っていれば投げる（送らない）。
+    /// 送る形（R番号 → pid の列）。1つの点が2台に入っていれば投げる（送らない）。
     public func payload() throws -> [String: [String]] {
         var out: [String: [String]] = [:], seen: [String: String] = [:]
         for (k, r) in draft {
             if let other = seen[k], other != r { throw AdvanceStoreError.duplicateInPayload(pointNames[k] ?? k) }
             seen[k] = r
-            out[r, default: []].append(pointNames[k] ?? k)
+            out[r, default: []].append(planPoints[k]?.pid ?? k)
         }
         return out.mapValues { $0.sorted { PointName.areInIncreasingOrder($0, $1) } }
     }
@@ -173,7 +181,10 @@ public final class AssignmentStore {
         return r
     }
     private func checkPoints(_ points: [String]) throws -> [String] {
-        try points.map { p in let k = PointName.key(p); guard pointNames[k] != nil else { throw AdvanceStoreError.unknownPoint(p) }; return k }
+        try points.map { p in
+            guard let k = planKey(for: p) else { throw AdvanceStoreError.unknownPoint(p) }
+            return k
+        }
     }
     private func changed() { onChange?() }
 }

@@ -223,6 +223,7 @@ struct ZumenSendSheet: View {
             .foregroundStyle(SurveyColor.text)
             .navigationTitle(ZumenCopy.button)
             .navigationBarTitleDisplayMode(.inline)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zumen-send-sheet")
         }
     }

@@ -14,7 +14,7 @@ final class ZumenAlignUITests: XCTestCase {
         sendDrawings()
         XCTAssertTrue(app.buttons["zumen-align-after-send"].waitForExistence(timeout: 8), "送ったあとの位置合わせが無い")
         shotBoth("zumen-align-offer")
-        app.buttons["zumen-align-after-send"].tap()
+        tapVisible(app.buttons["zumen-align-after-send"])
         pickPlace()
         confirmPlacedSheet()
         finishCheckAndMap()
@@ -23,7 +23,7 @@ final class ZumenAlignUITests: XCTestCase {
     func testAlignReopensFromLedger() {
         launchApp()
         sendDrawings()
-        app.buttons["zumen-close"].tap()
+        tapVisible(app.buttons["zumen-close"])
         let align = app.buttons["zumen-align"]
         if !align.waitForExistence(timeout: 3) {
             app.swipeUp()
@@ -31,7 +31,7 @@ final class ZumenAlignUITests: XCTestCase {
         XCTAssertTrue(align.waitForExistence(timeout: 8), "図面・座標の位置合わせが無い")
         scrollUntilHittable(align)
         shotBoth("zumen-align-ledger")
-        app.buttons["zumen-align"].tap()
+        tapVisible(app.buttons["zumen-align"])
         pickPlace()
         XCTAssertTrue(app.buttons["zumen-use"].waitForExistence(timeout: 8), "重ねて確かめるが無い")
         shotBoth("zumen-align-confirm")
@@ -41,19 +41,19 @@ final class ZumenAlignUITests: XCTestCase {
     func testNeedPointsMeasureAndList() {
         launchApp(extra: ["-zumenAlignNeedPoints", "-zumenAlignTwoSheets"])
         sendDrawings()
-        app.buttons["zumen-align-after-send"].tap()
+        tapVisible(app.buttons["zumen-align-after-send"])
         pickPlace()
         XCTAssertTrue(app.staticTexts["zumen-group-合わせる"].waitForExistence(timeout: 8), "合わせるの一覧が無い")
         shotBoth("zumen-align-list")
-        app.buttons["zumen-frame-試験図面.dxf"].tap()
+        tapVisible(app.buttons["zumen-frame-試験図面.dxf"])
         XCTAssertTrue(app.buttons["zumen-add-points"].waitForExistence(timeout: 8), "座標データを足すが無い")
         shotBoth("zumen-align-points")
-        app.buttons["zumen-no-points"].tap()
+        tapVisible(app.buttons["zumen-no-points"])
         XCTAssertTrue(app.staticTexts["zumen-guide"].waitForExistence(timeout: 8), "現地で測る案内が無い")
         shotBoth("zumen-align-measure")
         pickThreePoints()
         XCTAssertTrue(app.buttons["zumen-fit"].waitForExistence(timeout: 5), "合わせるが無い")
-        app.buttons["zumen-fit"].tap()
+        tapVisible(app.buttons["zumen-fit"])
         XCTAssertTrue(app.buttons["zumen-use"].waitForExistence(timeout: 8), "測ったあとの重ねが無い")
         app.buttons["zumen-align-back"].tap()
     }
@@ -70,6 +70,8 @@ final class ZumenAlignUITests: XCTestCase {
         if app.buttons["kui-file-杭図面.dxf"].waitForExistence(timeout: 3) {
             app.buttons["kui-file-杭図面.dxf"].tap()
         }
+        XCTAssertTrue(app.buttons["kui-unit-m"].waitForExistence(timeout: 8), "単位の選択が無い")
+        app.buttons["kui-unit-m"].tap()
         XCTAssertTrue(app.staticTexts["kui-guide"].waitForExistence(timeout: 8), "杭合わせの案内が無い")
         shotBoth("kui-pick")
         for name in ["K1", "K2", "K3"] {
@@ -94,13 +96,13 @@ final class ZumenAlignUITests: XCTestCase {
     func testLayersScreen() {
         launchApp()
         sendDrawings()
-        app.buttons["zumen-align-after-send"].tap()
+        tapVisible(app.buttons["zumen-align-after-send"])
         pickPlace()
         XCTAssertTrue(app.buttons["zumen-layers"].waitForExistence(timeout: 8), "非表示のレイヤーが無い")
-        app.buttons["zumen-layers"].tap()
+        tapVisible(app.buttons["zumen-layers"])
         XCTAssertTrue(app.buttons["zumen-layer-旧線"].waitForExistence(timeout: 5), "隠したレイヤーが無い")
         shotBoth("zumen-align-layers")
-        app.buttons["zumen-layers-done"].tap()
+        tapVisible(app.buttons["zumen-layers-done"])
         XCTAssertTrue(app.buttons["zumen-use"].waitForExistence(timeout: 5), "レイヤーのあと重ねに戻らない")
     }
 
@@ -125,9 +127,9 @@ final class ZumenAlignUITests: XCTestCase {
         createSite("合わせ\(UUID().uuidString.prefix(6))")
         openLedger()
         XCTAssertTrue(app.buttons["zumen-send"].waitForExistence(timeout: 8), "サーバー送信が無い")
-        app.buttons["zumen-send"].tap()
+        tapVisible(app.buttons["zumen-send"])
         XCTAssertTrue(app.buttons["zumen-send-confirm"].waitForExistence(timeout: 8), "送るが無い")
-        app.buttons["zumen-send-confirm"].tap()
+        tapVisible(app.buttons["zumen-send-confirm"])
         XCTAssertTrue(app.staticTexts["zumen-done"].waitForExistence(timeout: 8), "送り終わりが無い")
     }
 
@@ -135,14 +137,14 @@ final class ZumenAlignUITests: XCTestCase {
         let near = app.buttons["zumen-near-愛知県名古屋市中区"]
         if near.waitForExistence(timeout: 6) {
             shotBoth("zumen-align-place")
-            near.tap()
+            tapVisible(near)
             return
         }
         XCTAssertTrue(app.staticTexts["zumen-align-place-ask"].waitForExistence(timeout: 6), "場所を選ぶが無い")
         shotBoth("zumen-align-place")
-        app.buttons["zumen-town-愛知県"].tap()
+        tapVisible(app.buttons["zumen-town-愛知県"])
         XCTAssertTrue(app.buttons["zumen-town-名古屋市中区"].waitForExistence(timeout: 5), "市町村が無い")
-        app.buttons["zumen-town-名古屋市中区"].tap()
+        tapVisible(app.buttons["zumen-town-名古屋市中区"])
     }
 
     private func confirmPlacedSheet() {
@@ -154,9 +156,14 @@ final class ZumenAlignUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["zumen-datum"].waitForExistence(timeout: 5), "測地系の問いが無い")
         shotBoth("zumen-align-confirm")
         XCTAssertFalse(app.buttons["zumen-use"].isEnabled, "測地系の前に使えている")
-        app.buttons["zumen-datum-世界測地系"].tap()
+        tapVisible(app.buttons["zumen-datum-世界測地系"])
         XCTAssertTrue(app.buttons["zumen-use"].waitForExistence(timeout: 5))
-        app.buttons["zumen-use"].tap()
+        let useReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true"),
+            object: app.buttons["zumen-use"]
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [useReady], timeout: 5), .completed, "測地系のあと使えない")
+        tapVisible(app.buttons["zumen-use"])
         XCTAssertTrue(app.staticTexts["zumen-align-done"].waitForExistence(timeout: 8), "覚えましたが出ない")
         shotBoth("zumen-align-done")
     }
@@ -164,18 +171,17 @@ final class ZumenAlignUITests: XCTestCase {
     private func finishCheckAndMap() {
         XCTAssertTrue(app.staticTexts["zumen-matome"].waitForExistence(timeout: 5), "確認のまとめが無い")
         shotBoth("zumen-align-check")
-        app.buttons["zumen-go-field"].tap()
+        tapVisible(app.buttons["zumen-go-field"])
         XCTAssertTrue(app.staticTexts["zumen-goal"].waitForExistence(timeout: 8), "現地で確かめるが無い")
         shotBoth("zumen-align-field")
         if app.buttons["zumen-field-pick-T-1"].waitForExistence(timeout: 3) {
-            scrollUntilHittable(app.buttons["zumen-field-pick-T-1"])
-            app.buttons["zumen-field-pick-T-1"].tap()
+            tapVisible(app.buttons["zumen-field-pick-T-1"])
         }
-        app.buttons["zumen-try"].tap()
+        tapVisible(app.buttons["zumen-try"])
         XCTAssertTrue(app.staticTexts["zumen-verdict"].waitForExistence(timeout: 5), "測った結果が無い")
-        app.buttons["zumen-align-back"].tap()
+        tapVisible(app.buttons["zumen-align-back"])
         XCTAssertTrue(app.buttons["zumen-to-map"].waitForExistence(timeout: 5), "地図へが無い")
-        app.buttons["zumen-to-map"].tap()
+        tapVisible(app.buttons["zumen-to-map"])
         XCTAssertTrue(app.staticTexts["zumen-map-overlay"].waitForExistence(timeout: 8), "地図に合わせた図面が出ない")
         shotBoth("zumen-align-map")
     }
@@ -184,10 +190,9 @@ final class ZumenAlignUITests: XCTestCase {
         for name in ["T-1", "T-2", "T-3"] {
             let pick = app.buttons["zumen-pick-\(name)"]
             XCTAssertTrue(pick.waitForExistence(timeout: 5), "\(name) が無い")
-            scrollUntilHittable(pick)
-            pick.tap()
+            tapVisible(pick)
             XCTAssertTrue(app.buttons["zumen-take"].waitForExistence(timeout: 3))
-            app.buttons["zumen-take"].tap()
+            tapVisible(app.buttons["zumen-take"])
         }
     }
 
@@ -224,6 +229,13 @@ final class ZumenAlignUITests: XCTestCase {
             app.swipeUp()
             tries += 1
         }
+    }
+
+    private func tapVisible(_ element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 5), "押す部品が無い")
+        scrollUntilHittable(element)
+        XCTAssertTrue(element.isHittable, "押す部品が見えない")
+        element.tap()
     }
 
     private func shotBoth(_ stem: String) {

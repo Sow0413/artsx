@@ -34,7 +34,19 @@ extension BoardTone {
 }
 
 enum RoverPalette {
-    static let colors: [Color] = [.blue, .orange, .purple, .pink, .teal, .brown, .indigo, .mint, .cyan, .red, .gray]
-    static func color(_ i: Int?) -> Color { i.map { colors[min($0, colors.count - 1)] } ?? .secondary }
+    static let colors: [Color] = [
+        Color(red: 0.45, green: 0.78, blue: 1),
+        Color(red: 1, green: 0.72, blue: 0.28),
+        Color(red: 0.82, green: 0.66, blue: 1),
+        Color(red: 1, green: 0.62, blue: 0.78),
+        Color(red: 0.40, green: 0.90, blue: 0.82),
+        Color(red: 0.93, green: 0.74, blue: 0.48),
+        Color(red: 0.70, green: 0.74, blue: 1),
+        Color(red: 0.62, green: 0.95, blue: 0.72),
+        Color(red: 0.45, green: 0.92, blue: 0.98),
+        Color(red: 1, green: 0.55, blue: 0.55),
+        Color(red: 0.82, green: 0.84, blue: 0.88),
+    ]
+    static func color(_ i: Int?) -> Color { i.map { colors[min($0, colors.count - 1)] } ?? CommandTowerTheme.secondary }
 }
 #endif

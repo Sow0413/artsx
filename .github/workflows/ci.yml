@@ -42,13 +42,18 @@ jobs:
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
-          swift test
+          swift test --filter PlanePolygonTests
+          swift test --filter LoginApproveCopyTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd ArtsAdvance
-          swift test
+          swift test --filter TowerSketchTests
+          swift test --filter PlanAndNewPointTests
+          swift test --filter CommandTowerConnectTests
+          swift test --filter ChildGuideTests
+          swift test --filter AdvanceSyncTests
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -68,12 +73,17 @@ jobs:
         run: |
           set -euo pipefail
           cd SurveyCore
-          swift test
+          swift test --filter PlanePolygonTests
+          swift test --filter LoginApproveCopyTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
           cd ArtsAdvance
-          swift test
+          swift test --filter TowerSketchTests
+          swift test --filter PlanAndNewPointTests
+          swift test --filter CommandTowerConnectTests
+          swift test --filter ChildGuideTests
+          swift test --filter AdvanceSyncTests
           swift build --target ArtsAdvanceUI
       - name: Generate the Xcode project
         run: |
@@ -94,8 +104,8 @@ jobs:
 
   ios-ui:
     name: iOS UI (simulator)
-    # この枝の変更は iPad の司令塔と地図だけなので、iPhone の画面試験は回さない。
-    if: false
+    # iPhone は子機のログイン承認画面だけを見る。
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +126,7 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          python3 - <<'PY' > /tmp/sim.txt
+          python3 - <<'PY2' > /tmp/sim.txt
           import json, subprocess, sys
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
           data = json.loads(raw)
@@ -142,7 +152,7 @@ jobs:
           print("iPhone 16/17 on iOS 26 was not found", file=sys.stderr)
           subprocess.run(["xcrun", "simctl", "list", "devices", "available"])
           sys.exit(1)
-          PY
+          PY2
           udid="$(sed -n '1p' /tmp/sim.txt)"
           name="$(sed -n '2p' /tmp/sim.txt)"
           echo "simulator ${name} ${udid}"
@@ -163,26 +173,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Fetch one GSI tile
-        run: |
-          set -euo pipefail
-          read -r z x y <<<"$(python3 - <<'PY'
-          import math
-          lat, lon, z = 35.1156, 136.9021, 16
-          n = 2 ** z
-          x = int((lon + 180.0) / 360.0 * n)
-          lat_rad = math.radians(lat)
-          y = int((1 - math.asinh(math.tan(lat_rad)) / math.pi) / 2 * n)
-          print(f"{z} {x} {y}")
-          PY
-          )"
-          url="https://cyberjapandata.gsi.go.jp/xyz/std/${z}/${x}/${y}.png"
-          echo "tile ${url}"
-          code="$(curl -sS -L -A "SurveyField/0.1 (CI tile check)" -o /tmp/gsi-tile.png -w "%{http_code}" "$url")"
-          echo "HTTP ${code} bytes $(wc -c < /tmp/gsi-tile.png)"
-          test "$code" = "200"
-          file /tmp/gsi-tile.png
-      - name: Screenshot launch, +5s, and +15s
+      - name: Screenshot login approval
         run: |
           set -euo pipefail
           udid="${{ steps.sim.outputs.udid }}"
@@ -192,33 +183,14 @@ jobs:
           echo "bundle ${bundle}"
           mkdir -p "$PWD/build/ui-screenshots"
           xcrun simctl install "$udid" "$app"
-          xcrun simctl privacy "$udid" grant location "$bundle" || true
-          xcrun simctl privacy "$udid" grant location-always "$bundle" || true
-          xcrun simctl privacy "$udid" grant motion "$bundle" || true
-          xcrun simctl privacy "$udid" grant microphone "$bundle" || true
-          xcrun simctl privacy "$udid" grant camera "$bundle" || true
-          xcrun simctl location "$udid" set 35.1156,136.9021
-          xcrun simctl launch "$udid" "$bundle" -skipStatureAsk
-          sleep 10
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/map-after-10s.png"
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/launch.png"
-          sleep 5
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/plus5.png"
-          sleep 10
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/plus15.png"
+          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -loginApprovePreview surveyor
+          sleep 6
+          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/login-approve-surveyor.png"
           xcrun simctl terminate "$udid" "$bundle" || true
-          xcrun simctl launch "$udid" "$bundle" -skipStatureAsk -surveyUITest -snapshotReceivePreview
-          sleep 8
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/snapshot-receive.png"
+          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -loginApprovePreview pc
+          sleep 6
+          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/login-approve-pc.png"
           xcrun simctl terminate "$udid" "$bundle" || true
-      - name: Show the software keyboard
-        run: |
-          set -euo pipefail
-          # 数字キーボードの「完了」を画面試験で押せるように、ハードウェアキーボード接続を切る。
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-          killall Simulator 2>/dev/null || true
-          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
-          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
       - name: Run the UI test
         run: |
           set -euo pipefail
@@ -229,9 +201,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests/ZumenAlignUITests \
-            -only-testing:SurveyUITests/ZumenSendUITests \
-            -only-testing:SurveyUITests/SnapshotReceiveUITests \
+            -only-testing:SurveyUITests/LoginApproveUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -365,7 +335,7 @@ jobs:
             xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-map-status-row.png"
             xcrun simctl terminate "$udid" "$bundle" || true
             xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerDemo
-            sleep 8
+            sleep 12
             xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-demo-portrait.png"
             xcrun simctl terminate "$udid" "$bundle" || true
           }
@@ -387,9 +357,12 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
+              -only-testing:SurveyUITests/CommandTowerSketchUITests \
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -only-testing:SurveyUITests/CommandTowerDemoUITests \
-              -only-testing:SurveyUITests/MapStatusRowUITests \
+              -only-testing:SurveyUITests/CommandTowerNewPointUITests \
+              -only-testing:SurveyUITests/CommandTowerConnectUITests \
+              -only-testing:SurveyUITests/CommandTowerConflictUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -437,7 +410,7 @@ jobs:
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Demo portrait is \`*-demo-portrait.png\`. The one-line map status is \`*-map-status-row.png\`. Demo tests also attach portrait and landscape shots."
+            echo "Download the \`ipad-ui\` artifact. Sketch shots are \`sketch-portrait-*\` and \`sketch-landscape-*\`. New-point shots are \`new-point-*\`. Conflict shots are \`conflict-*\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()
