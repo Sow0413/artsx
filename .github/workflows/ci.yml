@@ -233,6 +233,7 @@ jobs:
             -only-testing:SurveyUITests/SnapshotReceiveUITests \
             -only-testing:SurveyUITests/PointNamingUITests \
             -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/ZumenAlignUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -398,6 +399,7 @@ jobs:
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -only-testing:SurveyUITests/ZumenSendUITests \
               -only-testing:SurveyUITests/StakeoutCardUITests \
+              -only-testing:SurveyUITests/ZumenAlignUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -447,7 +449,7 @@ jobs:
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo "- Small: ${{ steps.sims.outputs.small_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`. Stakeout card shots are \`stakeout-card-expanded-ipad\` and \`stakeout-card-folded-ipad\`."
+            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`. Stakeout card shots are \`stakeout-card-expanded-ipad\` and \`stakeout-card-folded-ipad\`. Alignment shots are \`zumen-align-*\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()

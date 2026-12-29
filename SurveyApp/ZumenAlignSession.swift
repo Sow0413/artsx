@@ -1,0 +1,745 @@
+import Foundation
+import MapKit
+import SurveyCore
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+enum ZumenAlignLaunch {
+    static var needPoints: Bool { ZumenLaunch.arguments.contains("-zumenAlignNeedPoints") }
+    static var twoSheets: Bool { ZumenLaunch.arguments.contains("-zumenAlignTwoSheets") }
+    static var slowRead: Bool { ZumenLaunch.arguments.contains("-zumenAlignSlowRead") }
+}
+
+@MainActor
+final class ZumenAlignSession: ObservableObject {
+    enum Page: Equatable {
+        case idle
+        case place
+        case reading
+        case list
+        case points
+        case confirm
+        case layers
+        case measure
+        case check
+        case field
+        case done
+    }
+
+    @Published var page: Page = .idle
+    @Published var towns: [String: [String]] = [:]
+    @Published var nearTowns: [String] = []
+    @Published var prefecture: String?
+    @Published var townQuery = ""
+    @Published var frames: [ZumenFrame] = []
+    @Published var insides: [String: ZumenInside] = [:]
+    @Published var current: ZumenFrame?
+    @Published var lines: ZumenLines?
+    @Published var sheet: DrawingDocument?
+    @Published var message = ""
+    @Published var busy = false
+    @Published var datum: String?
+    @Published var reason = ""
+    @Published var extraLayers: Set<String> = []
+    @Published var pairs: [[Double]] = []
+    @Published var spot: PlanarPoint?
+    @Published var check: ZumenCheck?
+    @Published var aims: [ZumenAim] = []
+    @Published var verdict: ZumenVerdict?
+    @Published var fieldPairs: [[Double]] = []
+    @Published var settled = 0
+    @Published var pack: ZumenPack?
+    @Published var camera = DrawingCamera()
+
+    private weak var field: FieldModel?
+    private var account: ArtsAccount?
+    private var businessSiteID: String?
+    private var commanderHint = false
+    private var site = ""
+    private var includeSurveyor = false
+    private var draft = ZumenAlignDraft()
+    private var work: Task<Void, Never>?
+    private var confirmedOnce = false
+
+    var isOpen: Bool { page != .idle }
+
+    var title: String {
+        switch page {
+        case .idle: return ""
+        case .place: return "場所を選ぶ"
+        case .reading: return "読み取り中"
+        case .list: return "図面の一覧"
+        case .points: return "座標データを足す"
+        case .confirm: return "重ねて確かめる"
+        case .layers: return "非表示のレイヤー"
+        case .measure: return "現地で測る"
+        case .check: return "現地に入る前の確認"
+        case .field: return "現地で確かめる"
+        case .done: return "できました"
+        }
+    }
+
+    var waiting: [ZumenFrame] { ZumenAlignRoute.waiting(frames) }
+    var ready: [ZumenFrame] { ZumenAlignRoute.ready(frames) }
+    var inside: ZumenInside? { current.flatMap { insides[String($0.zumen)] } }
+    var asksDatum: Bool { datum == nil && current.map(ZumenAlignRoute.needsDatum) == true }
+    var holdReason: String? {
+        guard let current else { return "図面を選んでください" }
+        return ZumenAlignRoute.holdReason(frame: current, datum: datum, reason: reason)
+    }
+
+    func attach(field: FieldModel, account: ArtsAccount, businessSiteID: String?, commanderHint: Bool) {
+        self.field = field
+        self.account = account
+        self.businessSiteID = businessSiteID
+        self.commanderHint = commanderHint
+        reloadLocal()
+    }
+
+    func reloadLocal() {
+        guard let field, let project = field.drawing.project else { return }
+        draft = ZumenAlignStore.loadDraft(projectName: project.name, at: field.drawing.projectsRoot)
+        datum = draft.sokuchi
+        pack = ZumenAlignStore.loadPack(projectName: project.name, at: field.drawing.projectsRoot)
+        field.applyZumenOverlay(ZumenAlignStore.overlayPaths(projectName: project.name, at: field.drawing.projectsRoot))
+    }
+
+    func open() {
+        message = ""
+        reloadLocal()
+        if draft.shichouson == nil {
+            page = .place
+            loadTowns()
+        } else {
+            read()
+        }
+    }
+
+    func close() {
+        work?.cancel()
+        page = .idle
+        busy = false
+        message = ""
+        prefecture = nil
+        townQuery = ""
+    }
+
+    func back() {
+        message = ""
+        switch page {
+        case .layers:
+            page = .confirm
+            reloadLines()
+        case .measure, .points:
+            page = frames.count > 1 || waiting.count != 1 ? .list : .confirm
+            if current?.ichi == nil { page = waiting.count > 1 ? .list : .points }
+        case .field:
+            page = .check
+        case .check:
+            page = .done
+        case .confirm:
+            page = waiting.count > 1 || frames.count > 1 ? .list : .idle
+            if page == .idle { close() }
+        case .list, .reading, .place, .done:
+            close()
+        case .idle:
+            break
+        }
+    }
+
+    func choosePrefecture(_ name: String) {
+        prefecture = name
+        townQuery = ""
+    }
+
+    func chooseTown(_ town: String) {
+        draft.shichouson = town
+        saveDraft()
+        read()
+    }
+
+    func changePlace() {
+        page = .place
+        loadTowns()
+    }
+
+    func pick(_ frame: ZumenFrame) {
+        current = frame
+        reason = ""
+        extraLayers = []
+        if frame.ichi == nil {
+            page = .points
+        } else {
+            openConfirm(frame)
+        }
+    }
+
+    func wrong() {
+        page = .points
+    }
+
+    func measure() {
+        guard let current else { return }
+        page = .measure
+        sheet = nil
+        spot = nil
+        pairs = draft.hakatta[current.key] ?? []
+        camera = DrawingCamera()
+        work = Task { await loadSheet(current) }
+    }
+
+    func addMockPoints() {
+        work = Task { await sendPoints(name: "試験座標.csv", data: ZumenMockHTTP.fixtureCSV) }
+    }
+
+    func addPoints(url: URL) {
+        work = Task {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                message = "ファイルを開けませんでした。"
+                return
+            }
+            await sendPoints(name: url.lastPathComponent, data: data)
+        }
+    }
+
+    func answerDatum(_ value: String) {
+        datum = value
+        draft.sokuchi = value
+        saveDraft()
+    }
+
+    func forgetDatum() {
+        datum = nil
+        draft.sokuchi = nil
+        saveDraft()
+    }
+
+    func openLayers() {
+        page = .layers
+    }
+
+    func toggleLayer(_ name: String) {
+        if extraLayers.contains(name) { extraLayers.remove(name) } else { extraLayers.insert(name) }
+    }
+
+    func confirm(all: Bool = false) {
+        work = Task { await settle(all: all) }
+    }
+
+    func lookCheck() {
+        page = .check
+        work = Task { await loadCheck() }
+    }
+
+    func goField() {
+        page = .field
+        work = Task { await loadFieldPlan() }
+    }
+
+    func touch(_ point: PlanarPoint, tolerance: Double) {
+        spot = point
+        _ = tolerance
+    }
+
+    func takeMeasure() {
+        guard let spot else { return }
+        guard let sample = currentSample() else {
+            message = ZumenAlignCopy.needFix
+            return
+        }
+        pairs.append([spot.x, spot.y, sample.east, sample.north])
+        if let current {
+            draft.hakatta[current.key] = pairs
+            saveDraft()
+        }
+        self.spot = nil
+        message = ""
+    }
+
+    func dropPair(_ index: Int) {
+        guard pairs.indices.contains(index) else { return }
+        pairs.remove(at: index)
+        if let current {
+            draft.hakatta[current.key] = pairs
+            saveDraft()
+        }
+    }
+
+    func fitMeasured() {
+        work = Task { await sendMeasured() }
+    }
+
+    func takeFieldMeasure() {
+        guard let sample = currentSample() else {
+            message = ZumenAlignCopy.needFix
+            return
+        }
+        let drawing: (Double, Double)
+        if let aim = aims.first, let x = aim.drawingX, let y = aim.drawingY {
+            drawing = (x, y)
+        } else if let spot {
+            drawing = (spot.x, spot.y)
+        } else if let named = lines?.ten.first {
+            drawing = (named.x, named.y)
+        } else {
+            drawing = (0, 0)
+        }
+        fieldPairs.append([drawing.0, drawing.1, sample.east, sample.north])
+        work = Task { await sendTrial() }
+    }
+
+    func goMap() {
+        close()
+        field?.tab = .map
+        field?.showDrawing = true
+        reloadLocal()
+    }
+
+    private func loadTowns() {
+        work = Task {
+            if ZumenLaunch.mock {
+                towns = ["愛知県": ["名古屋市中区", "豊田市"], "沖縄県": ["那覇市"]]
+                nearTowns = ["愛知県名古屋市中区"]
+                return
+            }
+            guard let client = await preparedClient() else { return }
+            switch await client.towns(includeSurveyor: includeSurveyor) {
+            case let .success(list):
+                towns = list
+                if let position = field?.navigationReading.position {
+                    nearTowns = await client.nearTowns(
+                        latitude: position.latitudeDegrees,
+                        longitude: position.longitudeDegrees,
+                        includeSurveyor: includeSurveyor
+                    )
+                }
+            case let .failure(failure):
+                message = failure.reason
+            }
+        }
+    }
+
+    private func read() {
+        guard let town = draft.shichouson else {
+            page = .place
+            loadTowns()
+            return
+        }
+        page = .reading
+        busy = true
+        message = ""
+        work = Task {
+            if ZumenLaunch.mock {
+                if ZumenAlignLaunch.slowRead {
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                } else {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
+                applyMockFrames()
+                busy = false
+                advanceAfterRead()
+                return
+            }
+            guard let client = await preparedClient() else {
+                busy = false
+                return
+            }
+            switch await client.align(site: site, town: town, includeSurveyor: includeSurveyor) {
+            case let .success(found):
+                frames = found.waku
+                insides = found.zumen
+                busy = false
+                advanceAfterRead()
+            case let .failure(failure):
+                busy = false
+                message = failure.reason
+            }
+        }
+    }
+
+    private func advanceAfterRead() {
+        if let only = ZumenAlignRoute.afterRead(frames, fresh: true) {
+            pick(only)
+        } else {
+            page = .list
+        }
+    }
+
+    private func openConfirm(_ frame: ZumenFrame) {
+        current = frame
+        lines = nil
+        page = .confirm
+        reloadLines()
+    }
+
+    private func reloadLines() {
+        guard let ichi = current?.ichi else { return }
+        work = Task {
+            if ZumenLaunch.mock {
+                lines = ZumenAlignParse.lines(ZumenMockHTTP.senBody)
+                return
+            }
+            guard let client = await preparedClient() else { return }
+            switch await client.lines(site: site, ichi: ichi, layers: Array(extraLayers), includeSurveyor: includeSurveyor) {
+            case let .success(found):
+                lines = found.0
+            case let .failure(failure):
+                message = failure.reason
+            }
+        }
+    }
+
+    private func loadSheet(_ frame: ZumenFrame) async {
+        if ZumenLaunch.mock {
+            sheet = ZumenAlignDraw.document(ZumenAlignParse.lines(ZumenMockHTTP.zuBody)!)
+            lines = ZumenAlignParse.lines(ZumenMockHTTP.zuBody)
+            return
+        }
+        guard let client = await preparedClient(), let waku = frame.waku else { return }
+        switch await client.sheet(site: site, zumen: frame.zumen, waku: waku, includeSurveyor: includeSurveyor) {
+        case let .success(found):
+            lines = found
+            sheet = ZumenAlignDraw.document(found)
+        case let .failure(failure):
+            message = failure.reason
+        }
+    }
+
+    private func sendPoints(name: String, data: Data) async {
+        busy = true
+        message = ""
+        if ZumenLaunch.mock {
+            confirmedOnce = true
+            applyMockFrames(placed: true)
+            busy = false
+            advanceAfterRead()
+            return
+        }
+        guard let client = await preparedClient() else {
+            busy = false
+            return
+        }
+        let file = ZumenFile(name: name, kind: .coordinate, byteCount: data.count)
+        switch await client.put(site: site, file: file, data: data, includeSurveyor: includeSurveyor) {
+        case .success:
+            busy = false
+            read()
+        case let .failure(failure):
+            busy = false
+            message = failure.reason
+        }
+    }
+
+    private func sendMeasured() async {
+        guard let current else { return }
+        guard pairs.count >= 2 else { return }
+        busy = true
+        if ZumenLaunch.mock {
+            var frame = current
+            frame.ichi = 9
+            frame.ima = 9
+            frame.houhou = ZumenAlignCopy.measured
+            frame.tsukatta = pairs.count
+            frame.kiku = pairs.count >= 3 ? nil : "確かめる"
+            self.current = frame
+            frames = frames.map { $0.key == frame.key ? frame : $0 }
+            busy = false
+            openConfirm(frame)
+            return
+        }
+        guard let client = await preparedClient() else {
+            busy = false
+            return
+        }
+        let kei = current.kei ?? field?.drawing.zone ?? 7
+        switch await client.measured(site: site, zumen: current.zumen, waku: current.waku, kei: kei, pairs: pairs, includeSurveyor: includeSurveyor) {
+        case let .success(fit):
+            var frame = current
+            frame.ichi = fit.ichi
+            frame.ima = fit.ima
+            frame.houhou = ZumenAlignCopy.measured
+            frame.tsukatta = pairs.count
+            frame.chui = fit.chui
+            frame.mikomiZureM = fit.mikomiZureM
+            self.current = frame
+            busy = false
+            if pairs.count >= 2 { openConfirm(frame) }
+        case let .failure(failure):
+            busy = false
+            message = failure.reason
+        }
+    }
+
+    private func settle(all: Bool) async {
+        let targets = all ? ready : [current].compactMap { $0 }
+        if targets.isEmpty { return }
+        if all {
+            if ready.contains(where: ZumenAlignRoute.needsDatum), datum == nil { return }
+            if datum == ZumenAlignCopy.oldDatum || datum == ZumenAlignCopy.unknownDatum { return }
+        } else if holdReason != nil {
+            return
+        }
+        busy = true
+        message = ""
+        if ZumenLaunch.mock {
+            for frame in targets {
+                frames = frames.map { item in
+                    var next = item
+                    if next.key == frame.key {
+                        next.kakutei = true
+                        next.ichi = 7
+                        next.ima = 7
+                    }
+                    return next
+                }
+            }
+            settled = targets.count
+            pack = ZumenPack(han: "1", zumen: targets.map { ZumenPlace(ichi: 7, zumen: $0.zumen, na: $0.na, kei: $0.kei ?? 7) })
+            persistMockOverlay()
+            busy = false
+            page = .done
+            await loadCheck()
+            return
+        }
+        guard let client = await preparedClient() else {
+            busy = false
+            return
+        }
+        var count = 0
+        for frame in targets {
+            guard let ichi = frame.ichi else { continue }
+            switch await client.confirm(
+                site: site,
+                ichi: ichi,
+                seen: frame.ima,
+                datum: datum,
+                layers: Array(extraLayers),
+                reason: all ? "" : reason.trimmingCharacters(in: .whitespacesAndNewlines),
+                includeSurveyor: includeSurveyor
+            ) {
+            case let .success(ima):
+                count += 1
+                frames = frames.map { item in
+                    var next = item
+                    if next.key == frame.key {
+                        next.kakutei = true
+                        next.ima = ima
+                        next.ichi = ima ?? next.ichi
+                        next.kiku = nil
+                    }
+                    return next
+                }
+            case let .failure(failure):
+                busy = false
+                message = failure.reason
+                if count > 0 { await refreshPack(client: client) }
+                return
+            }
+        }
+        settled = count
+        await refreshPack(client: client)
+        busy = false
+        page = .done
+        await loadCheck()
+    }
+
+    private func refreshPack(client: ZumenClient) async {
+        switch await client.pack(site: site, held: pack?.han, includeSurveyor: includeSurveyor) {
+        case let .success(fresh):
+            if fresh.kawariNashi { break }
+            pack = fresh
+            if let field, let project = field.drawing.project,
+               let data = try? JSONSerialization.data(withJSONObject: [
+                "katachi": fresh.katachi, "genba": fresh.genba, "han": fresh.han,
+                "zumen": fresh.zumen.map { place -> [String: Any] in
+                    ["ichi": place.ichi, "zumen": place.zumen, "na": place.na, "ban": place.ban, "kei": place.kei]
+                },
+               ]) {
+                try? ZumenAlignStore.savePack(data, projectName: project.name, at: field.drawing.projectsRoot)
+            }
+            for place in fresh.zumen {
+                if case let .success(found) = await client.lines(site: site, ichi: place.ichi, layers: [], includeSurveyor: includeSurveyor),
+                   let field, let project = field.drawing.project {
+                    try? ZumenAlignStore.saveLines(found.1, ichi: place.ichi, projectName: project.name, at: field.drawing.projectsRoot)
+                }
+            }
+            reloadLocal()
+        case let .failure(failure):
+            message = failure.reason
+        }
+    }
+
+    private func persistMockOverlay() {
+        guard let field, let project = field.drawing.project else { return }
+        try? ZumenAlignStore.savePack(ZumenMockHTTP.packBody, projectName: project.name, at: field.drawing.projectsRoot)
+        try? ZumenAlignStore.saveLines(ZumenMockHTTP.senBody, ichi: 7, projectName: project.name, at: field.drawing.projectsRoot)
+        reloadLocal()
+    }
+
+    private func loadCheck() async {
+        let ichi = current?.ichi ?? pack?.zumen.first?.ichi
+        guard let ichi else { return }
+        if ZumenLaunch.mock {
+            check = ZumenAlignParse.checkReply(ZumenMockHTTP.checkBody)?.0
+            aims = check?.sokuru ?? []
+            return
+        }
+        guard let client = await preparedClient() else { return }
+        switch await client.check(site: site, ichi: ichi, includeSurveyor: includeSurveyor) {
+        case let .success(found):
+            check = found.0
+            aims = found.0.sokuru
+            if let position = field?.navigationReading.position {
+                let near = await client.aims(
+                    site: site,
+                    ichi: ichi,
+                    latitude: position.latitudeDegrees,
+                    longitude: position.longitudeDegrees,
+                    includeSurveyor: includeSurveyor
+                )
+                if !near.isEmpty { aims = near }
+            }
+        case let .failure(failure):
+            message = failure.reason
+        }
+    }
+
+    private func loadFieldPlan() async {
+        await loadCheck()
+        if let ichi = current?.ichi ?? pack?.zumen.first?.ichi {
+            if ZumenLaunch.mock {
+                sheet = ZumenAlignDraw.document(ZumenAlignParse.lines(ZumenMockHTTP.zuBody)!)
+                return
+            }
+            guard let client = await preparedClient() else { return }
+            if case let .success(data) = await client.placedCopy(site: site, ichi: ichi, includeSurveyor: includeSurveyor),
+               let document = try? DXFParser.parse(data) {
+                sheet = document
+            }
+        }
+    }
+
+    private func sendTrial() async {
+        let ichi = current?.ichi ?? pack?.zumen.first?.ichi
+        guard let ichi else { return }
+        if ZumenLaunch.mock {
+            verdict = ZumenVerdict(hantei: "合った", bun: "測った点は図面の位置と合っています。", zureMm: [8])
+            return
+        }
+        guard let client = await preparedClient() else { return }
+        switch await client.tried(site: site, ichi: ichi, pairs: fieldPairs, includeSurveyor: includeSurveyor) {
+        case let .success(found):
+            verdict = found
+        case let .failure(failure):
+            message = failure.reason
+        }
+    }
+
+    private func applyMockFrames(placed: Bool = false) {
+        let unplaced = ZumenAlignLaunch.needPoints && !placed && !confirmedOnce
+        let first = ZumenFrame(
+            zumen: 1,
+            na: "試験図面.dxf",
+            waku: "全体",
+            shurui: "平面図",
+            kiku: unplaced ? "合わせる" : nil,
+            riyuu: unplaced ? "国家座標でも、座標データの点番号でも置けません" : "",
+            kei: 7,
+            ichi: unplaced ? nil : 5,
+            ima: unplaced ? nil : 5,
+            houhou: unplaced ? nil : "図面の座標",
+            tsukatta: unplaced ? 0 : 4,
+            saidaiZureMm: unplaced ? nil : 3,
+            chui: unplaced ? [] : ["測地系は人が決めます"],
+            kakunin: unplaced ? nil : ZumenAlignParse.checkReply(ZumenMockHTTP.checkBody)?.0
+        )
+        if ZumenAlignLaunch.twoSheets {
+            let second = ZumenFrame(zumen: 2, na: "縦断.dxf", waku: "全体", shurui: "平面図", kiku: "合わせる", riyuu: "置けません", kei: 7)
+            frames = [first, second]
+        } else {
+            frames = [first]
+        }
+        insides = ["1": ZumenInside(sou: [ZumenLayer(na: "0", kazu: 4), ZumenLayer(na: "旧線", jotai: "非表示", kazu: 2)], kijunWariai: 0.8)]
+    }
+
+    private func currentSample() -> (east: Double, north: Double)? {
+        guard let position = field?.navigationReading.position else { return nil }
+        if !ZumenLaunch.mock, position.fixQuality != .rtkFix { return nil }
+        let zone = current?.kei ?? field?.drawing.zone ?? 7
+        guard let plane = PlaneRectangular.forward(
+            latitudeDegrees: position.latitudeDegrees,
+            longitudeDegrees: position.longitudeDegrees,
+            zone: zone
+        ) else { return nil }
+        return (plane.eastingMeters, plane.northingMeters)
+    }
+
+    private func preparedClient() async -> ZumenClient? {
+        guard let account else {
+            message = ZumenCopy.offline
+            page = page == .reading ? .reading : page
+            return nil
+        }
+        if ZumenLaunch.mock {
+            site = field?.drawing.project?.id ?? "local"
+            return ZumenClient(base: account.base, identity: nil, http: ZumenMockHTTP())
+        }
+        guard let identity = account.identity else {
+            message = "この端末の登録が確かめられません。アプリを開き直してください。"
+            return nil
+        }
+        let surveyor = ZumenSurveyorStore.token
+        let client = ZumenClient(
+            base: account.base,
+            identity: ZumenIdentity(deviceId: identity.deviceId, token: identity.token, surveyorToken: surveyor),
+            http: ZumenURLSessionHTTP()
+        )
+        let me = await client.me(includeSurveyor: surveyor != nil || commanderHint)
+        let choice = ZumenSite.decide(
+            me: me,
+            surveyorToken: surveyor,
+            deviceSiteID: field?.drawing.project?.id ?? "local",
+            sharedSiteConnected: businessSiteID?.hasPrefix("S-") == true,
+            allowDeviceOnly: false
+        )
+        switch choice {
+        case .child:
+            message = ZumenCopy.childNotice
+            return nil
+        case let .stop(reason, _):
+            message = reason
+            return nil
+        case let .send(resolved, surveyorHeader):
+            site = resolved
+            includeSurveyor = surveyorHeader
+            return client
+        }
+    }
+
+    private func saveDraft() {
+        guard let field, let project = field.drawing.project else { return }
+        try? ZumenAlignStore.saveDraft(draft, projectName: project.name, at: field.drawing.projectsRoot)
+    }
+}
+
+extension ZumenMockHTTP {
+    static var senBody: Data {
+        Data(#"{"sen":[[136.9021,35.1156,136.9031,35.1156],[136.9021,35.1156,136.9021,35.1166]],"en":[],"ten":[["T-1",136.9021,35.1156]],"habuita":0}"#.utf8)
+    }
+
+    static var zuBody: Data {
+        Data(#"{"sen":[[0,0,100,0],[100,0,100,80],[100,80,0,80],[0,80,0,0]],"en":[],"ten":[["T-1",0,0],["T-2",100,0],["T-3",100,80]],"habuita":0}"#.utf8)
+    }
+
+    static var checkBody: Data {
+        Data(#"{"kakunin":{"matome":"座標データと照らしました。","terashita":[{"nani":"座標データ","kekka":"合った","oita":true,"bun":"4点のうち4点が合いました"}],"mada":["測地系は人が決めます","背景の地図","現地の点"],"sokuru":[{"ten":"T-1","X":0,"Y":0,"x":0,"y":0}],"shirase":[]},"genchi":[]}"#.utf8)
+    }
+
+    static var packBody: Data {
+        Data(#"{"katachi":1,"genba":"g","han":"1","zumen":[{"ichi":7,"zumen":1,"na":"試験図面.dxf","ban":1,"waku":"全体","kei":7}]}"#.utf8)
+    }
+}
