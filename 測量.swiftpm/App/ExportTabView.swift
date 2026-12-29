@@ -377,8 +377,8 @@ struct ExportTabView: View {
                     .font(SurveyType(15, .semibold))
                     .foregroundStyle(SurveyColor.muted)
             } else {
-                ForEach(Array(shown), id: \.name) { entry in
-                    Text(entryLine(entry))
+                ForEach(shown) { entry in
+                    Text(entryLine(entry, among: shown))
                         .font(SurveyType(14, .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -419,9 +419,10 @@ struct ExportTabView: View {
         String(format: "N %.5f–%.5f  E %.5f–%.5f", bounds.south, bounds.north, bounds.west, bounds.east)
     }
 
-    private func entryLine(_ entry: CoordinateBookEntry) -> String {
+    private func entryLine(_ entry: CoordinateBookEntry, among shown: [CoordinateBookEntry]) -> String {
         let kind = entry.kind ?? "—"
-        return "\(entry.name)  \(kind)  \(entry.source ?? "—")  \(solutionWord(entry))"
+        let label = CoordinateBookIdentity.displayLabel(entry, among: shown)
+        return "\(label)  \(kind)  \(entry.source ?? "—")  \(solutionWord(entry))"
     }
 
     private func solutionWord(_ entry: CoordinateBookEntry) -> String {

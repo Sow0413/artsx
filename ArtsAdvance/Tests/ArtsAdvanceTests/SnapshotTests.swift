@@ -85,12 +85,19 @@ final class SnapshotTests: XCTestCase {
             from: snap, projectDirectory: dir, existingNames: ["P1"],
             recordedAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
-        XCTAssertTrue(result.skippedNames.contains("P1"))
-        XCTAssertFalse(result.added.contains(where: { $0.name == "P1" }))
-        let kept = try XCTUnwrap(CoordinateBookStore.entries(projectDirectory: dir).first { $0.name == "P1" })
+        XCTAssertTrue(result.added.contains(where: { $0.name == "P1" }))
+        let rows = CoordinateBookStore.entries(projectDirectory: dir).filter { $0.name == "P1" }
+        XCTAssertEqual(rows.count, 2)
+        let kept = try XCTUnwrap(rows.first { $0.source == "手入力" })
         XCTAssertEqual(kept.latitudeDegrees, 36.1, accuracy: 0.0000001)
         XCTAssertEqual(kept.source, "手入力")
         XCTAssertTrue(CoordinateBookStore.entries(projectDirectory: dir).contains(where: { $0.name == "P2" }))
+        let again = try SnapshotBookImport.importPlan(
+            from: snap, projectDirectory: dir, existingNames: ["P1"],
+            recordedAt: Date(timeIntervalSince1970: 1_800_000_100)
+        )
+        XCTAssertTrue(again.added.isEmpty)
+        XCTAssertEqual(CoordinateBookStore.entries(projectDirectory: dir).filter { $0.name == "P1" }.count, 2)
     }
 
     func testSnapshotKeepsSavedAssignmentAndLeavesTheDraftOut() async throws {

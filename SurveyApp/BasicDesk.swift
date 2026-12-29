@@ -359,15 +359,17 @@ struct BasicDesk: View {
                     .foregroundStyle(SurveyColor.muted)
             }
             ForEach(points) { entry in
+                let shared = CoordinateBookIdentity.sharesName(entry, among: points)
+                let nameID = shared ? "book-name-\(entry.name)-\(entry.id)" : "book-name-\(entry.name)"
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(entry.name)  \(entry.kind ?? "")")
+                    Text(shared ? "\(field.bookDisplayLabel(entry))  \(entry.kind ?? "")" : "\(entry.name)  \(entry.kind ?? "")")
                         .font(SurveyType(16, .heavy))
-                        .accessibilityIdentifier("book-name-\(entry.name)")
+                        .accessibilityIdentifier(nameID)
                     if let name2 = entry.name2, !name2.isEmpty {
                         Text(name2)
                             .font(SurveyType(14, .semibold))
                             .accessibilityElement(children: .ignore)
-                            .accessibilityIdentifier("book-name2-\(entry.name)")
+                            .accessibilityIdentifier(shared ? "book-name2-\(entry.name)-\(entry.id)" : "book-name2-\(entry.name)")
                             .accessibilityLabel(name2)
                     }
                     Text(SitePlaneText.line(
@@ -376,16 +378,16 @@ struct BasicDesk: View {
                         zone: field.drawing.zone
                     ))
                         .font(SurveyType(15, .heavy))
-                        .accessibilityIdentifier("book-ll-\(entry.name)")
+                        .accessibilityIdentifier(shared ? "book-ll-\(entry.id)" : "book-ll-\(entry.name)")
                     Text(line(entry))
                         .font(SurveyType(13, .semibold))
                         .foregroundStyle(SurveyColor.muted)
                     HStack(alignment: .top, spacing: 10) {
-                        DeskTile(title: "ここへ", systemImage: "location.fill", identifier: "aim-\(entry.name)") {
+                        DeskTile(title: "ここへ", systemImage: "location.fill", identifier: shared ? "aim-\(entry.id)" : "aim-\(entry.name)") {
                             field.aimBasic(entry)
                         }
                         DeskTile(title: "名前", systemImage: "textformat") {
-                            editing = entry.name
+                            editing = entry.id
                             pointName = entry.name
                         }
                     }
@@ -398,7 +400,7 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("basic-point-name")
                 HStack(alignment: .top, spacing: 10) {
                     DeskTile(title: "点名を変える", systemImage: "pencil", identifier: "basic-point-rename") {
-                        field.renameBasicPoint(from: editing, to: pointName)
+                        field.renameBasicPoint(recordID: editing, to: pointName)
                         editing = ""
                     }
                     Color.clear.frame(maxWidth: .infinity)

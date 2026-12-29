@@ -243,6 +243,8 @@ public struct CoordinateBookPreview: Sendable, Equatable {
 
 /// 基準点として座標簿に残す1点。点名の連番は、この名前を飛ばす。
 public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
+    /// この行の識別子。点名が同じでも別の記録として残す。
+    public var recordID: String
     public var name: String
     public var latitudeDegrees: Double
     public var longitudeDegrees: Double
@@ -269,7 +271,7 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
     /// ポール高または下レーザーを引いて地上高にしたか。古い記録は nil（分からない）。
     public var poleHeightApplied: Bool?
 
-    public var id: String { name }
+    public var id: String { CoordinateBookIdentity.resolvedRecordID(self) }
 
     public init(
         name: String,
@@ -293,8 +295,10 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         receiverLabel: String? = nil,
         satelliteNote: String? = nil,
         name2: String? = nil,
-        poleHeightApplied: Bool? = nil
+        poleHeightApplied: Bool? = nil,
+        recordID: String = CoordinateBookIdentity.newRecordID()
     ) {
+        self.recordID = recordID
         self.name = name
         self.latitudeDegrees = latitudeDegrees
         self.longitudeDegrees = longitudeDegrees
@@ -317,6 +321,79 @@ public struct CoordinateBookEntry: Codable, Equatable, Sendable, Identifiable {
         self.satelliteNote = satelliteNote
         self.name2 = name2
         self.poleHeightApplied = poleHeightApplied
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case recordID, name, latitudeDegrees, longitudeDegrees
+        case ellipsoidalHeightMeters, orthometricHeightMeters
+        case horizontalAccuracyMeters, verticalAccuracyMeters, satelliteCount
+        case fixDurationSeconds, recordedAt, kind, source, stage, solution
+        case pdop, correctionAgeSeconds, correctionSource, epochCount
+        case receiverLabel, satelliteNote, name2, poleHeightApplied
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        latitudeDegrees = try container.decode(Double.self, forKey: .latitudeDegrees)
+        longitudeDegrees = try container.decode(Double.self, forKey: .longitudeDegrees)
+        ellipsoidalHeightMeters = try container.decodeIfPresent(Double.self, forKey: .ellipsoidalHeightMeters)
+        orthometricHeightMeters = try container.decodeIfPresent(Double.self, forKey: .orthometricHeightMeters)
+        horizontalAccuracyMeters = try container.decode(Double.self, forKey: .horizontalAccuracyMeters)
+        verticalAccuracyMeters = try container.decodeIfPresent(Double.self, forKey: .verticalAccuracyMeters)
+        satelliteCount = try container.decodeIfPresent(Int.self, forKey: .satelliteCount)
+        fixDurationSeconds = try container.decode(TimeInterval.self, forKey: .fixDurationSeconds)
+        recordedAt = try container.decode(Date.self, forKey: .recordedAt)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        stage = try container.decodeIfPresent(PositionStage.self, forKey: .stage)
+        solution = try container.decodeIfPresent(FixQuality.self, forKey: .solution)
+        pdop = try container.decodeIfPresent(Double.self, forKey: .pdop)
+        correctionAgeSeconds = try container.decodeIfPresent(Double.self, forKey: .correctionAgeSeconds)
+        correctionSource = try container.decodeIfPresent(String.self, forKey: .correctionSource)
+        epochCount = try container.decodeIfPresent(Int.self, forKey: .epochCount)
+        receiverLabel = try container.decodeIfPresent(String.self, forKey: .receiverLabel)
+        satelliteNote = try container.decodeIfPresent(String.self, forKey: .satelliteNote)
+        name2 = try container.decodeIfPresent(String.self, forKey: .name2)
+        poleHeightApplied = try container.decodeIfPresent(Bool.self, forKey: .poleHeightApplied)
+        if let stored = try container.decodeIfPresent(String.self, forKey: .recordID)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
+            recordID = stored
+        } else {
+            recordID = CoordinateBookIdentity.legacyRecordID(
+                name: name,
+                recordedAt: recordedAt,
+                latitudeDegrees: latitudeDegrees,
+                longitudeDegrees: longitudeDegrees
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(CoordinateBookIdentity.resolvedRecordID(self), forKey: .recordID)
+        try container.encode(name, forKey: .name)
+        try container.encode(latitudeDegrees, forKey: .latitudeDegrees)
+        try container.encode(longitudeDegrees, forKey: .longitudeDegrees)
+        try container.encodeIfPresent(ellipsoidalHeightMeters, forKey: .ellipsoidalHeightMeters)
+        try container.encodeIfPresent(orthometricHeightMeters, forKey: .orthometricHeightMeters)
+        try container.encode(horizontalAccuracyMeters, forKey: .horizontalAccuracyMeters)
+        try container.encodeIfPresent(verticalAccuracyMeters, forKey: .verticalAccuracyMeters)
+        try container.encodeIfPresent(satelliteCount, forKey: .satelliteCount)
+        try container.encode(fixDurationSeconds, forKey: .fixDurationSeconds)
+        try container.encode(recordedAt, forKey: .recordedAt)
+        try container.encodeIfPresent(kind, forKey: .kind)
+        try container.encodeIfPresent(source, forKey: .source)
+        try container.encodeIfPresent(stage, forKey: .stage)
+        try container.encodeIfPresent(solution, forKey: .solution)
+        try container.encodeIfPresent(pdop, forKey: .pdop)
+        try container.encodeIfPresent(correctionAgeSeconds, forKey: .correctionAgeSeconds)
+        try container.encodeIfPresent(correctionSource, forKey: .correctionSource)
+        try container.encodeIfPresent(epochCount, forKey: .epochCount)
+        try container.encodeIfPresent(receiverLabel, forKey: .receiverLabel)
+        try container.encodeIfPresent(satelliteNote, forKey: .satelliteNote)
+        try container.encodeIfPresent(name2, forKey: .name2)
+        try container.encodeIfPresent(poleHeightApplied, forKey: .poleHeightApplied)
     }
 }
 
@@ -388,6 +465,12 @@ public enum ProjectStore {
         return renamed
     }
 
+    public static func deleteCoordinate(recordID: String, projectName: String, at root: URL) throws {
+        let directory = try projectDirectory(projectName, at: root)
+        try CoordinateBookStore.delete(recordID: recordID, projectDirectory: directory)
+    }
+
+    /// 同じ名前の行が1件だけのときに使う。複数あるときは記録の識別子で消す。
     public static func deleteCoordinate(name: String, projectName: String, at root: URL) throws {
         let directory = try projectDirectory(projectName, at: root)
         try CoordinateBookStore.delete(name: name, projectDirectory: directory)
@@ -588,7 +671,7 @@ public enum ProjectStore {
         return try read(ProjectRecordNote.self, from: url)
     }
 
-    /// 座標簿へ1点を足す。SQLite の同じ名前は上書きする。元の図面ファイルは触らない。
+    /// 座標簿へ1点を足す。同じ記録の識別子ならその行だけを直す。同じ名前の別記録は残す。
     public static func saveCoordinate(_ entry: CoordinateBookEntry, projectName: String, at root: URL) throws {
         try saveCoordinates([entry], projectName: projectName, at: root)
     }
@@ -637,10 +720,7 @@ public enum ProjectStore {
             CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
             query: query
         )
-        var byName: [String: CoordinateBookEntry] = [:]
-        for entry in extras { byName[entry.name] = entry }
-        for entry in stored { byName[entry.name] = entry }
-        return byName.values.sorted { $0.name < $1.name }
+        return mergeBook(stored: stored, extras: extras)
     }
 
     /// 画面に出す分だけ。全件は読み出さない。
@@ -663,33 +743,40 @@ public enum ProjectStore {
         }
         if !CoordinateBookStore.exists(projectDirectory: directory) {
             let stored = CoordinateBookQuery.apply(jsonCoordinateEntries(in: directory), query: query)
-            var byName: [String: CoordinateBookEntry] = [:]
-            for entry in extras { byName[entry.name] = entry }
-            for entry in stored { byName[entry.name] = entry }
-            let merged = byName.values.sorted { $0.name < $1.name }
+            let merged = mergeBook(stored: stored, extras: extras)
             return CoordinateBookPreview(count: merged.count, sample: Array(merged.prefix(sampleLimit)))
         }
         let storedCount = CoordinateBookStore.matchCount(query, projectDirectory: directory)
         let storedSample = CoordinateBookStore.filter(query, projectDirectory: directory, limit: sampleLimit)
-        var byName: [String: CoordinateBookEntry] = [:]
-        for entry in storedSample { byName[entry.name] = entry }
+        var extrasKept: [CoordinateBookEntry] = []
         var count = storedCount
         for entry in extras {
-            if CoordinateBookStore.matches(name: entry.name, query: query, projectDirectory: directory) { continue }
+            let sameName = CoordinateBookStore.entries(named: entry.name, projectDirectory: directory)
+            if CoordinateBookIdentity.containsIdentical(entry, in: sameName) { continue }
+            extrasKept.append(entry)
             count += 1
-            byName[entry.name] = entry
         }
-        let sample = byName.values.sorted { $0.name < $1.name }
+        let sample = CoordinateBookIdentity.ordered(storedSample + extrasKept)
         return CoordinateBookPreview(count: count, sample: Array(sample.prefix(sampleLimit)))
+    }
+
+    /// 保存済みの行は全部残す。観測や既知点は、同じ名前で同じ座標の行が無いときだけ足す。
+    private static func mergeBook(stored: [CoordinateBookEntry], extras: [CoordinateBookEntry]) -> [CoordinateBookEntry] {
+        var merged = stored
+        for entry in extras {
+            if CoordinateBookIdentity.containsIdentical(entry, in: stored) { continue }
+            merged.append(entry)
+        }
+        return CoordinateBookIdentity.ordered(merged)
     }
 
     private static func jsonCoordinateEntries(in directory: URL) -> [CoordinateBookEntry] {
         let folder = directory.appendingPathComponent("座標簿", isDirectory: true)
         guard let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
-        return urls.compactMap { url in
+        return CoordinateBookIdentity.ordered(urls.compactMap { url in
             guard url.pathExtension.lowercased() == "json" else { return nil }
             return try? read(CoordinateBookEntry.self, from: url)
-        }.sorted { $0.name < $1.name }
+        })
     }
 
     public static func exportDirectory(projectName: String, at root: URL) throws -> URL {
