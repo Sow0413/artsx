@@ -5,6 +5,7 @@ import SurveyCore
 struct RoundBubbleLevel: View {
     var pitchDegrees: Double?
     var rollDegrees: Double?
+    var diameter: CGFloat = MapChromeMetrics.tap
 
     private var tilt: Double? {
         BubbleLevel.tiltDegrees(pitchDegrees: pitchDegrees, rollDegrees: rollDegrees)
@@ -27,9 +28,9 @@ struct RoundBubbleLevel: View {
     }
 
     private var bubble: some View {
-        let size = MapChromeMetrics.tap
+        let size = diameter
         let ring = size * CGFloat(BubbleLevel.centeredLimitDegrees / 5)
-        let travel = (size - 18) / 2
+        let travel = max(4, (size - 18) / 2)
         let dx = offset(rollDegrees, travel: travel)
         let dy = offset(pitchDegrees, travel: travel)
         return ZStack {
@@ -115,5 +116,45 @@ struct PoleHeightRow: View {
         guard let value = Double(text) else { return }
         onCommit?(value)
         text = String(format: "%.3f", value)
+    }
+}
+
+/// 測設カードのポール高。未確定のときは欄を開き、確定後は一行にして押すとその場で直す。
+struct StakeoutPoleHeight: View {
+    var line: String
+    var meters: Double
+    var confirmed: Bool
+    var onCommit: ((Double) -> Void)?
+    @State private var editing = false
+
+    var body: some View {
+        Group {
+            if confirmed && !editing {
+                Text(line)
+                    .font(SurveyType(15, .heavy))
+                    .foregroundStyle(SurveyColor.amber)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = true }
+                    .accessibilityIdentifier("pole-height-state")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("ポール高を直す")
+            } else {
+                PoleHeightRow(
+                    line: line,
+                    meters: meters,
+                    confirmed: confirmed,
+                    onCommit: { value in
+                        onCommit?(value)
+                        editing = false
+                    }
+                )
+            }
+        }
+        .onChange(of: confirmed) { _, next in
+            if next { editing = false }
+        }
     }
 }
