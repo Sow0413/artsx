@@ -175,11 +175,13 @@ struct PointListSection: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(CommandTowerTheme.secondary)
                 .padding(.horizontal, 8)
-            TextField("点名", text: $query)
+            TextField("", text: $query, prompt: commandPrompt("点名"))
                 .commandPointQuery()
+                .commandFieldChrome()
                 .autocorrectionDisabled()
                 .font(.footnote)
                 .padding(.horizontal, 8)
+                .accessibilityLabel("点名")
                 .onChangeCompat(of: query) { p.query = $0 }
             Picker("絞り込み", selection: $filter) {
                 Text("全部").tag(0)

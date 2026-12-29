@@ -274,11 +274,10 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             view.apply(mark)
             view.isEnabled = !drawing || mark.kind == .point
             switch mark.kind {
-            case .point, .rover: view.displayPriority = .required
+            case .point, .rover, .edge: view.displayPriority = .required
             case .control: view.displayPriority = .defaultHigh
-            case .edge: view.displayPriority = .defaultLow
             }
-            view.collisionMode = mark.kind == .rover ? .none : .rectangle
+            view.collisionMode = (mark.kind == .rover || mark.kind == .edge) ? .none : .rectangle
             mark.boundView = view
             return view
         }
@@ -398,7 +397,8 @@ final class TowerAnnotationView: MKAnnotationView {
             let width = max(label.bounds.width + 8, 36)
             bounds = CGRect(x: 0, y: 0, width: width, height: 18)
             label.frame = bounds
-            centerOffset = .zero
+            // 線の上に重ねず、少し上へずらして辺長を読めるようにする。
+            centerOffset = CGPoint(x: 0, y: -16)
             return
         }
         label.font = .systemFont(ofSize: 12, weight: .semibold)

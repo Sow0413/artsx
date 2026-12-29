@@ -7,8 +7,8 @@ enum CommandTowerTheme {
     static let panel = Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.94)
     static let panelSolid = Color(red: 16 / 255, green: 20 / 255, blue: 26 / 255)
     static let ink = Color.white
-    /// 白の 82%。濃い板の上で 4.5:1 を超える。
-    static let secondary = Color.white.opacity(0.82)
+    /// 不透明の薄い灰。濃い板の上で 4.5:1 を超える。caption2 でも薄くならない。
+    static let secondary = Color(red: 0.86, green: 0.88, blue: 0.90)
     static let line = Color.white.opacity(0.34)
     static let leave = Color(red: 0.62, green: 0.82, blue: 1)
     static let danger = Color(red: 1, green: 0.58, blue: 0.58)
@@ -191,6 +191,18 @@ extension TextField {
         self
         #endif
     }
+}
+
+extension View {
+    /// 入力欄の字と、空のときの案内を、濃い板の上で読める色にする。
+    func commandFieldChrome() -> some View {
+        foregroundStyle(CommandTowerTheme.ink)
+            .tint(CommandTowerTheme.ink)
+    }
+}
+
+func commandPrompt(_ title: String) -> Text {
+    Text(title).foregroundStyle(CommandTowerTheme.secondary)
 }
 
 struct OptionalAccessibilityID: ViewModifier {

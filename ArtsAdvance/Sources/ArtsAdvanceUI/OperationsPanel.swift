@@ -74,8 +74,8 @@ struct OperationsPanel: View {
                             Text(pendingTitle(item))
                                 .font(.caption.weight(.semibold))
                             Text(pendingLine(item))
-                                .font(.caption2)
-                                .foregroundStyle(CommandTowerTheme.secondary)
+                                .font(.caption)
+                                .foregroundStyle(CommandTowerTheme.ink)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("book-pending-\(item.obsID)")

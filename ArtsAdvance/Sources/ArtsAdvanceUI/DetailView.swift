@@ -188,13 +188,15 @@ struct ReviewQueueView: View {
                         .minimumScaleFactor(0.75)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("精度 \(row.candidate.horizontalAccuracyMeters.map { String(format: "%.3f", $0) } ?? "—") m · 較差 \(row.candidate.deltaMeters.map { String(format: "%.3f", $0) } ?? "—") m")
-                        .font(.caption2)
+                        .font(.caption)
+                        .foregroundStyle(CommandTowerTheme.ink)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("理由（FLOAT の採用と、却下に必要）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(CommandTowerTheme.secondary)
-                    TextField("理由を入力", text: Binding(get: { row.reasonDraft }, set: { store.setReason($0, for: row.id) }), axis: .vertical)
+                    TextField("", text: Binding(get: { row.reasonDraft }, set: { store.setReason($0, for: row.id) }), prompt: commandPrompt("理由を入力"), axis: .vertical)
+                        .commandFieldChrome()
                         .font(.footnote)
                         .lineLimit(3)
                         .accessibilityIdentifier("review-reason-\(row.id)")
@@ -311,8 +313,12 @@ struct CreateSiteView: View {
         Form {
             Picker("案件", selection: $code) { ForEach(store.cases) { Text($0.name ?? $0.code).tag($0.code) } }
             // 判断待ち: 系は現場パック（FieldPackPlacement）の置き場から確かめる。ここでは文字で受ける。
-            TextField("座標系（例 JGD2011/6）", text: $crs)
-            TextField("現場の名前", text: $name)
+            TextField("", text: $crs, prompt: commandPrompt("座標系（例 JGD2011/6）"))
+                .commandFieldChrome()
+                .accessibilityLabel("座標系")
+            TextField("", text: $name, prompt: commandPrompt("現場の名前"))
+                .commandFieldChrome()
+                .accessibilityLabel("現場の名前")
             Stepper("上限 \(cap) 台", value: $cap, in: 1...10)
             CommandButton(title: "作成") { Task { await store.create(caseCode: code, crs: crs, name: name, cap: cap) } }
             if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }

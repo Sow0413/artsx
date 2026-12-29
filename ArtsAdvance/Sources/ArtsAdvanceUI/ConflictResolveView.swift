@@ -26,8 +26,8 @@ struct ConflictResolveView: View {
                         Text(item.name.isEmpty ? item.pointID : item.name)
                             .font(.subheadline.weight(.semibold))
                         Text(ConflictCopy.kindLabel(item.kind))
-                            .font(.caption2)
-                            .foregroundStyle(CommandTowerTheme.secondary)
+                            .font(.caption)
+                            .foregroundStyle(CommandTowerTheme.ink)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -42,31 +42,39 @@ struct ConflictResolveView: View {
                     Text(item.serverText)
                         .accessibilityIdentifier("conflict-server-value")
                     Text("端末 \(store.conflictDeviceName(item.serverBy))")
-                        .font(.caption2)
+                        .font(.caption)
+                        .foregroundStyle(CommandTowerTheme.ink)
                         .accessibilityIdentifier("conflict-server-by")
                     Text("届いた側")
                         .font(.caption.weight(.semibold))
                     Text(item.incomingText)
                         .accessibilityIdentifier("conflict-incoming-value")
                     Text("端末 \(store.conflictDeviceName(item.incomingBy))")
-                        .font(.caption2)
+                        .font(.caption)
+                        .foregroundStyle(CommandTowerTheme.ink)
                         .accessibilityIdentifier("conflict-incoming-by")
                     Text(ConflictCopy.timeLabel(item.openedAt))
-                        .font(.caption2)
-                        .foregroundStyle(CommandTowerTheme.secondary)
+                        .font(.caption)
+                        .foregroundStyle(CommandTowerTheme.ink)
                         .accessibilityIdentifier("conflict-opened-at")
-                    TextField("理由", text: Binding(get: { conflicts.reasonDraft }, set: { conflicts.reasonDraft = $0 }))
+                    TextField("", text: Binding(get: { conflicts.reasonDraft }, set: { conflicts.reasonDraft = $0 }), prompt: commandPrompt("理由"))
+                        .commandFieldChrome()
                         .accessibilityIdentifier("conflict-reason")
+                        .accessibilityLabel("理由")
                     CommandButton(title: "サーバーの値を使う", identifier: "conflict-choice-pc") {
                         Task { await conflicts.resolve(choice: "pc") }
                     }
                     CommandButton(title: "届いた値を使う", identifier: "conflict-choice-ipad") {
                         Task { await conflicts.resolve(choice: "ipad") }
                     }
-                    TextField("手入力 N", text: Binding(get: { conflicts.manualN }, set: { conflicts.manualN = $0 }))
+                    TextField("", text: Binding(get: { conflicts.manualN }, set: { conflicts.manualN = $0 }), prompt: commandPrompt("手入力 N"))
+                        .commandFieldChrome()
                         .accessibilityIdentifier("conflict-manual-n")
-                    TextField("手入力 E", text: Binding(get: { conflicts.manualE }, set: { conflicts.manualE = $0 }))
+                        .accessibilityLabel("手入力 N")
+                    TextField("", text: Binding(get: { conflicts.manualE }, set: { conflicts.manualE = $0 }), prompt: commandPrompt("手入力 E"))
+                        .commandFieldChrome()
                         .accessibilityIdentifier("conflict-manual-e")
+                        .accessibilityLabel("手入力 E")
                     CommandButton(title: "手入力の値を使う", identifier: "conflict-choice-manual") {
                         Task { await conflicts.resolve(choice: "manual") }
                     }
