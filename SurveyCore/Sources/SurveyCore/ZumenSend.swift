@@ -38,6 +38,13 @@ public struct ZumenPlan: Equatable, Sendable {
     public var chosenCoordinate: ZumenFile?
     public var blocked: [ZumenFailure]
 
+    public init(drawings: [ZumenFile], coordinates: [ZumenFile], chosenCoordinate: ZumenFile?, blocked: [ZumenFailure]) {
+        self.drawings = drawings
+        self.coordinates = coordinates
+        self.chosenCoordinate = chosenCoordinate
+        self.blocked = blocked
+    }
+
     public var coordinateChoices: [ZumenFile] { coordinates }
 
     public var needsCoordinateChoice: Bool { coordinates.count > 1 && chosenCoordinate == nil }
@@ -76,6 +83,22 @@ public struct ZumenSendOutcome: Equatable, Sendable {
     public var remaining: [ZumenFile]
     public var offline: Bool
     public var cancelled: Bool
+
+    public init(
+        drawingsSent: Int,
+        coordinatePoints: Int,
+        failures: [ZumenFailure],
+        remaining: [ZumenFile],
+        offline: Bool,
+        cancelled: Bool
+    ) {
+        self.drawingsSent = drawingsSent
+        self.coordinatePoints = coordinatePoints
+        self.failures = failures
+        self.remaining = remaining
+        self.offline = offline
+        self.cancelled = cancelled
+    }
 
     public var allSucceeded: Bool { failures.isEmpty && remaining.isEmpty && !offline && !cancelled }
 

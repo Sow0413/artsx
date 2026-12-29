@@ -58,6 +58,9 @@ enum ZumenLaunch {
     static var mock: Bool { uiTest || arguments.contains("-zumenSendMock") }
     static var childPreview: Bool { arguments.contains("-zumenChildPreview") }
     static var fixture: Bool { arguments.contains("-zumenSendFixture") }
+    static var mockSlow: Bool { arguments.contains("-zumenSendMockSlow") }
+    static var mockPartial: Bool { arguments.contains("-zumenSendMockPartial") }
+    static var mockOffline: Bool { arguments.contains("-zumenSendMockOffline") }
 }
 
 enum ZumenSurveyorStore {
@@ -72,6 +75,24 @@ enum ZumenSurveyorStore {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
+    }
+}
+
+/// 送信の途中止め。MainActor の外からも読める。
+final class ZumenCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set(_ next: Bool) {
+        lock.lock()
+        value = next
+        lock.unlock()
+    }
+
+    func get() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }
 
@@ -98,7 +119,7 @@ final class ZumenSendSession: ObservableObject {
 
     private var files: [ZumenFile] = []
     private var sendTask: Task<Void, Never>?
-    private var cancelled = false
+    private let cancelFlag = ZumenCancelFlag()
     private weak var field: FieldModel?
     private var account: ArtsAccount?
     private var businessSiteID: String?
@@ -128,7 +149,8 @@ final class ZumenSendSession: ObservableObject {
         files = ZumenSiteFiles.collect(projectName: project.name, at: field.drawing.projectsRoot)
         if files.filter({ $0.kind == .coordinate }).isEmpty {
             let points = field.basicPoints()
-            if !points.isEmpty, let zone = field.drawing.project?.zone ?? Optional(field.drawing.zone) {
+            if !points.isEmpty {
+                let zone = field.drawing.project?.zone ?? field.drawing.zone
                 let data = CoordinateDelivery.data(points, format: .csv, zone: zone)
                 try? ZumenSiteFiles.saveCoordinateOriginal(
                     data: data,
@@ -165,7 +187,7 @@ final class ZumenSendSession: ObservableObject {
     }
 
     func cancel() {
-        cancelled = true
+        cancelFlag.set(true)
         sendTask?.cancel()
         if phase == .sending {
             phase = .partial
@@ -175,7 +197,7 @@ final class ZumenSendSession: ObservableObject {
     }
 
     func close() {
-        cancelled = true
+        cancelFlag.set(true)
         sendTask?.cancel()
         phase = .idle
         outcome = nil
@@ -183,7 +205,7 @@ final class ZumenSendSession: ObservableObject {
     }
 
     func send() {
-        cancelled = false
+        cancelFlag.set(false)
         phase = .sending
         progressDone = 0
         progressTotal = max(plan.sendItems.count, 1)
@@ -191,9 +213,14 @@ final class ZumenSendSession: ObservableObject {
     }
 
     func sendRest() {
-        let rest = outcome?.remaining.isEmpty == false ? (outcome?.remaining ?? []) : failedItems()
+        let rest: [ZumenFile]
+        if let remaining = outcome?.remaining, !remaining.isEmpty {
+            rest = remaining
+        } else {
+            rest = failedItems()
+        }
         guard !rest.isEmpty else { return }
-        cancelled = false
+        cancelFlag.set(false)
         phase = .sending
         progressDone = 0
         progressTotal = rest.count
@@ -237,7 +264,6 @@ final class ZumenSendSession: ObservableObject {
             }
             includeSurveyor = me.isCommander
             if me.isCommander, surveyor == nil {
-                // 測量士の印が無い司令塔は、業務口の現場番号だけ使う。
                 includeSurveyor = false
             }
             site = ZumenSite.number(
@@ -252,7 +278,8 @@ final class ZumenSendSession: ObservableObject {
             }
             notice = failure.reason
         }
-        if cancelled { return }
+        if cancelFlag.get() { return }
+        let flag = cancelFlag
         let outcome = await ZumenSender.send(
             items: items,
             site: site,
@@ -262,9 +289,9 @@ final class ZumenSendSession: ObservableObject {
                 guard let url = file.url else { throw CocoaError(.fileReadNoSuchFile) }
                 return try Data(contentsOf: url)
             },
-            isCancelled: { [weak self] in self?.cancelled ?? true },
-            onProgress: { [weak self] done, total in
-                Task { @MainActor in
+            isCancelled: { flag.get() },
+            onProgress: { done, total in
+                Task { @MainActor [weak self] in
                     self?.progressDone = done
                     self?.progressTotal = total
                 }
@@ -274,19 +301,64 @@ final class ZumenSendSession: ObservableObject {
     }
 
     private func finishMock(items: [ZumenFile]) async {
-        progressTotal = items.count
-        for (index, _) in items.enumerated() {
-            if cancelled { break }
-            progressDone = index + 1
-            try? await Task.sleep(nanoseconds: 50_000_000)
+        if ZumenLaunch.mockOffline {
+            apply(ZumenSendOutcome(
+                drawingsSent: 0,
+                coordinatePoints: 0,
+                failures: [],
+                remaining: items,
+                offline: true,
+                cancelled: false
+            ))
+            return
         }
-        if cancelled {
-            apply(ZumenSendOutcome(drawingsSent: 0, coordinatePoints: 0, failures: [], remaining: items, offline: false, cancelled: true))
+        progressTotal = items.count
+        let pause: UInt64 = ZumenLaunch.mockSlow ? 1_200_000_000 : 80_000_000
+        for (index, _) in items.enumerated() {
+            if cancelFlag.get() { break }
+            progressDone = index + 1
+            try? await Task.sleep(nanoseconds: pause)
+        }
+        if cancelFlag.get() {
+            apply(ZumenSendOutcome(
+                drawingsSent: 0,
+                coordinatePoints: 0,
+                failures: [],
+                remaining: items,
+                offline: false,
+                cancelled: true
+            ))
+            return
+        }
+        if ZumenLaunch.mockPartial {
+            let failed = items.first
+            let rest = Array(items.dropFirst())
+            let failures: [ZumenFailure]
+            if let failed {
+                failures = [ZumenFailure(name: failed.name, reason: "ファイルが空です")]
+            } else {
+                failures = []
+            }
+            apply(ZumenSendOutcome(
+                drawingsSent: rest.filter { $0.kind == .drawing }.count,
+                coordinatePoints: rest.contains { $0.kind == .coordinate } ? 2 : 0,
+                failures: failures,
+                remaining: failed.map { [$0] } ?? [],
+                offline: false,
+                cancelled: false
+            ))
             return
         }
         let drawings = items.filter { $0.kind == .drawing }.count
         let points = items.contains { $0.kind == .coordinate } ? 2 : 0
-        apply(ZumenSendOutcome(drawingsSent: drawings, coordinatePoints: points, failures: [], remaining: [], offline: false, cancelled: false))
+        apply(ZumenSendOutcome(
+            drawingsSent: drawings,
+            coordinatePoints: points,
+            failures: [],
+            remaining: [],
+            offline: false,
+            cancelled: false
+        ))
     }
 
     private func apply(_ outcome: ZumenSendOutcome) {

@@ -21,6 +21,11 @@ public struct ZumenMe: Equatable, Sendable {
     public var mode: String
     public var siteID: String?
 
+    public init(mode: String, siteID: String?) {
+        self.mode = mode
+        self.siteID = siteID
+    }
+
     public var isChild: Bool { mode == "child" }
     public var isCommander: Bool { mode == "commander" }
 }

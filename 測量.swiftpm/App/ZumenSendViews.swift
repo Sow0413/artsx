@@ -8,6 +8,9 @@ struct ZumenLedgerSection: View {
     @EnvironmentObject private var account: ArtsAccountModel
 
     var body: some View {
+        let plan: ZumenPlan = session.plan
+        let child: Bool = session.isChild
+        let showingSheet: Bool = session.phase != .idle
         VStack(alignment: .leading, spacing: 12) {
             Text("図面・座標")
                 .font(SurveyType(18, .heavy))
@@ -17,8 +20,8 @@ struct ZumenLedgerSection: View {
                     .font(SurveyType(16, .semibold))
                     .foregroundStyle(SurveyColor.muted)
             } else {
-                fileList
-                if session.isChild {
+                fileList(plan)
+                if child {
                     Text(ZumenCopy.childNotice)
                         .font(SurveyType(18, .heavy))
                         .accessibilityIdentifier("zumen-child-notice")
@@ -44,27 +47,33 @@ struct ZumenLedgerSection: View {
             )
         }
         .sheet(isPresented: Binding(
-            get: { session.phase != .idle },
-            set: { if !$0 { session.close() } }
+            get: { showingSheet },
+            set: { presented in
+                if !presented { session.close() }
+            }
         )) {
             ZumenSendSheet(session: session)
         }
     }
 
-    private var fileList: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if session.plan.drawings.isEmpty && session.plan.coordinates.isEmpty && session.plan.blocked.isEmpty {
+    private func fileList(_ plan: ZumenPlan) -> some View {
+        let drawings: [ZumenFile] = plan.drawings
+        let coordinates: [ZumenFile] = plan.coordinates
+        let blocked: [ZumenFailure] = plan.blocked
+        let empty: Bool = drawings.isEmpty && coordinates.isEmpty && blocked.isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            if empty {
                 Text("この現場の図面と座標はまだありません。")
                     .font(SurveyType(15, .semibold))
                     .foregroundStyle(SurveyColor.muted)
                     .accessibilityIdentifier("zumen-empty")
             }
-            ForEach(session.plan.drawings) { file in
+            ForEach(drawings) { file in
                 Text("図面 \(file.name)")
                     .font(SurveyType(15, .semibold))
                     .accessibilityIdentifier("zumen-drawing-\(file.name)")
             }
-            ForEach(session.plan.coordinates) { file in
+            ForEach(coordinates) { file in
                 Text("座標 \(file.name)")
                     .font(SurveyType(15, .semibold))
                     .accessibilityIdentifier("zumen-coord-\(file.name)")
@@ -97,7 +106,7 @@ struct ZumenSendSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    content
+                    phaseContent
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,15 +120,39 @@ struct ZumenSendSheet: View {
     }
 
     @ViewBuilder
-    private var content: some View {
-        switch session.phase {
+    private var phaseContent: some View {
+        let phase: ZumenSendSession.Phase = session.phase
+        switch phase {
         case .idle:
-            EmptyView()
+            idleContent
         case .chooseCoordinate:
+            chooseContent
+        case .confirm:
+            confirmContent
+        case .sending:
+            sendingContent
+        case .done:
+            doneContent
+        case .partial:
+            partialContent
+        case .offline:
+            offlineContent
+        case .blocked:
+            blockedContent
+        }
+    }
+
+    private var idleContent: some View {
+        EmptyView()
+    }
+
+    private var chooseContent: some View {
+        let choices: [ZumenFile] = session.plan.coordinateChoices
+        return VStack(alignment: .leading, spacing: 16) {
             Text("座標は1現場に1ファイルです。送るファイルを選んでください。")
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("zumen-choose-coord")
-            ForEach(session.plan.coordinateChoices) { file in
+            ForEach(choices) { file in
                 DeskTile(title: file.name, systemImage: "doc", identifier: "zumen-pick-\(file.name)") {
                     session.chooseCoordinate(file.name)
                 }
@@ -128,16 +161,20 @@ struct ZumenSendSheet: View {
                 .font(SurveyType(18, .heavy))
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .accessibilityIdentifier("zumen-cancel")
-        case .confirm:
-            Text(session.plan.confirmText)
+        }
+    }
+
+    private var confirmContent: some View {
+        let text: String = session.plan.confirmText
+        let blocked: [ZumenFailure] = session.plan.blocked
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(text)
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("zumen-confirm-text")
-            if !session.plan.blocked.isEmpty {
-                ForEach(session.plan.blocked) { failure in
-                    Text("\(failure.name)  \(failure.reason)")
-                        .font(SurveyType(16, .semibold))
-                        .accessibilityIdentifier("zumen-blocked-\(failure.name)")
-                }
+            ForEach(blocked) { failure in
+                Text("\(failure.name)  \(failure.reason)")
+                    .font(SurveyType(16, .semibold))
+                    .accessibilityIdentifier("zumen-blocked-\(failure.name)")
             }
             DeskTile(title: ZumenCopy.send, systemImage: "arrow.up", identifier: "zumen-send-confirm", prominent: true) {
                 session.send()
@@ -145,25 +182,41 @@ struct ZumenSendSheet: View {
             DeskTile(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel") {
                 session.close()
             }
-        case .sending:
-            Text(ZumenCopy.progress(done: session.progressDone, total: session.progressTotal))
+        }
+    }
+
+    private var sendingContent: some View {
+        let line: String = ZumenCopy.progress(done: session.progressDone, total: session.progressTotal)
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(line)
                 .font(SurveyType(22, .heavy))
                 .accessibilityIdentifier("zumen-progress")
             DeskTile(title: ZumenCopy.cancel, systemImage: "xmark", identifier: "zumen-cancel-send") {
                 session.cancel()
             }
-        case .done:
-            Text(session.outcome?.doneText ?? session.notice)
+        }
+    }
+
+    private var doneContent: some View {
+        let text: String = session.outcome?.doneText ?? session.notice
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(text)
                 .font(SurveyType(22, .heavy))
                 .accessibilityIdentifier("zumen-done")
             DeskTile(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: true) {
                 session.close()
             }
-        case .partial:
-            Text(session.notice)
+        }
+    }
+
+    private var partialContent: some View {
+        let text: String = session.notice
+        let failures: [ZumenFailure] = session.outcome?.failures ?? []
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(text)
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("zumen-partial")
-            ForEach(session.outcome?.failures ?? []) { failure in
+            ForEach(failures) { failure in
                 Text("\(failure.name)  \(failure.reason)")
                     .font(SurveyType(16, .semibold))
                     .accessibilityIdentifier("zumen-fail-\(failure.name)")
@@ -174,15 +227,24 @@ struct ZumenSendSheet: View {
             DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
                 session.close()
             }
-        case .offline:
+        }
+    }
+
+    private var offlineContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
             Text(ZumenCopy.offline)
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("zumen-offline")
             DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
                 session.close()
             }
-        case .blocked:
-            Text(session.notice)
+        }
+    }
+
+    private var blockedContent: some View {
+        let text: String = session.notice
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(text)
                 .font(SurveyType(18, .heavy))
                 .accessibilityIdentifier("zumen-blocked")
             DeskTile(title: ZumenCopy.close, systemImage: "xmark", identifier: "zumen-close") {
