@@ -35,7 +35,7 @@ final class ReceiverListUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 3), "接続の行が無い")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-connect-ipad" : "rtk-connect-iphone")
 
-        let receiver = app.buttons["receiver-model"]
+        let receiver = app.descendants(matching: .any)["receiver-model"]
         reveal(receiver, in: form, forTap: true)
         XCTAssertTrue(receiver.waitForExistence(timeout: 6), "受信機の行が無い")
         XCTAssertTrue(receiver.isHittable, "受信機の行をタップできない")
@@ -66,7 +66,7 @@ final class ReceiverListUITests: XCTestCase {
         r10.tap()
         let chosenForm = app.collectionViews["rtk-settings"]
         XCTAssertTrue(chosenForm.waitForExistence(timeout: 5), "選んだあとの RTK 画面が無い")
-        let chosen = app.buttons["receiver-model"]
+        let chosen = app.descendants(matching: .any)["receiver-model"]
         reveal(chosen, in: chosenForm)
         XCTAssertTrue(chosen.waitForExistence(timeout: 5), "選んだあとの受信機の行が無い")
         XCTAssertTrue(chosen.label.contains("R10"), "R10 を選べない")
@@ -74,16 +74,29 @@ final class ReceiverListUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in scroller: XCUIElement, forTap: Bool = false) {
-        for _ in 0..<12 {
-            if element.exists, element.frame.intersects(scroller.frame), !forTap || element.isHittable {
-                return
-            }
-            if element.exists, element.frame.midY < scroller.frame.midY {
-                scroller.swipeDown()
-            } else {
-                scroller.swipeUp()
-            }
+        if shown(element, in: scroller, forTap: forTap) { return }
+        // シートの中では、一気に送ると行を飛び越す。短い送りで、下へ、足りなければ上へ探す。
+        for _ in 0..<18 {
+            nudge(scroller, up: true)
+            if shown(element, in: scroller, forTap: forTap) { return }
         }
+        for _ in 0..<18 {
+            nudge(scroller, up: false)
+            if shown(element, in: scroller, forTap: forTap) { return }
+        }
+    }
+
+    private func shown(_ element: XCUIElement, in scroller: XCUIElement, forTap: Bool) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard frame.width > 1, frame.height > 1, frame.intersects(scroller.frame) else { return false }
+        return !forTap || element.isHittable
+    }
+
+    private func nudge(_ scroller: XCUIElement, up: Bool) {
+        let start = scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.68 : 0.32))
+        let end = scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.42 : 0.58))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     private func allowPrompts(_ app: XCUIApplication) {
