@@ -412,6 +412,13 @@ struct ArtsQRReadSheet: View {
     @State private var done = false
     @State private var loginReady = false
     @State private var cameraDenied = false
+    @State private var surveyorLogin = false
+
+    init() {
+        if LoginApprovePreview.kind != nil {
+            _qr = State(initialValue: .login(payload: LoginApprovePreview.payload, isLink: false))
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -452,6 +459,11 @@ struct ArtsQRReadSheet: View {
             }
         }
         .modifier(SurveyScheme())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("qr-read-sheet")
+        .task {
+            await openPreviewIfNeeded()
+        }
     }
 
     private func confirm(_ qr: ArtsQR) -> some View {
@@ -459,9 +471,11 @@ struct ArtsQRReadSheet: View {
             Section {
                 Text(title(qr))
                     .font(SurveyType(20, .heavy))
+                    .accessibilityIdentifier("qr-login-title")
                 Text(explain(qr))
                     .font(SurveyType(14, .semibold))
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("qr-login-explain")
                 if !detail.isEmpty {
                     Text(detail)
                         .font(SurveyType(14, .semibold))
@@ -475,9 +489,11 @@ struct ArtsQRReadSheet: View {
                         Button("承認する") { Task { await act(qr, approve: true) } }
                             .font(SurveyType(18, .heavy))
                             .disabled(!loginReady || account.busy)
+                            .accessibilityIdentifier("qr-login-approve")
                         Button("断る", role: .destructive) { Task { await act(qr, approve: false) } }
                             .font(SurveyType(16, .heavy))
                             .disabled(!loginReady || account.busy)
+                            .accessibilityIdentifier("qr-login-deny")
                     } else {
                         Button(actionTitle(qr)) { Task { await act(qr, approve: true) } }
                             .font(SurveyType(18, .heavy))
@@ -498,6 +514,7 @@ struct ArtsQRReadSheet: View {
                         .font(SurveyType(15, .heavy))
                         .foregroundStyle(done ? SurveyColor.green : SurveyColor.amber)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("qr-login-message")
                 }
             }
             Section {
@@ -507,15 +524,18 @@ struct ArtsQRReadSheet: View {
                     message = ""
                     done = false
                     loginReady = false
+                    surveyorLogin = false
                 }
                 .font(SurveyType(16, .heavy))
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("qr-login-confirm")
     }
 
     private func title(_ qr: ArtsQR) -> String {
         switch qr {
-        case .login: return "PC のログインの承認"
+        case .login: return LoginApproveCopy.title(surveyor: surveyorLogin)
         case .enroll: return "端末の登録（端末を足す・社員登録）"
         case .recover: return "なくした端末の代わりに登録"
         case .transfer: return "機種変更の引き継ぎ"
@@ -527,7 +547,7 @@ struct ArtsQRReadSheet: View {
 
     private func explain(_ qr: ArtsQR) -> String {
         switch qr {
-        case .login: return "PC の画面に出た QR です。自分が今ログインしようとしている時だけ承認してください。"
+        case .login: return LoginApproveCopy.explain(surveyor: surveyorLogin)
         case .enroll: return "この端末を、QR を出した人の契約（または社内）の端末として申し込みます。QR を出した端末で承認されると切り替わります。"
         case .recover: return "管理者が出した復旧の QR です。この端末を本人の端末として申し出ます。"
         case .transfer: return "前の端末の席をこの端末へ移します。前の端末では使えなくなります（30日に3回まで）。"
@@ -547,24 +567,45 @@ struct ArtsQRReadSheet: View {
         }
     }
 
+    /// 画面試験ではカメラも本番も使わず、承認画面だけ出す。
+    private func openPreviewIfNeeded() async {
+        guard let kind = LoginApprovePreview.kind else { return }
+        qr = .login(payload: LoginApprovePreview.payload, isLink: false)
+        applyScan(LoginApprovePreview.scanBody(surveyor: kind == "surveyor"))
+    }
+
     /// ログインの QR は、読んだ時点で要求の中身（ブラウザ・場所・時刻）を受け取ってから承認させる。
     private func prepare(_ qr: ArtsQR) async {
         guard case .login(let payload, _) = qr else { return }
+        if LoginApprovePreview.kind != nil {
+            applyScan(LoginApprovePreview.scanBody(surveyor: LoginApprovePreview.isSurveyor))
+            return
+        }
         let a = account.account
         let r = await account.run { () async -> ServerReply in await a.loginScan(payload) }
-        guard r.ok, let req = r.body["request"] as? [String: Any] else {
+        guard r.ok else {
             message = ArtsAccount.message(r)
             done = true
             return
         }
+        applyScan(r.body)
+    }
+
+    private func applyScan(_ body: [String: Any]) {
+        guard let req = body["request"] as? [String: Any] else {
+            message = ArtsAccount.message(ServerReply(code: 400, body: body))
+            done = true
+            return
+        }
+        surveyorLogin = LoginApproveCopy.isSurveyor(mode: req["mode"] as? String, target: req["target"] as? String)
         var lines: [String] = []
-        if let ua = req["ua"] as? String { lines.append("ブラウザ: \(String(ua.prefix(80)))") }
+        if let ua = req["ua"] as? String { lines.append(LoginApproveCopy.deviceLine(surveyor: surveyorLogin, ua: ua)) }
         if let ip = req["ip"] as? String { lines.append("場所（IP）: \(ip)") }
         if let at = (req["at"] as? String).flatMap(ArtsTime.parse) { lines.append("時刻: \(at.formatted(date: .omitted, time: .standard))") }
-        if let target = req["target"] as? String { lines.append("入る先: \(target == "admin" ? "管理コンソール" : target == "portal" ? "会員ポータル" : target)") }
+        if let target = req["target"] as? String { lines.append(LoginApproveCopy.targetLine(target)) }
         detail = lines.joined(separator: "\n")
-        loginReady = (r.body["can_approve"] as? Bool) ?? true
-        if !loginReady { message = "PC とこの端末の場所が違います。同じ端末で開いたリンクだけ承認できます。" }
+        loginReady = (body["can_approve"] as? Bool) ?? true
+        if !loginReady { message = LoginApproveCopy.locationMismatch(surveyor: surveyorLogin) }
     }
 
     private func act(_ qr: ArtsQR, approve: Bool) async {
@@ -572,6 +613,11 @@ struct ArtsQRReadSheet: View {
         if case .storeLink(let url) = qr {
             openURL(url)
             done = true
+            return
+        }
+        if LoginApprovePreview.kind != nil, case .login = qr {
+            done = true
+            message = approve ? LoginApproveCopy.approved(surveyor: surveyorLogin) : LoginApproveCopy.denied()
             return
         }
         let r = await account.run { () async -> ServerReply in
@@ -593,7 +639,7 @@ struct ArtsQRReadSheet: View {
         }
         done = true
         switch qr {
-        case .login: message = approve ? "承認しました。PC の画面が進みます。" : "断りました。"
+        case .login: message = approve ? LoginApproveCopy.approved(surveyor: surveyorLogin) : LoginApproveCopy.denied()
         case .enroll: message = "申し込みました。QR を出した端末で承認されるのを待っています。"
         case .recover: message = "申し出ました。管理者の承認を待っています。"
         case .transfer: message = "この端末へ移しました。"
