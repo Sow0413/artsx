@@ -981,7 +981,7 @@ struct SurveyMapView: UIViewRepresentable {
                 controlAnnotations.removeValue(forKey: id)
             }
             for point in points {
-                let title = point.name
+                let title = point.mapLabel
                 let observed = SurveyMarkLayer.markShape(point) == .observed
                 if let existing = controlAnnotations[point.id] {
                     existing.coordinate = CLLocationCoordinate2D(

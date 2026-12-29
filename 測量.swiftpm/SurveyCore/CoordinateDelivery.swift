@@ -52,7 +52,7 @@ public struct CoordinateBookQuery: Sendable, Equatable {
     }
 
     public static func apply(_ entries: [CoordinateBookEntry], query: CoordinateBookQuery) -> [CoordinateBookEntry] {
-        entries.filter { query.matches($0) }.sorted { $0.name < $1.name }
+        CoordinateBookIdentity.ordered(entries.filter { query.matches($0) })
     }
 
     static func day(of date: Date) -> String {
@@ -71,9 +71,9 @@ public enum CoordinateBookIndex {
         known: [ControlPoint],
         setup: SiteDeliverySetup? = nil
     ) -> [CoordinateBookEntry] {
-        var byName: [String: CoordinateBookEntry] = [:]
+        var extras: [String: CoordinateBookEntry] = [:]
         for point in known {
-            byName[point.name] = CoordinateBookEntry(
+            extras[CoordinateBookIdentity.nameKey(point.name)] = CoordinateBookEntry(
                 name: point.name,
                 latitudeDegrees: point.latitudeDegrees,
                 longitudeDegrees: point.longitudeDegrees,
@@ -86,16 +86,21 @@ public enum CoordinateBookIndex {
                 kind: point.kind,
                 source: "既知点",
                 stage: nil,
-                solution: nil
+                solution: nil,
+                recordID: "known-\(point.id.isEmpty ? point.name : point.id)"
             )
         }
         for observation in observations {
-            byName[observation.name] = entry(from: observation, setup: setup)
+            var observed = entry(from: observation, setup: setup)
+            observed.recordID = "obs-\(observation.id.uuidString)"
+            extras[CoordinateBookIdentity.nameKey(observation.name)] = observed
         }
-        for saved in book {
-            byName[saved.name] = saved
+        let bookedNames = Set(book.map { CoordinateBookIdentity.nameKey($0.name) })
+        var merged = book
+        for extra in extras.values where !bookedNames.contains(CoordinateBookIdentity.nameKey(extra.name)) {
+            merged.append(extra)
         }
-        return byName.values.sorted { $0.name < $1.name }
+        return CoordinateBookIdentity.ordered(merged)
     }
 
     public static func entry(

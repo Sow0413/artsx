@@ -561,7 +561,7 @@ struct MapTabView: View {
     }
 
     private var targetTitle: String {
-        field.cadPick?.name ?? field.selectedControlPoint?.name ?? field.basicTarget?.name ?? "測設"
+        field.cadPick?.name ?? field.selectedControlPoint?.mapLabel ?? field.basicTarget.map(field.bookDisplayLabel) ?? "測設"
     }
 
     private var bigDistance: String? {
@@ -880,7 +880,7 @@ struct MapLoadMenu: View {
             }
             .accessibilityIdentifier("toggle-tiles")
             if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.nearestShownMark() {
-                Button(point.name) { field.selectControlPoint(point.id) }
+                Button(point.mapLabel) { field.selectControlPoint(point.id) }
                     .accessibilityIdentifier("pick-imported-point")
             }
             if ProcessInfo.processInfo.arguments.contains("-surveyUITest"), !field.drawing.mapPaths.isEmpty {
