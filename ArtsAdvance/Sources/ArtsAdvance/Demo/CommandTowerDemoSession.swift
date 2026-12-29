@@ -59,6 +59,10 @@ public final class CommandTowerDemoSession {
             session: session
         )
         client.surveyorToken = "demo-surveyor-session"
+        let uiTest = ProcessInfo.processInfo.arguments.contains("-surveyUITest")
+        let root = uiTest
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("artsx-demo-sketches-\(UUID().uuidString)", isDirectory: true)
+            : nil
         return AdvanceStore(
             commander: Commander(client: client),
             surveyor: "demo-surveyor",
@@ -68,7 +72,9 @@ public final class CommandTowerDemoSession {
                              northing: CommandTowerDemoSite.spot(named: "P1")?.northing,
                              easting: CommandTowerDemoSite.spot(named: "P1")?.easting),
             ],
-            controlPoints: CommandTowerDemoSite.controlPoints
+            controlPoints: CommandTowerDemoSite.controlPoints,
+            sketchBucket: .demo,
+            sketchRoot: root
         )
     }
 

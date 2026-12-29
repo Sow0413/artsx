@@ -36,6 +36,7 @@ public final class AdvanceStore {
     public let login: SurveyorLoginStore
     public let site: SiteLifecycleStore
     public let controls: ControlPointStore
+    public let sketches: TowerSketchBook
 
     public private(set) var board: BoardState?
     public private(set) var boardError: String?
@@ -58,7 +59,8 @@ public final class AdvanceStore {
 
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
                 plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
-                controlPoints: [ControlPoint] = []) {
+                controlPoints: [ControlPoint] = [],
+                sketchBucket: TowerSketchBucket = .live, sketchRoot: URL? = nil) {
         self.commander = commander; self.clock = clock
         requests = RequestsStore(commander: commander)
         points = PointListStore(plan: plan, observations: observations)
@@ -68,11 +70,13 @@ public final class AdvanceStore {
         login = SurveyorLoginStore(commander: commander, clock: clock)
         site = SiteLifecycleStore(commander: commander)
         controls = ControlPointStore()
+        sketches = TowerSketchBook(store: TowerSketchStore(bucket: sketchBucket, root: sketchRoot))
         assignment.setPlan(plan)
         if !controlPoints.isEmpty { controls.replace(points: controlPoints, source: "seed") }
         let f: () -> Void = { [weak self] in self?.onChange?() }
         requests.onChange = f; points.onChange = f; assignment.onChange = f; review.onChange = f
         joinQR.onChange = f; login.onChange = f; site.onChange = f; controls.onChange = f
+        sketches.onChange = f
     }
 
     // MARK: 左・中の見え方（ボードから作るだけ）
@@ -84,7 +88,35 @@ public final class AdvanceStore {
         MapMarks.rovers(board, now: clock.now(), correction: controls.activeCorrection,
                         applyCorrection: controls.applyCorrectionToDisplay)
     }
-    public var planMarks: [PlanMark] { MapMarks.plan(points.progress, assignment: assignment.draft) }
+    public var planMarks: [PlanMark] {
+        MapMarks.plan(points.progress, assignment: assignment.draft, observations: points.observations)
+    }
+    public var pointFixes: [String: TowerPointFix] {
+        TowerSketchGeometry.fixes(plan: points.plan, observations: points.observations)
+    }
+    public var sketchLines: [TowerResolvedPath] {
+        sketches.archive.visibleLines.map {
+            TowerSketchGeometry.resolve(id: $0.id, pointIDs: $0.pointIDs, colorCode: $0.colorCode,
+                                        lineStyleCode: $0.lineStyleCode, closed: false, fixes: pointFixes)
+        }
+    }
+    public var sketchAreas: [TowerResolvedPath] {
+        sketches.archive.visibleAreas.map {
+            TowerSketchGeometry.resolve(id: $0.id, pointIDs: $0.pointIDs, colorCode: $0.colorCode,
+                                        lineStyleCode: $0.lineStyleCode, closed: true, fixes: pointFixes)
+        }
+    }
+    public var sketchDraft: TowerResolvedPath? {
+        guard sketches.isDrawing, !sketches.draftPointIDs.isEmpty else { return nil }
+        return TowerSketchGeometry.resolve(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
+            pointIDs: sketches.draftPointIDs,
+            colorCode: sketches.draftColorCode,
+            lineStyleCode: sketches.draftLineStyleCode,
+            closed: sketches.tool == .area && sketches.draftPointIDs.count >= 3,
+            fixes: pointFixes
+        )
+    }
     public var controlMarks: [ControlMark] { MapMarks.controls(controls.points, crs: board?.crs ?? commander.crs) }
     public var mapOverlay: [MapOverlaySample] {
         MapOverlay.samples(plan: planMarks, rovers: roverMarks, controls: controlMarks)
@@ -130,7 +162,7 @@ public final class AdvanceStore {
     // MARK: 開く・回す
     /// 既にある現場を開き直す（/v1/me の site_id）。
     public func open(siteID: String) async {
-        do { try await commander.adoptSite(siteID); site.adopted(siteID); boardError = nil; await assignment.load()
+        do { try await commander.adoptSite(siteID); site.adopted(siteID); sketches.load(siteID: siteID); boardError = nil; await assignment.load()
             _ = try? await commander.loadPack()    // 版がまだ無い現場もある（無ければ版は見ない）
             if let files = try? await commander.fetchPackFiles() { controls.loadPackFiles(files) }
         }

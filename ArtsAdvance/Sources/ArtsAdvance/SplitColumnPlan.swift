@@ -17,11 +17,14 @@ public struct SplitColumnPlan: Equatable, Sendable {
     /// 地図の印を、浮いている左右の板の下へ置かない余白。
     public var plotLeadingInset: Double
     public var plotTrailingInset: Double
+    /// 中央下の主要ボタン列の高さ。
+    public var bottomBarHeight: Double
 
     public init(sidebarMin: Double, sidebarIdeal: Double, sidebarMax: Double,
                 detailMin: Double, detailIdeal: Double, detailMax: Double,
                 contentMin: Double, showsSidebar: Bool,
-                plotLeadingInset: Double? = nil, plotTrailingInset: Double? = nil) {
+                plotLeadingInset: Double? = nil, plotTrailingInset: Double? = nil,
+                bottomBarHeight: Double = 52) {
         self.sidebarMin = sidebarMin
         self.sidebarIdeal = sidebarIdeal
         self.sidebarMax = sidebarMax
@@ -32,6 +35,7 @@ public struct SplitColumnPlan: Equatable, Sendable {
         self.showsSidebar = showsSidebar
         self.plotLeadingInset = plotLeadingInset ?? (showsSidebar ? sidebarIdeal + 20 : 12)
         self.plotTrailingInset = plotTrailingInset ?? (detailIdeal + 20)
+        self.bottomBarHeight = bottomBarHeight
     }
 
     /// 理想幅で見積もった地図の幅。画面の幅から側欄を引いただけ。

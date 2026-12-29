@@ -37,6 +37,8 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         var onSelect: (String) -> Void
         private var tileOverlay: MKTileOverlay?
         private var marks: [String: TowerAnnotation] = [:]
+        private var sketchOverlays: [MKOverlay] = []
+        private var edgeMarks: [TowerAnnotation] = []
         private var fittedToken = -1
         private var tileFailures = 0
 
@@ -56,7 +58,15 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 guard let n = mark.northing, let e = mark.easting,
                       let geo = SitePlane.inverse(northing: n, easting: e, crs: crs) else { continue }
                 let id = "point-mark-\(mark.name)"
-                next[id] = upsert(id: id, coordinate: geo, title: "\(mark.shape.rawValue) \(mark.name)", kind: .point)
+                next[id] = upsert(
+                    id: id,
+                    coordinate: geo,
+                    title: "\(mark.shape.rawValue) \(mark.name)",
+                    kind: .point,
+                    symbolCode: store.sketches.displaySymbol(for: mark.id),
+                    done: mark.shape == .doneDot,
+                    colorIndex: mark.colorIndex
+                )
             }
             for rover in store.roverMarks {
                 let id = "rover-mark-\(rover.roverNo)"
@@ -85,18 +95,62 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 fittedToken = fitToken
                 fit(map: map, annotations: Array(next.values), insets: insets)
             }
+            syncSketches(map: map, store: store, crs: crs)
         }
 
-        private func upsert(id: String, coordinate: (latitude: Double, longitude: Double), title: String, kind: TowerAnnotation.Kind, heading: Double = 0) -> TowerAnnotation {
+        private func syncSketches(map: MKMapView, store: AdvanceStore, crs: String?) {
+            for overlay in sketchOverlays { map.removeOverlay(overlay) }
+            sketchOverlays = []
+            for mark in edgeMarks { map.removeAnnotation(mark) }
+            edgeMarks = []
+            var paths = store.sketchLines + store.sketchAreas
+            if let draft = store.sketchDraft { paths.append(draft) }
+            var edgeIndex = 0
+            for path in paths {
+                let coords = path.vertices.compactMap { vertex -> CLLocationCoordinate2D? in
+                    guard let geo = SitePlane.inverse(northing: vertex.northing, easting: vertex.easting, crs: crs) else { return nil }
+                    return CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude)
+                }
+                guard coords.count >= 2 else { continue }
+                var lineCoords = coords
+                if path.closed, let first = coords.first { lineCoords.append(first) }
+                let line = TowerSketchPolyline(coordinates: lineCoords, count: lineCoords.count)
+                line.colorCode = path.colorCode
+                line.lineStyleCode = path.lineStyleCode
+                map.addOverlay(line, level: .aboveLabels)
+                sketchOverlays.append(line)
+                let skip = path.edges.count > 8
+                for (offset, edge) in path.edges.enumerated() {
+                    if skip && offset % 2 == 1 { continue }
+                    guard let geo = SitePlane.inverse(northing: edge.midNorthing, easting: edge.midEasting, crs: crs) else { continue }
+                    let label = TowerSketchGeometry.edgeLengthText(edge.lengthMeters)
+                    let annotation = TowerAnnotation(
+                        id: "sketch-edge-\(edgeIndex)",
+                        coordinate: CLLocationCoordinate2D(latitude: geo.latitude, longitude: geo.longitude),
+                        title: label,
+                        kind: .edge,
+                        heading: 0
+                    )
+                    edgeIndex += 1
+                    map.addAnnotation(annotation)
+                    edgeMarks.append(annotation)
+                }
+            }
+        }
+
+        private func upsert(id: String, coordinate: (latitude: Double, longitude: Double), title: String, kind: TowerAnnotation.Kind, heading: Double = 0, symbolCode: String? = nil, done: Bool = false, colorIndex: Int? = nil) -> TowerAnnotation {
             let coord = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
             if let existing = marks[id] {
                 existing.coordinate = coord
                 existing.title = title
                 existing.heading = heading
+                existing.symbolCode = symbolCode
+                existing.done = done
+                existing.colorIndex = colorIndex
                 if let view = existing.boundView { view.apply(existing) }
                 return existing
             }
-            return TowerAnnotation(id: id, coordinate: coord, title: title, kind: kind, heading: heading)
+            return TowerAnnotation(id: id, coordinate: coord, title: title, kind: kind, heading: heading, symbolCode: symbolCode, done: done, colorIndex: colorIndex)
         }
 
         private func fit(map: MKMapView, annotations: [TowerAnnotation], insets: CommandPlotInsets) {
@@ -109,7 +163,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             let pad = UIEdgeInsets(
                 top: 88,
                 left: max(24, CGFloat(insets.leading) + 16),
-                bottom: 48,
+                bottom: max(48, CGFloat(insets.bottom) + 8),
                 right: max(24, CGFloat(insets.trailing) + 16)
             )
             map.setVisibleMapRect(rect, edgePadding: pad, animated: false)
@@ -118,6 +172,13 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? MKTileOverlay {
                 return MKTileOverlayRenderer(tileOverlay: tiles)
+            }
+            if let line = overlay as? TowerSketchPolyline {
+                let renderer = MKPolylineRenderer(polyline: line)
+                renderer.strokeColor = TowerSketchPaint.color(line.colorCode)
+                renderer.lineWidth = 3
+                renderer.lineDashPattern = TowerSketchPaint.dash(line.lineStyleCode)
+                return renderer
             }
             return MKOverlayRenderer(overlay: overlay)
         }
@@ -134,33 +195,74 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let mark = view.annotation as? TowerAnnotation else { return }
-            onSelect(mark.markID)
+            if mark.kind != .edge { onSelect(mark.markID) }
             mapView.deselectAnnotation(mark, animated: false)
         }
     }
 }
 
 final class TowerAnnotation: NSObject, MKAnnotation {
-    enum Kind { case point, rover, control }
+    enum Kind { case point, rover, control, edge }
     let markID: String
     dynamic var coordinate: CLLocationCoordinate2D
     var title: String?
     var kind: Kind
     var heading: Double
+    var symbolCode: String?
+    var done: Bool
+    var colorIndex: Int?
     weak var boundView: TowerAnnotationView?
 
-    init(id: String, coordinate: CLLocationCoordinate2D, title: String, kind: Kind, heading: Double) {
+    init(id: String, coordinate: CLLocationCoordinate2D, title: String, kind: Kind, heading: Double, symbolCode: String? = nil, done: Bool = false, colorIndex: Int? = nil) {
         self.markID = id
         self.coordinate = coordinate
         self.title = title
         self.kind = kind
         self.heading = heading
+        self.symbolCode = symbolCode
+        self.done = done
+        self.colorIndex = colorIndex
+    }
+}
+
+final class TowerSketchPolyline: MKPolyline {
+    var colorCode: String = TowerSketchCodes.defaultColor
+    var lineStyleCode: String = TowerSketchCodes.defaultLineStyle
+}
+
+enum TowerSketchPaint {
+    static func color(_ code: String) -> UIColor {
+        switch TowerSketchCodes.displayColor(code) {
+        case "red": return .systemRed
+        case "green": return .systemGreen
+        case "orange": return .systemOrange
+        case "purple": return .systemPurple
+        case "black": return .black
+        default: return .systemBlue
+        }
+    }
+
+    static func dash(_ code: String) -> [NSNumber]? {
+        switch TowerSketchCodes.displayLineStyle(code) {
+        case "dashed": return [8, 6]
+        case "dotted": return [2, 4]
+        case "dash_dot": return [10, 4, 2, 4]
+        case "dash_dot_dot": return [10, 4, 2, 4, 2, 4]
+        default: return nil
+        }
+    }
+
+    static func markColor(_ index: Int?) -> UIColor {
+        let colors: [UIColor] = [.systemBlue, .systemOrange, .systemPurple, .systemPink, .systemTeal, .brown, .systemIndigo, .systemMint, .systemCyan, .systemRed, .gray]
+        guard let index else { return .darkGray }
+        return colors[min(max(index, 0), colors.count - 1)]
     }
 }
 
 final class TowerAnnotationView: MKAnnotationView {
     private let label = UILabel()
     private let arrow = UIImageView()
+    private let glyph = TowerSymbolGlyph()
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -175,6 +277,7 @@ final class TowerAnnotationView: MKAnnotationView {
         arrow.image = UIImage(systemName: "location.north.fill")
         arrow.tintColor = .systemBlue
         arrow.contentMode = .scaleAspectFit
+        addSubview(glyph)
         addSubview(arrow)
         addSubview(label)
     }
@@ -185,9 +288,33 @@ final class TowerAnnotationView: MKAnnotationView {
         accessibilityIdentifier = mark.markID
         accessibilityLabel = mark.title
         isAccessibilityElement = true
-        label.text = " \(mark.title ?? "") "
+        if mark.kind == .edge {
+            glyph.isHidden = true
+            arrow.isHidden = true
+            label.font = .systemFont(ofSize: 10, weight: .semibold)
+            label.text = " \(mark.title ?? "") "
+            label.sizeToFit()
+            let width = max(label.bounds.width + 6, 28)
+            bounds = CGRect(x: 0, y: 0, width: width, height: 16)
+            label.frame = bounds
+            centerOffset = .zero
+            return
+        }
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        let name = mark.kind == .point ? (mark.title?.split(separator: " ").last.map(String.init) ?? mark.title ?? "") : (mark.title ?? "")
+        let status = mark.kind == .point ? (mark.done ? "●" : "◇") : ""
+        label.text = mark.kind == .point ? " \(status) \(name) " : " \(mark.title ?? "") "
         label.sizeToFit()
-        let width = max(label.bounds.width + 8, 36)
+        let showGlyph = mark.kind == .point && mark.symbolCode != nil
+        glyph.isHidden = !showGlyph
+        if showGlyph {
+            glyph.symbolCode = mark.symbolCode
+            glyph.filled = mark.done
+            glyph.ink = TowerSketchPaint.markColor(mark.colorIndex)
+            glyph.setNeedsDisplay()
+        }
+        let glyphW: CGFloat = showGlyph ? 18 : 0
+        let width = max(label.bounds.width + 8 + glyphW, 36)
         let height: CGFloat = mark.kind == .rover ? 34 : 22
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         if mark.kind == .rover {
@@ -197,9 +324,81 @@ final class TowerAnnotationView: MKAnnotationView {
             label.frame = CGRect(x: 0, y: 14, width: width, height: 18)
         } else {
             arrow.isHidden = true
-            label.frame = CGRect(x: 0, y: 0, width: width, height: 22)
+            if showGlyph {
+                glyph.frame = CGRect(x: 2, y: 2, width: 18, height: 18)
+                label.frame = CGRect(x: 20, y: 0, width: width - 20, height: 22)
+            } else {
+                label.frame = CGRect(x: 0, y: 0, width: width, height: 22)
+            }
         }
         centerOffset = CGPoint(x: 0, y: -height / 2)
+    }
+}
+
+/// 図面記号。対応表のコードだけを描き、SF Symbols 名は使わない。
+final class TowerSymbolGlyph: UIView {
+    var symbolCode: String?
+    var filled = false
+    var ink: UIColor = .darkGray
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ rect: CGRect) {
+        guard let code = TowerSketchCodes.displaySymbol(symbolCode) else { return }
+        let box = rect.insetBy(dx: 2, dy: 2)
+        ink.setStroke()
+        ink.setFill()
+        let path = UIBezierPath()
+        path.lineWidth = 1.6
+        switch code {
+        case "circle":
+            path.append(UIBezierPath(ovalIn: box))
+        case "double_circle":
+            path.append(UIBezierPath(ovalIn: box))
+            path.append(UIBezierPath(ovalIn: box.insetBy(dx: 3, dy: 3)))
+        case "triangle":
+            path.move(to: CGPoint(x: box.midX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
+            path.close()
+        case "square", "square_x":
+            path.append(UIBezierPath(rect: box))
+            if code == "square_x" {
+                path.move(to: CGPoint(x: box.minX, y: box.minY))
+                path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+                path.move(to: CGPoint(x: box.maxX, y: box.minY))
+                path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
+            }
+        case "diamond":
+            path.move(to: CGPoint(x: box.midX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.midY))
+            path.addLine(to: CGPoint(x: box.midX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.midY))
+            path.close()
+        case "cross":
+            path.move(to: CGPoint(x: box.minX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+            path.move(to: CGPoint(x: box.maxX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
+        case "plus":
+            path.move(to: CGPoint(x: box.midX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.midX, y: box.maxY))
+            path.move(to: CGPoint(x: box.minX, y: box.midY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.midY))
+        default:
+            break
+        }
+        if filled && ["circle", "triangle", "square", "diamond", "double_circle"].contains(code) {
+            ink.withAlphaComponent(0.28).setFill()
+            path.fill()
+        }
+        path.stroke()
     }
 }
 

@@ -71,7 +71,15 @@ public struct MarksPreviewCanvas: View {
 
     private func selectMark(_ id: String) {
         if id.hasPrefix("point-mark-") {
-            store.selectPoint(String(id.dropFirst("point-mark-".count)))
+            let name = String(id.dropFirst("point-mark-".count))
+            if store.sketches.isDrawing {
+                store.sketches.addPoint(name)
+                return
+            }
+            if store.sketches.tool == .symbol {
+                store.sketches.chooseSymbolPoint(name)
+            }
+            store.selectPoint(name)
         } else if id.hasPrefix("rover-mark-") {
             store.selectRover(String(id.dropFirst("rover-mark-".count)))
         } else if id.hasPrefix("control-mark-") {
@@ -249,7 +257,7 @@ public struct MarksPreviewCanvas: View {
             .accessibilityLabel("\(mark.roverNo) \(mark.mapCaption)")
         case .plan(let name, let shape, let colorIndex):
             Button {
-                store.selectPoint(name)
+                selectMark("point-mark-\(name)")
             } label: {
                 HStack(spacing: 2) {
                     Text(shape.rawValue)
