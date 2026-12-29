@@ -13,7 +13,6 @@ struct ZumenLedgerSection: View {
     var body: some View {
         let plan: ZumenPlan = session.plan
         let isChildDevice: Bool = session.isChild
-        let showingSheet: Bool = session.phase != .idle
         VStack(alignment: .leading, spacing: 12) {
             Text("図面・座標")
                 .font(SurveyType(18, .heavy))
@@ -75,37 +74,50 @@ struct ZumenLedgerSection: View {
             child.attach(field: field, account: account.account, businessSiteID: businessSiteID)
             kui.attach(field: field)
         }
-        .sheet(isPresented: Binding(
-            get: { showingSheet },
-            set: { presented in
-                if !presented { session.close() }
-            }
-        )) {
-            ZumenSendSheet(session: session, field: field, align: align)
+        .background {
+            // 送信・位置合わせ・子機・杭合わせは、それぞれ別の下地から出す。
+            Color.clear
+                .sheet(isPresented: Binding(
+                    get: { session.phase != .idle },
+                    set: { presented in
+                        if !presented { session.close() }
+                    }
+                )) {
+                    ZumenSendSheet(session: session, field: field, align: align)
+                }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { align.isOpen },
-            set: { presented in
-                if !presented { align.close() }
-            }
-        )) {
-            ZumenAlignCover(session: align, field: field)
+        .background {
+            Color.clear
+                .fullScreenCover(isPresented: Binding(
+                    get: { align.isOpen },
+                    set: { presented in
+                        if !presented { align.close() }
+                    }
+                )) {
+                    ZumenAlignCover(session: align, field: field)
+                }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { child.open },
-            set: { presented in
-                if !presented { child.close() }
-            }
-        )) {
-            ZumenChildCover(session: child)
+        .background {
+            Color.clear
+                .fullScreenCover(isPresented: Binding(
+                    get: { child.open },
+                    set: { presented in
+                        if !presented { child.close() }
+                    }
+                )) {
+                    ZumenChildCover(session: child)
+                }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { kui.isOpen },
-            set: { presented in
-                if !presented { kui.close() }
-            }
-        )) {
-            KuiCover(session: kui, field: field)
+        .background {
+            Color.clear
+                .fullScreenCover(isPresented: Binding(
+                    get: { kui.isOpen },
+                    set: { presented in
+                        if !presented { kui.close() }
+                    }
+                )) {
+                    KuiCover(session: kui, field: field)
+                }
         }
     }
 

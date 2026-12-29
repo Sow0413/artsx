@@ -39,6 +39,18 @@ final class StakeFitTests: XCTestCase {
         XCTAssertEqual(CoordinateExchange.parse(data: sima, filename: "点.sima", zone: 7).map(\.name), ["T1"])
     }
 
+    func testPointSheetOverlayDrawsEachStake() {
+        let zone = 7
+        let document = StakeFit.pointSheet([
+            ("K1", 0, 0),
+            ("K2", 0, 10),
+            ("K3", 8, 10),
+        ])
+        let paths = StakeFit.overlayPaths(document: document, transform: .identity, zone: zone)
+        XCTAssertEqual(paths.count, 6)
+        XCTAssertTrue(paths.allSatisfy { $0.coordinates.count >= 2 })
+    }
+
     func testChildStoreClearsOtherSites() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("child-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

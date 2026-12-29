@@ -142,16 +142,47 @@ public enum StakeFit {
 
     public static func overlayPaths(document: DrawingDocument, transform: Similarity2D, zone: Int) -> [GeographicPath] {
         let color = DrawingColor(red: 0.12, green: 0.12, blue: 0.12)
-        return document.entities.compactMap { entity in
+        var paths: [GeographicPath] = []
+        for entity in document.entities {
+            if case let .point(point) = entity.primitive {
+                paths.append(contentsOf: pointCross(point, transform: transform, zone: zone, color: color))
+                continue
+            }
             let stroke = entity.stroke
-            guard stroke.count >= 2 else { return nil }
-            let coords: [GeoCoord] = stroke.compactMap { point in
-                let placed = transform.apply(point)
-                guard let geo = PlaneRectangular.inverse(northingMeters: placed.y, eastingMeters: placed.x, zone: zone) else { return nil }
+            guard stroke.count >= 2 else { continue }
+            let coords = geoCoords(stroke, transform: transform, zone: zone)
+            guard coords.count >= 2 else { continue }
+            paths.append(GeographicPath(coordinates: coords, color: color))
+        }
+        return paths
+    }
+
+    private static func pointCross(_ point: PlanarPoint, transform: Similarity2D, zone: Int, color: DrawingColor) -> [GeographicPath] {
+        let placed = transform.apply(point)
+        let arm = 0.4
+        let horizontal = [
+            PlanarPoint(x: placed.x - arm, y: placed.y),
+            PlanarPoint(x: placed.x + arm, y: placed.y),
+        ]
+        let vertical = [
+            PlanarPoint(x: placed.x, y: placed.y - arm),
+            PlanarPoint(x: placed.x, y: placed.y + arm),
+        ]
+        return [horizontal, vertical].compactMap { stroke in
+            let coords = stroke.compactMap { item -> GeoCoord? in
+                guard let geo = PlaneRectangular.inverse(northingMeters: item.y, eastingMeters: item.x, zone: zone) else { return nil }
                 return GeoCoord(latitudeDegrees: geo.latitudeDegrees, longitudeDegrees: geo.longitudeDegrees)
             }
             guard coords.count >= 2 else { return nil }
             return GeographicPath(coordinates: coords, color: color)
+        }
+    }
+
+    private static func geoCoords(_ stroke: [PlanarPoint], transform: Similarity2D, zone: Int) -> [GeoCoord] {
+        stroke.compactMap { point in
+            let placed = transform.apply(point)
+            guard let geo = PlaneRectangular.inverse(northingMeters: placed.y, eastingMeters: placed.x, zone: zone) else { return nil }
+            return GeoCoord(latitudeDegrees: geo.latitudeDegrees, longitudeDegrees: geo.longitudeDegrees)
         }
     }
 
