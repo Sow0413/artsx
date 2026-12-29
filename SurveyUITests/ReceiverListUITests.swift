@@ -2,18 +2,38 @@ import XCTest
 
 /// 受信機の一覧。おすすめと R10 が出て、Drogger RWS.DC03 の名前は変わらない。
 final class ReceiverListUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
     func testRecommendedReceiversAndR10() {
         let app = XCUIApplication()
         app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         app.launch()
         allowPrompts(app)
+
+        // 前の画面試験が「データ」タブを残すことがある。RTK のボタンは地図にだけある。
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 10), "地図タブが出ない")
+        if !map.isSelected { map.tap() }
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: map)
+        XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: 5), .completed, "地図タブが選ばれない")
+
         let rtk = app.buttons["rtk-entry"]
         XCTAssertTrue(rtk.waitForExistence(timeout: 8), "RTK のボタンが無い")
+        if !rtk.isHittable, app.scrollViews["map-controls"].exists {
+            app.scrollViews["map-controls"].swipeUp()
+        }
+        XCTAssertTrue(rtk.isHittable, "RTK のボタンをタップできない")
         rtk.tap()
         XCTAssertTrue(app.navigationBars["RTK"].waitForExistence(timeout: 6), "RTK のシートが開かない")
+        XCTAssertTrue(app.staticTexts["vidoc-status"].waitForExistence(timeout: 5), "接続の行が無い")
+        shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-connect-ipad" : "rtk-connect-iphone")
+
         let receiver = app.buttons["receiver-model"]
+        for _ in 0..<8 where !receiver.exists || !receiver.isHittable {
+            app.swipeDown()
+        }
         XCTAssertTrue(receiver.waitForExistence(timeout: 6), "受信機の行が無い")
         receiver.tap()
         XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 6), "受信機の一覧が開かない")
@@ -28,6 +48,7 @@ final class ReceiverListUITests: XCTestCase {
         app.buttons["receiver-pick-allynav-r10"].tap()
         XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["receiver-model"].label.contains("R10"), "R10 を選べない")
+        shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-r10-ipad" : "rtk-r10-iphone")
     }
 
     private func allowPrompts(_ app: XCUIApplication) {
@@ -37,7 +58,6 @@ final class ReceiverListUITests: XCTestCase {
             if button.waitForExistence(timeout: 1) { button.tap() }
         }
         if app.buttons["あとで"].waitForExistence(timeout: 2) { app.buttons["あとで"].tap() }
-        if app.buttons["閉じる"].waitForExistence(timeout: 1) { app.buttons["閉じる"].tap() }
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
