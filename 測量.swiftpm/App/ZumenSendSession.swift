@@ -207,6 +207,8 @@ final class ZumenSendSession: ObservableObject {
     private var account: ArtsAccount?
     private var businessSiteID: String?
     private var commanderHint = false
+    /// 確認画面と記憶に使う共有現場。端末側が空でも `/v1/me` の `S-…` を入れる。
+    private var confirmSharedSiteID: String?
 
     var isChild: Bool {
         ZumenLaunch.childPreview || UserDefaults.standard.bool(forKey: "arts.child.joined")
@@ -251,6 +253,7 @@ final class ZumenSendSession: ObservableObject {
         importedSHA256 = ""
         uploadedSHA256 = ""
         allowDeviceOnly = false
+        confirmSharedSiteID = sharedSiteID(from: businessSiteID)
         pendingReturnedZone = false
         refreshDestinationPreview()
         if plan.needsCoordinateChoice {
@@ -279,13 +282,19 @@ final class ZumenSendSession: ObservableObject {
     }
 
     private func refreshDestinationPreview() {
-        let shared = businessSiteID?.hasPrefix("S-") == true
+        let shared = confirmSharedSiteID != nil
         offersDeviceOnly = shared
         if shared, !allowDeviceOnly {
             destinationText = ZumenCopy.sharedDestination
         } else {
             destinationText = ZumenCopy.deviceDestination
         }
+    }
+
+    private func sharedSiteID(from raw: String?) -> String? {
+        let site = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard ZumenSite.isShared(site), ZumenSite.isAllowed(site) else { return nil }
+        return site
     }
 
     func cancel() {
@@ -366,8 +375,12 @@ final class ZumenSendSession: ObservableObject {
             identity: ZumenIdentity(deviceId: identity.deviceId, token: identity.token, surveyorToken: surveyor),
             http: ZumenURLSessionHTTP()
         )
+        let previewShared = destinationText == ZumenCopy.sharedDestination
         let me = await client.me(includeSurveyor: surveyor != nil || commanderHint)
-        let sharedConnected = businessSiteID?.hasPrefix("S-") == true
+        if case let .success(info) = me, info.isCommander, let site = sharedSiteID(from: info.siteID) {
+            confirmSharedSiteID = site
+        }
+        let sharedConnected = confirmSharedSiteID != nil || businessSiteID?.hasPrefix("S-") == true
         let choice = ZumenSite.decide(
             me: me,
             surveyorToken: surveyor,
@@ -389,6 +402,17 @@ final class ZumenSendSession: ObservableObject {
         case let .send(resolved, surveyorHeader):
             site = resolved
             includeSurveyor = surveyorHeader
+            if ZumenSite.shouldRedisplaySharedConfirm(
+                previewShared: previewShared,
+                allowDeviceOnly: allowDeviceOnly,
+                resolvedSite: resolved
+            ) {
+                destinationText = ZumenCopy.sharedDestination
+                offersDeviceOnly = true
+                allowDeviceOnly = false
+                phase = .confirm
+                return
+            }
             destinationText = ZumenSite.isShared(resolved) ? ZumenCopy.sharedDestination : ZumenCopy.deviceDestination
         }
         if cancelFlag.get() { return }
@@ -412,9 +436,7 @@ final class ZumenSendSession: ObservableObject {
         )
         // 送り終わりは一覧の取得を待たない。取得が遅くても閉じられる。
         apply(outcome)
-        if outcome.allSucceeded {
-            rememberDestination(site: site)
-        }
+        rememberDrawingDestination(items: items, succeeded: outcome.allSucceeded)
         if outcome.allSucceeded, !isChild, outcome.uploadedCoordinateSHA256 != nil {
             await fetchReturnedList(client: client, site: site, includeSurveyor: includeSurveyor, outcome: outcome)
         }
@@ -573,15 +595,28 @@ final class ZumenSendSession: ObservableObject {
             returnedList = nil
         }
         apply(outcome)
-        if outcome.allSucceeded {
-            let shared = businessSiteID?.hasPrefix("S-") == true && !allowDeviceOnly
-            rememberDestination(site: shared ? (businessSiteID ?? "S-preview") : (field?.drawing.project?.id ?? "local"))
-        }
+        rememberDrawingDestination(items: items, succeeded: outcome.allSucceeded)
     }
 
-    private func rememberDestination(site: String) {
+    private func rememberDrawingDestination(items: [ZumenFile], succeeded: Bool) {
         guard let field, let project = field.drawing.project else { return }
-        try? ZumenSentStore.saveDeviceOnly(!ZumenSite.isShared(site), projectName: project.name, at: field.drawing.projectsRoot)
+        switch ZumenDrawingSendMemory.afterSend(
+            sentDrawings: items.contains { $0.kind == .drawing },
+            succeeded: succeeded,
+            explicitDeviceOnly: allowDeviceOnly,
+            sharedSiteID: confirmSharedSiteID ?? businessSiteID
+        ) {
+        case .unchanged:
+            return
+        case .clear:
+            try? ZumenSentStore.clearDeviceOnly(projectName: project.name, at: field.drawing.projectsRoot)
+        case let .deviceOnly(sharedSiteID):
+            try? ZumenSentStore.saveDeviceOnly(
+                sharedSiteID: sharedSiteID,
+                projectName: project.name,
+                at: field.drawing.projectsRoot
+            )
+        }
     }
 
     private func apply(_ outcome: ZumenSendOutcome) {

@@ -854,17 +854,25 @@ final class ZumenAlignSession: ObservableObject {
             http: ZumenURLSessionHTTP()
         )
         let me = await client.me(includeSurveyor: surveyor != nil || commanderHint)
-        let deviceOnly: Bool
+        let currentShared = businessSiteID?.hasPrefix("S-") == true ? businessSiteID : {
+            if case let .success(info) = me, info.isCommander { return info.siteID }
+            return businessSiteID
+        }()
+        let remembered: String?
         if let field, let project = field.drawing.project {
-            deviceOnly = ZumenSentStore.loadDeviceOnly(projectName: project.name, at: field.drawing.projectsRoot)
+            remembered = ZumenSentStore.loadDeviceOnlySharedSite(projectName: project.name, at: field.drawing.projectsRoot)
         } else {
-            deviceOnly = false
+            remembered = nil
         }
+        let deviceOnly = ZumenDrawingSendMemory.allowDeviceOnly(
+            rememberedSharedSiteID: remembered,
+            currentSharedSiteID: currentShared
+        )
         let choice = ZumenSite.decide(
             me: me,
             surveyorToken: surveyor,
             deviceSiteID: field?.drawing.project?.id ?? "local",
-            sharedSiteConnected: businessSiteID?.hasPrefix("S-") == true,
+            sharedSiteConnected: currentShared?.hasPrefix("S-") == true,
             allowDeviceOnly: deviceOnly
         )
         switch choice {

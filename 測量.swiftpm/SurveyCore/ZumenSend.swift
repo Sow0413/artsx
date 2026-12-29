@@ -234,6 +234,15 @@ public enum ZumenSite {
         }
     }
 
+    /// 確認画面が端末専用と出したのに、送り先が共有の現場になる時は、送る前に確認へ戻す。
+    public static func shouldRedisplaySharedConfirm(
+        previewShared: Bool,
+        allowDeviceOnly: Bool,
+        resolvedSite: String
+    ) -> Bool {
+        !allowDeviceOnly && !previewShared && isShared(resolvedSite)
+    }
+
     public static func isShared(_ site: String) -> Bool {
         site.hasPrefix("S-")
     }
@@ -355,6 +364,34 @@ public enum ZumenReply {
 public enum ZumenDigest {
     public static func sha256Hex(_ data: Data) -> String {
         SHA256.hex(data)
+    }
+}
+
+/// 図面を送った置き場。位置合わせは、明示して端末専用へ送った共有現場のあいだだけ端末専用を使う。
+public enum ZumenDrawingSendMemory: Equatable, Sendable {
+    case unchanged
+    case clear
+    case deviceOnly(sharedSiteID: String)
+
+    public static func afterSend(
+        sentDrawings: Bool,
+        succeeded: Bool,
+        explicitDeviceOnly: Bool,
+        sharedSiteID: String?
+    ) -> ZumenDrawingSendMemory {
+        guard succeeded, sentDrawings else { return .unchanged }
+        let site = sharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if explicitDeviceOnly, ZumenSite.isShared(site), ZumenSite.isAllowed(site) {
+            return .deviceOnly(sharedSiteID: site)
+        }
+        return .clear
+    }
+
+    public static func allowDeviceOnly(rememberedSharedSiteID: String?, currentSharedSiteID: String?) -> Bool {
+        let remembered = rememberedSharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = currentSharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard ZumenSite.isShared(remembered), ZumenSite.isAllowed(remembered) else { return false }
+        return remembered == current
     }
 }
 

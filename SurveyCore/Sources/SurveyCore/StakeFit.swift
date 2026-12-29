@@ -275,16 +275,24 @@ public enum ZumenSentStore {
         return names
     }
 
-    /// 最後に送った置き場。位置合わせは送信と同じ現場番号を使う。
-    public static func saveDeviceOnly(_ deviceOnly: Bool, projectName: String, at root: URL) throws {
+    /// 図面を端末専用へ送った時の共有現場。位置合わせは同じ共有現場のあいだだけ使う。
+    public static func saveDeviceOnly(sharedSiteID: String, projectName: String, at root: URL) throws {
         let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
-        try JSONEncoder().encode(deviceOnly).write(to: url, options: .atomic)
+        try JSONEncoder().encode(sharedSiteID).write(to: url, options: .atomic)
     }
 
-    public static func loadDeviceOnly(projectName: String, at root: URL) -> Bool {
+    public static func clearDeviceOnly(projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    public static func loadDeviceOnlySharedSite(projectName: String, at root: URL) -> String? {
         guard let url = try? ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json"),
               let data = try? Data(contentsOf: url),
-              let deviceOnly = try? JSONDecoder().decode(Bool.self, from: data) else { return false }
-        return deviceOnly
+              let site = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+        let trimmed = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
