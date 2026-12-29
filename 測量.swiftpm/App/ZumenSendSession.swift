@@ -6,7 +6,6 @@ import UIKit
 #if canImport(Security)
 import Security
 #endif
-import notify
 
 /// 図面送信の長い待ち。業務口の 20 秒では足りない。
 struct ZumenURLSessionHTTP: ZumenHTTP {
@@ -79,55 +78,6 @@ enum ZumenLaunch {
     static var mockPartial: Bool { arguments.contains("-zumenSendMockPartial") }
     static var mockOffline: Bool { arguments.contains("-zumenSendMockOffline") }
     static var mockNoList: Bool { arguments.contains("-zumenSendMockNoList") }
-}
-
-/// 画面試験の送信中を、撮影が終わるまで保つ。
-enum ZumenMockHold {
-    static let note = "com.artshome.artsx.zumen.mock.release"
-
-    static func wait() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let gate = HoldGate(continuation: continuation)
-            gate.start()
-        }
-    }
-
-    static func release() {
-        notify_post(note)
-    }
-
-    private final class HoldGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
-        private var token: Int32 = 0
-
-        init(continuation: CheckedContinuation<Void, Never>) {
-            self.continuation = continuation
-        }
-
-        func start() {
-            let queue = DispatchQueue(label: "zumen.mock.hold")
-            notify_register_dispatch(ZumenMockHold.note, &token, queue) { [weak self] _ in
-                self?.finish()
-            }
-            queue.asyncAfter(deadline: .now() + 45) { [weak self] in
-                self?.finish()
-            }
-        }
-
-        private func finish() {
-            lock.lock()
-            let pending = continuation
-            continuation = nil
-            let registered = token
-            token = 0
-            lock.unlock()
-            if registered != 0 {
-                notify_cancel(registered)
-            }
-            pending?.resume()
-        }
-    }
 }
 
 /// 測量士の印。司令塔と同じ Keychain に置き、UserDefaults には残さない。ログにも出さない。
@@ -427,10 +377,10 @@ final class ZumenSendSession: ObservableObject {
                 }
             }
         )
+        // 送り終わりは一覧の取得を待たない。取得が遅くても閉じられる。
+        apply(outcome)
         if outcome.allSucceeded, !isChild, outcome.uploadedCoordinateSHA256 != nil {
             await fetchReturnedList(client: client, site: site, includeSurveyor: includeSurveyor, outcome: outcome)
-        } else {
-            apply(outcome)
         }
     }
 
@@ -444,16 +394,18 @@ final class ZumenSendSession: ObservableObject {
             uploadedSHA256: outcome.uploadedCoordinateSHA256
         ) {
         case let .list(list):
+            guard phase == .done else { return }
             returnedList = list
             listNotice = ""
         case .unavailable:
+            guard phase == .done else { return }
             returnedList = nil
             listNotice = ""
         case let .failed(failure):
+            guard phase == .done else { return }
             returnedList = nil
             listNotice = failure.reason
         }
-        apply(outcome)
     }
 
     func importReturnedList() {
@@ -502,7 +454,8 @@ final class ZumenSendSession: ObservableObject {
         progressTotal = items.count
         progressDone = 1
         if ZumenLaunch.mockSlow {
-            await ZumenMockHold.wait()
+            // 画面試験の撮影用。本番の送信経路では使わない。
+            try? await Task.sleep(nanoseconds: 40_000_000_000)
         } else {
             try? await Task.sleep(nanoseconds: 80_000_000)
         }

@@ -257,6 +257,9 @@ struct ZumenSendSheet: View {
                     session.importReturnedList()
                 }
             }
+            ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported) {
+                session.close()
+            }
             if !field.bookZoneChoices.isEmpty {
                 Text(ZumenCopy.chooseZone)
                     .font(SurveyType(16, .semibold))
@@ -267,9 +270,6 @@ struct ZumenSendSheet: View {
                         session.markImportedIfBookGrew()
                     }
                 }
-            }
-            ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported) {
-                session.close()
             }
         }
     }

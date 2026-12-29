@@ -220,6 +220,9 @@ public enum ZumenCoordinateFetch {
                 }
                 collected.append(contentsOf: page.points)
                 if let next = page.next {
+                    guard next > start else {
+                        return .failed(ZumenFailure(name: "", reason: ZumenCopy.unreadableReply))
+                    }
                     start = next
                     continue
                 }

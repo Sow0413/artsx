@@ -329,6 +329,16 @@ final class ZumenSendTests: XCTestCase {
         XCTAssertEqual(failure.reason, ZumenCopy.hashMismatch)
     }
 
+    func testFetchStopsWhenNextDoesNotAdvance() async {
+        let http = FakeZumenHTTP()
+        http.replies["GET https://srv.test/zumen/v1/genba/local-1/zahyo?kara=0&kazu=5000"] = (200, Data(#"{"na":"点.csv","sha256":"aa","kazu":1,"takasa_shurui":"不明","kei":null,"chui":[],"kara":0,"tsugi":0,"ten":[{"na":"T1","x":1,"y":2,"z":null}]}"#.utf8))
+        let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
+        let outcome = await ZumenCoordinateFetch.fetchAll(site: "local-1", client: client, includeSurveyor: false, uploadedSHA256: "aa")
+        guard case let .failed(failure) = outcome else { return XCTFail("進まない tsugi で止まらなかった") }
+        XCTAssertEqual(failure.reason, ZumenCopy.unreadableReply)
+        XCTAssertEqual(http.sent.count, 1)
+    }
+
     func testFetchTreatsMissingEndpointAsUnavailable() async {
         let http = FakeZumenHTTP()
         let client = ZumenClient(base: "https://srv.test", identity: ZumenIdentity(deviceId: "d-1", token: "tok"), http: http)
