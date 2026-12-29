@@ -118,7 +118,7 @@ struct PointDetailView: View {
                 }
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
                 if store.capabilities.bookRead {
-                    CommandButton(title: "この点を取り消す", identifier: "book-tombstone", role: .destructive) {
+                    CommandButton(title: "この点を取り消す", role: .destructive, identifier: "book-tombstone") {
                         Task { await store.tombstoneSelected(restore: false) }
                     }
                     CommandButton(title: "取り消しを戻す", identifier: "book-restore") {
