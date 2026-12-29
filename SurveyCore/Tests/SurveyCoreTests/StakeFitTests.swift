@@ -37,6 +37,9 @@ final class StakeFitTests: XCTestCase {
         let sima = Data("A01,1,T1,0,0,0\n".utf8)
         XCTAssertTrue(CoordinateExchange.looksLikeSIMA(String(data: sima, encoding: .utf8)!, filename: "点.csv"))
         XCTAssertEqual(CoordinateExchange.parse(data: sima, filename: "点.sima", zone: 7).map(\.name), ["T1"])
+        let named = Data("点名,北,東\nA01,1,2\nT2,3,4\n".utf8)
+        XCTAssertFalse(CoordinateExchange.looksLikeSIMA(String(data: named, encoding: .utf8)!, filename: "点.csv"))
+        XCTAssertEqual(CoordinateExchange.parse(data: named, filename: "点.csv", zone: 7).map(\.name), ["A01", "T2"])
     }
 
     func testPointSheetOverlayDrawsEachStake() {

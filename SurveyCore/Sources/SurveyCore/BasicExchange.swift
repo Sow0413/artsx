@@ -109,12 +109,22 @@ public enum CoordinateExchange {
     }
 
     /// SIMA は行の先頭が A01。CSV の点名に A01 が入っていても、SIMA とは見ない。
+    /// 1行目が見出しなら CSV とみなす。点名がちょうど A01 でも同じ。
     public static func looksLikeSIMA(_ text: String, filename: String) -> Bool {
         if filename.lowercased().hasSuffix("sima") || filename.lowercased().hasSuffix("sim") { return true }
-        return text.split(whereSeparator: \.isNewline).contains { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            return trimmed.hasPrefix("A01,")
-        }
+        let lines = text.split(whereSeparator: \.isNewline).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+        if let first = lines.first, looksLikeCSVHeader(first) { return false }
+        return lines.contains { $0.hasPrefix("A01,") }
+    }
+
+    private static func looksLikeCSVHeader(_ line: String) -> Bool {
+        let fields = split(line)
+        if fields.contains("点名") { return true }
+        if fields.contains("緯度"), fields.contains("経度") { return true }
+        if fields.contains("北"), fields.contains("東") { return true }
+        return false
     }
 
     private static func split(_ line: String) -> [String] {

@@ -274,4 +274,25 @@ public enum ZumenSentStore {
               let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names
     }
+
+    /// 図面を端末専用へ送った時の共有現場。位置合わせは同じ共有現場のあいだだけ使う。
+    public static func saveDeviceOnly(sharedSiteID: String, projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        try JSONEncoder().encode(sharedSiteID).write(to: url, options: .atomic)
+    }
+
+    public static func clearDeviceOnly(projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    public static func loadDeviceOnlySharedSite(projectName: String, at root: URL) -> String? {
+        guard let url = try? ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json"),
+              let data = try? Data(contentsOf: url),
+              let site = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+        let trimmed = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }

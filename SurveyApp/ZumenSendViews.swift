@@ -168,6 +168,7 @@ struct ZumenLedgerSection: View {
     }
 
     private var businessSiteID: String? {
+        if ZumenLaunch.sharedSitePreview { return "S-0123456789ab" }
         #if canImport(ArtsAdvance) && !SURVEY_PLAYGROUND
         let site = CommandTowerConnection.siteID
         return site.isEmpty ? nil : site

@@ -194,6 +194,7 @@ public enum ZumenSite {
 
     /// `/v1/me` の結果だけで送り先を決める。古い `S-…` は使わない。
     /// `S-…` は commander で site_id がある時だけ。司令塔なのに測量士の印が無い時は止め、端末だけの置き場へは送らない。
+    /// 子機は端末専用を選んでも子機のまま。測量士の印がある司令塔が端末専用を選んだ時だけ、端末の番号へ送り、測量士の印は付けない。
     public static func decide(
         me: Result<ZumenMe, ZumenFailure>,
         surveyorToken: String?,
@@ -208,20 +209,38 @@ public enum ZumenSite {
         case let .success(info):
             if info.isChild { return .child }
             let token = surveyorToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let commanderSite: String?
             if info.isCommander,
                let site = info.siteID?.trimmingCharacters(in: .whitespacesAndNewlines),
                isShared(site),
                isAllowed(site) {
-                if token.isEmpty {
-                    return .stop(reason: ZumenCopy.missingSurveyor, offline: false)
-                }
+                commanderSite = site
+            } else {
+                commanderSite = nil
+            }
+            if commanderSite != nil, token.isEmpty {
+                return .stop(reason: ZumenCopy.missingSurveyor, offline: false)
+            }
+            if allowDeviceOnly {
+                return .send(site: deviceNumber(deviceSiteID), includeSurveyor: false)
+            }
+            if let site = commanderSite {
                 return .send(site: site, includeSurveyor: true)
             }
-            if sharedSiteConnected, !allowDeviceOnly {
+            if sharedSiteConnected {
                 return .stop(reason: ZumenCopy.sharedSiteStandalone, offline: false)
             }
             return .send(site: deviceNumber(deviceSiteID), includeSurveyor: false)
         }
+    }
+
+    /// 確認画面が端末専用と出したのに、送り先が共有の現場になる時は、送る前に確認へ戻す。
+    public static func shouldRedisplaySharedConfirm(
+        previewShared: Bool,
+        allowDeviceOnly: Bool,
+        resolvedSite: String
+    ) -> Bool {
+        !allowDeviceOnly && !previewShared && isShared(resolvedSite)
     }
 
     public static func isShared(_ site: String) -> Bool {
@@ -348,6 +367,34 @@ public enum ZumenDigest {
     }
 }
 
+/// 図面を送った置き場。位置合わせは、明示して端末専用へ送った共有現場のあいだだけ端末専用を使う。
+public enum ZumenDrawingSendMemory: Equatable, Sendable {
+    case unchanged
+    case clear
+    case deviceOnly(sharedSiteID: String)
+
+    public static func afterSend(
+        sentDrawings: Bool,
+        succeeded: Bool,
+        explicitDeviceOnly: Bool,
+        sharedSiteID: String?
+    ) -> ZumenDrawingSendMemory {
+        guard succeeded, sentDrawings else { return .unchanged }
+        let site = sharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if explicitDeviceOnly, ZumenSite.isShared(site), ZumenSite.isAllowed(site) {
+            return .deviceOnly(sharedSiteID: site)
+        }
+        return .clear
+    }
+
+    public static func allowDeviceOnly(rememberedSharedSiteID: String?, currentSharedSiteID: String?) -> Bool {
+        let remembered = rememberedSharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = currentSharedSiteID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard ZumenSite.isShared(remembered), ZumenSite.isAllowed(remembered) else { return false }
+        return remembered == current
+    }
+}
+
 public enum ZumenSiteFiles {
     public static let generatedCoordinateName = "座標一覧.csv"
     public static let generatedMarkerName = ".zumen-generated-coordinates"
@@ -366,6 +413,10 @@ public enum ZumenSiteFiles {
         guard ZumenClassify.kind(fileName: fileName) == .coordinate else { return }
         let url = try ProjectStore.controlCatalogURL(projectName: projectName, at: root, fileName: fileName)
         try data.write(to: url, options: .atomic)
+        if fileName == generatedCoordinateName {
+            let marker = url.deletingLastPathComponent().appendingPathComponent(generatedMarkerName)
+            try? FileManager.default.removeItem(at: marker)
+        }
     }
 
     /// 自動で作った「座標一覧.csv」だけを、今の座標簿から作り直す。利用者が入れた同名ファイルは触らない。
