@@ -202,7 +202,8 @@ extension View {
 }
 
 func commandPrompt(_ title: String) -> Text {
-    Text(title).foregroundStyle(CommandTowerTheme.secondary)
+    // Text を返す foregroundStyle は macOS 14 から。macOS 13 では foregroundColor を使う。
+    Text(title).foregroundColor(CommandTowerTheme.secondary)
 }
 
 struct OptionalAccessibilityID: ViewModifier {
