@@ -26,7 +26,7 @@ struct DetailView: View {
                 case .controlPoints: ControlPointListView(store: store)
                 case .controlPoint: ControlPointDetailView(store: store)
                 case .snapshot: SnapshotShareView(store: store)
-                case .newPoint: NewPointOperationView(store: store)
+                case .newPoint: EmptyView()
                 case .conflicts: ConflictResolveView(store: store)
                 }
             }
