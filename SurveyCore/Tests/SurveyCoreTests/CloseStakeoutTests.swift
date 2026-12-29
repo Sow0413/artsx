@@ -54,7 +54,7 @@ final class CloseStakeoutTests: XCTestCase {
         XCTAssertEqual(plain?.deltaXText, "ΔX 30 cm")
         XCTAssertEqual(plain?.deltaYText, "ΔY 2 cm")
         XCTAssertEqual(plain?.rightText, "右へ 2 cm")
-        XCTAssertEqual(plain?.deltaZText, "ΔZ 切り 12 cm")
+        XCTAssertEqual(plain?.deltaZText, "ΔZ −12 cm")
         let body = plain?.bodyLines.joined(separator: " ") ?? ""
         XCTAssertFalse(body.contains("北"))
         XCTAssertFalse(body.contains("南"))
@@ -102,7 +102,7 @@ final class CloseStakeoutTests: XCTestCase {
         XCTAssertEqual(readout?.forwardCentimeters, 30)
         XCTAssertLessThanOrEqual(abs(readout?.rightCentimeters ?? 99), 2)
         XCTAssertEqual(readout?.forwardText.hasPrefix("前へ"), true)
-        XCTAssertEqual(readout?.deltaZText, "ΔZ 盛り 30 cm")
+        XCTAssertEqual(readout?.deltaZText, "ΔZ ＋30 cm")
         XCTAssertEqual(readout?.northUp, false)
         let body = readout?.bodyLines.joined(separator: " ") ?? ""
         XCTAssertFalse(body.contains("北"))

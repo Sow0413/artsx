@@ -9,8 +9,12 @@ final class CoordinateAndMapTests: XCTestCase {
         XCTAssertEqual(CoordinateText.ellipsoidalHeight(12.4), "楕円体高 12.4m")
         XCTAssertEqual(CoordinateText.ellipsoidalHeight(nil), "楕円体高 —")
         XCTAssertEqual(CoordinateText.orthometricHeight(nil), "標高 未計算")
-        XCTAssertEqual(CoordinateText.cutFill(current: 45.2, design: 50), "盛り 4.80 m")
-        XCTAssertEqual(CoordinateText.cutFill(current: 50.5, design: 50), "切り 0.50 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 45.2, design: 50), "＋4.80 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 50.5, design: 50), "−0.50 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 50, design: 50), "±0.00 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 45.2, design: 50), "プラス4.80 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 50.5, design: 50), "マイナス0.50 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 50, design: 50), "プラスマイナス0.00 m")
         XCTAssertNil(CoordinateText.cutFill(current: 45.2, design: nil))
         XCTAssertEqual(
             CoordinateText.currentLocationLine(position),

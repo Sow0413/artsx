@@ -217,18 +217,18 @@ final class MapResponsivenessTests: XCTestCase {
         app.buttons["basic-stakeout"].tap()
         map.tap()
         let cut = app.staticTexts["stakeout-cutfill"]
-        XCTAssertTrue(cut.waitForExistence(timeout: 8), "盛り切りが無い")
-        XCTAssertTrue(cut.label.contains("高さは未確認"), "ポール高が無いのに切り盛りが出た。今は \(cut.label)")
+        XCTAssertTrue(cut.waitForExistence(timeout: 8), "高さの差が無い")
+        XCTAssertTrue(cut.label.contains("高さは未確認"), "ポール高が無いのに高さの差が出た。今は \(cut.label)")
         assertStakeoutHeightExclusive()
         assertZoneWarningOnce()
         confirmPoleHeight("1.500")
-        XCTAssertTrue(cut.waitForExistence(timeout: 8), "ポール高を入れたあと盛り切りが無い")
-        XCTAssertTrue(cut.label.contains("盛り") || cut.label.contains("切り"), "切り盛りが \(cut.label)")
-        XCTAssertFalse(cut.label.contains("高さは未確認"), "切り盛りを出したのに未確認が残っている。今は \(cut.label)")
+        XCTAssertTrue(cut.waitForExistence(timeout: 8), "ポール高を入れたあと高さの差が無い")
+        XCTAssertTrue(signedHeight(cut.label), "高さの差が \(cut.label)")
+        XCTAssertFalse(cut.label.contains("高さは未確認"), "高さの差を出したのに未確認が残っている。今は \(cut.label)")
         let detail = app.staticTexts["stakeout-height"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5), "高さの詳細行が無い")
-        XCTAssertFalse(detail.label.contains("高さは未確認"), "盛りを出したのに詳細行が未確認のまま。今は \(detail.label)")
-        XCTAssertTrue(detail.label.contains("盛り") || detail.label.contains("切り"), "詳細の高さが \(detail.label)")
+        XCTAssertFalse(detail.label.contains("高さは未確認"), "高さの差を出したのに詳細行が未確認のまま。今は \(detail.label)")
+        XCTAssertTrue(signedHeight(detail.label), "詳細の高さが \(detail.label)")
         assertStakeoutHeightExclusive()
         assertZoneWarningOnce()
         shot("62-stake-height")
@@ -276,7 +276,7 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["precision-dx"].label.contains("ΔX"))
         XCTAssertTrue(app.staticTexts["precision-dy"].label.contains("ΔY"))
         let height = app.staticTexts["precision-dz"].label
-        XCTAssertTrue(height.contains("盛り") || height.contains("切り"))
+        XCTAssertTrue(signedHeight(height), "精密の高さが \(height)")
         XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
         XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
         XCTAssertTrue(app.buttons["map-record"].label.contains("記録"))
@@ -336,16 +336,20 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
     }
 
-    /// 盛り切りと「高さは未確認」は、測設カードに同時に出さない。
+    /// 符号付きの高さと「高さは未確認」は、測設カードに同時に出さない。
     private func assertStakeoutHeightExclusive() {
         let labels = ["stakeout-cutfill", "stakeout-height"].compactMap { id -> String? in
             let text = app.staticTexts[id]
             return text.exists ? text.label : nil
         }
-        let showsCut = labels.contains { $0.contains("盛り") || $0.contains("切り") }
+        let showsCut = labels.contains { signedHeight($0) }
         let showsUnknown = labels.contains { $0.contains("高さは未確認") }
-        XCTAssertFalse(showsCut && showsUnknown, "盛り切りと高さは未確認が同時に出ている。\(labels)")
+        XCTAssertFalse(showsCut && showsUnknown, "高さの差と高さは未確認が同時に出ている。\(labels)")
         XCTAssertTrue(showsCut || showsUnknown, "高さの案内が無い。\(labels)")
+    }
+
+    private func signedHeight(_ label: String) -> Bool {
+        label.contains("＋") || label.contains("−") || label.contains("±")
     }
 
     /// 系の警告は測設カードに1回だけ出す。

@@ -69,15 +69,22 @@ public enum CoordinateText {
         return currentOrthometric - designOrthometric
     }
 
-    /// 設計高より高ければ切り、低ければ盛り。同じ高さの種類どうしだけ。
+    /// 差は設計高から今の地面を引く。＋は上げる、−は下げる。同じ高さの種類どうしだけ。
     public static func cutFill(current: Double?, design: Double?) -> String? {
         guard let current, let design, current.isFinite, design.isFinite else { return nil }
-        let difference = current - design
-        if abs(difference) < 0.005 { return "高さ 0.00 m" }
-        if difference > 0 {
-            return String(format: "切り %.2f m", locale: Locale(identifier: "en_US_POSIX"), difference)
-        }
-        return String(format: "盛り %.2f m", locale: Locale(identifier: "en_US_POSIX"), -difference)
+        let difference = design - current
+        if abs(difference) < 0.005 { return "±0.00 m" }
+        let sign = difference > 0 ? "＋" : "−"
+        return String(format: "%@%.2f m", locale: Locale(identifier: "en_US_POSIX"), sign, abs(difference))
+    }
+
+    /// 読み上げ。画面の符号と同じ向きで、プラスとマイナスを言葉にする。
+    public static func cutFillSpeech(current: Double?, design: Double?) -> String? {
+        guard let shown = cutFill(current: current, design: design) else { return nil }
+        if shown.hasPrefix("±") { return "プラスマイナス0.00 m" }
+        if shown.hasPrefix("＋") { return "プラス" + shown.dropFirst() }
+        if shown.hasPrefix("−") { return "マイナス" + shown.dropFirst() }
+        return shown
     }
 
     public static func currentLocationLine(_ position: GeodeticPosition) -> String {

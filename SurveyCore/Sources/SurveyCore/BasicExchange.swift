@@ -236,8 +236,8 @@ public struct BasicStakeoutGuide: Equatable, Sendable {
 
     public var line: String {
         let height: String
-        if let heightMeters {
-            height = String(format: " 高 %+.2fm", heightMeters)
+        if let heightMeters, let shown = CoordinateText.cutFill(current: heightMeters, design: 0) {
+            height = " \(shown)"
         } else {
             height = " 高さは未確認"
         }

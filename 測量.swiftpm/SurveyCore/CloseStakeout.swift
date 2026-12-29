@@ -133,13 +133,13 @@ public enum CloseStakeout {
         return "\(symbol) \(centimeters) cm"
     }
 
-    /// 今が高いと切り、低いと盛り。案内の高さは今から設計を引いた値。
+    /// 差は設計から今を引く。案内の高さは今から設計を引いた値なので、符号を返す。
     private static func heightLine(_ meters: Double?) -> String {
         guard let meters, meters.isFinite else { return "ΔZ 高さは未確認" }
-        let centimeters = signedCentimeters(meters)
-        if centimeters == 0 { return "ΔZ 高さ 0 cm" }
-        if centimeters > 0 { return "ΔZ 切り \(centimeters) cm" }
-        return "ΔZ 盛り \(-centimeters) cm"
+        let centimeters = -signedCentimeters(meters)
+        if centimeters == 0 { return "ΔZ ±0 cm" }
+        if centimeters > 0 { return "ΔZ ＋\(centimeters) cm" }
+        return "ΔZ −\(-centimeters) cm"
     }
 
     private static func signedCentimeters(_ meters: Double) -> Int {
