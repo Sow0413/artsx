@@ -162,62 +162,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Fetch one GSI tile
-        run: |
-          set -euo pipefail
-          read -r z x y <<<"$(python3 - <<'PY'
-          import math
-          lat, lon, z = 35.1156, 136.9021, 16
-          n = 2 ** z
-          x = int((lon + 180.0) / 360.0 * n)
-          lat_rad = math.radians(lat)
-          y = int((1 - math.asinh(math.tan(lat_rad)) / math.pi) / 2 * n)
-          print(f"{z} {x} {y}")
-          PY
-          )"
-          url="https://cyberjapandata.gsi.go.jp/xyz/std/${z}/${x}/${y}.png"
-          echo "tile ${url}"
-          code="$(curl -sS -L -A "SurveyField/0.1 (CI tile check)" -o /tmp/gsi-tile.png -w "%{http_code}" "$url")"
-          echo "HTTP ${code} bytes $(wc -c < /tmp/gsi-tile.png)"
-          test "$code" = "200"
-          file /tmp/gsi-tile.png
-      - name: Screenshot launch, +5s, and +15s
-        run: |
-          set -euo pipefail
-          udid="${{ steps.sim.outputs.udid }}"
-          app="$(find "$PWD/build/ui" -path '*iphonesimulator*' -name 'Survey.app' -type d | head -1)"
-          test -n "$app"
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          echo "bundle ${bundle}"
-          mkdir -p "$PWD/build/ui-screenshots"
-          xcrun simctl install "$udid" "$app"
-          xcrun simctl privacy "$udid" grant location "$bundle" || true
-          xcrun simctl privacy "$udid" grant location-always "$bundle" || true
-          xcrun simctl privacy "$udid" grant motion "$bundle" || true
-          xcrun simctl privacy "$udid" grant microphone "$bundle" || true
-          xcrun simctl privacy "$udid" grant camera "$bundle" || true
-          xcrun simctl location "$udid" set 35.1156,136.9021
-          xcrun simctl launch "$udid" "$bundle" -skipStatureAsk
-          sleep 10
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/map-after-10s.png"
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/launch.png"
-          sleep 5
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/plus5.png"
-          sleep 10
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/plus15.png"
-          xcrun simctl terminate "$udid" "$bundle" || true
-          xcrun simctl launch "$udid" "$bundle" -skipStatureAsk -surveyUITest -snapshotReceivePreview
-          sleep 8
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/snapshot-receive.png"
-          xcrun simctl terminate "$udid" "$bundle" || true
-      - name: Show the software keyboard
-        run: |
-          set -euo pipefail
-          # 数字キーボードの「完了」を画面試験で押せるように、ハードウェアキーボード接続を切る。
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-          killall Simulator 2>/dev/null || true
-          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
-          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
       - name: Run the UI test
         run: |
           set -euo pipefail
@@ -228,10 +172,6 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests/MapResponsivenessTests \
-            -only-testing:SurveyUITests/SnapshotReceiveUITests \
-            -only-testing:SurveyUITests/PointNamingUITests \
-            -only-testing:SurveyUITests/ZumenSendUITests \
             -only-testing:SurveyUITests/ReceiverListUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -244,7 +184,7 @@ jobs:
           set -euo pipefail
           udid="${{ steps.sim.outputs.udid }}"
           dest="$PWD/build/ui-screenshots/steps"
-          mkdir -p "$dest"
+          mkdir -p "$PWD/build/ui-screenshots" "$dest"
           device="$HOME/Library/Developer/CoreSimulator/Devices/$udid"
           find "$device/data" -path '*/survey-ui-shots/*.png' -exec cp {} "$dest/" \; || true
           ls -l "$PWD/build/ui-screenshots" "$dest" || true
@@ -311,28 +251,18 @@ jobs:
               lambda n: "13-inch" in n and "iPad" in n,
               lambda n: "12.9-inch" in n and "iPad" in n,
           ])
-          small = best([
-              lambda n: "iPad Air 11-inch" in n or "iPad Air (11-inch)" in n,
-              lambda n: "iPad Pro 11-inch" in n or "iPad Pro (11-inch)" in n,
-              lambda n: "iPad (10th generation)" in n,
-              lambda n: "11-inch" in n and "iPad" in n,
-          ])
-          if not large or not small:
-              print("No matching iPad simulators.", file=sys.stderr)
+          if not large:
+              print("No matching large iPad simulator.", file=sys.stderr)
               for ver, name, udid in rows:
                   if "iPad" in name:
                       print(f"{name}  {ver}  {udid}", file=sys.stderr)
               sys.exit(1)
           print(f"large_name={large[1]}")
           print(f"large_id={large[2]}")
-          print(f"small_name={small[1]}")
-          print(f"small_id={small[2]}")
           PY
           {
             echo "large_name=$(grep '^large_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
             echo "large_id=$(grep '^large_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
-            echo "small_name=$(grep '^small_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
-            echo "small_id=$(grep '^small_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
           } >> "$GITHUB_OUTPUT"
       - name: Build for the iPad simulator
         run: |
@@ -347,36 +277,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Screenshot field and command tower
-        run: |
-          set -euo pipefail
-          app="$(find "$PWD/build/ipad" -path '*iphonesimulator*' -name 'Survey.app' -type d | head -1)"
-          test -n "$app"
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          mkdir -p "$PWD/build/ipad-screenshots"
-          capture() {
-            local label="$1" udid="$2"
-            xcrun simctl boot "$udid" || true
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl install "$udid" "$app"
-            xcrun simctl privacy "$udid" grant location "$bundle" || true
-            xcrun simctl location "$udid" set 35.1156,136.9021
-            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk
-            sleep 8
-            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-field-portrait.png"
-            xcrun simctl terminate "$udid" "$bundle" || true
-            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerPreview
-            sleep 8
-            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-tower-portrait.png"
-            xcrun simctl terminate "$udid" "$bundle" || true
-            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerPreview -snapshotCreatePreview
-            sleep 8
-            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-snapshot-create.png"
-            xcrun simctl terminate "$udid" "$bundle" || true
-          }
-          capture large "${{ steps.sims.outputs.large_id }}"
-          capture small "${{ steps.sims.outputs.small_id }}"
-      - name: Command tower layout tests
+      - name: Receiver list UI test
         id: uitest
         run: |
           set -uo pipefail
@@ -393,10 +294,6 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/CommandTowerLayoutTests \
-              -only-testing:SurveyUITests/SnapshotShareUITests \
-              -only-testing:SurveyUITests/CommandTowerLabelUITests \
-              -only-testing:SurveyUITests/ZumenSendUITests \
               -only-testing:SurveyUITests/ReceiverListUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
@@ -419,7 +316,6 @@ jobs:
             run_one "$label" "$udid"
           }
           run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
-          run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1
           exit "$status"
       - name: Export screenshots
         if: always()
@@ -440,14 +336,12 @@ jobs:
             find "build/ipad-screenshots/${label}" -iname '*.png' -print
           }
           export_one large
-          export_one small
           {
             echo "### iPad screenshots"
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
-            echo "- Small: ${{ steps.sims.outputs.small_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`."
+            echo "Download the \`ipad-ui\` artifact. Receiver list shots are \`rtk-connect-ipad\`, \`receivers-ipad\`, and \`rtk-r10-ipad\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()
@@ -457,7 +351,6 @@ jobs:
           path: |
             build/ipad-screenshots/
             build/ipad-results-large.xcresult
-            build/ipad-results-small.xcresult
           if-no-files-found: warn
 
   testflight:

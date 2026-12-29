@@ -41,22 +41,38 @@ final class ReceiverListUITests: XCTestCase {
         XCTAssertTrue(receiver.isHittable, "受信機の行をタップできない")
         receiver.tap()
         XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 6), "受信機の一覧が開かない")
-        XCTAssertTrue(app.staticTexts["おすすめの受信機"].waitForExistence(timeout: 5), "おすすめの欄が無い")
-        XCTAssertTrue(app.buttons["receiver-pick-vidoc"].waitForExistence(timeout: 5), "おすすめに ViDoc が無い")
-        XCTAssertTrue(app.buttons["receiver-pick-allynav-r10"].waitForExistence(timeout: 5), "おすすめに R10 が無い")
+        // iPad の一覧も同じ短いシート。おすすめの下と「つなげる機種」は送らないと出ない。
+        let list = app.descendants(matching: .any)["receiver-list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "受信機の一覧の表が無い")
+        let recommended = app.staticTexts["おすすめの受信機"]
+        reveal(recommended, in: list)
+        XCTAssertTrue(recommended.waitForExistence(timeout: 5), "おすすめの欄が無い")
+        let pickViDoc = app.buttons["receiver-pick-vidoc"]
+        reveal(pickViDoc, in: list)
+        XCTAssertTrue(pickViDoc.waitForExistence(timeout: 5), "おすすめに ViDoc が無い")
+        let pickR10 = app.buttons["receiver-pick-allynav-r10"]
+        reveal(pickR10, in: list)
+        XCTAssertTrue(pickR10.waitForExistence(timeout: 5), "おすすめに R10 が無い")
+        XCTAssertTrue(pickR10.isHittable, "おすすめの R10 をタップできない")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "receivers-ipad" : "receivers-iphone")
-        // おすすめの下にある「つなげる機種」は、一覧を送らないと画面に出ない。
         let r10 = app.buttons["receiver-allynav-r10"]
-        scrollUntilFound(r10, in: app)
-        XCTAssertTrue(r10.exists, "つなげる機種に R10 が無い")
+        reveal(r10, in: list)
+        XCTAssertTrue(r10.waitForExistence(timeout: 3), "つなげる機種に R10 が無い")
+        XCTAssertTrue(r10.isHittable, "つなげる機種の R10 をタップできない")
         let dc03 = app.buttons["receiver-drogger-rws-dc03"]
-        scrollUntilFound(dc03, in: app)
-        XCTAssertTrue(dc03.exists, "RWS.DC03 が一覧に無い")
+        reveal(dc03, in: list)
+        XCTAssertTrue(dc03.waitForExistence(timeout: 3), "RWS.DC03 が一覧に無い")
+        XCTAssertTrue(dc03.isHittable, "RWS.DC03 の行をタップできない")
         XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
-        scrollUntilFound(r10, in: app)
+        reveal(r10, in: list)
+        XCTAssertTrue(r10.isHittable, "つなげる機種の R10 をタップできない")
         r10.tap()
-        XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["receiver-model"].label.contains("R10"), "R10 を選べない")
+        let chosenForm = app.collectionViews["rtk-settings"]
+        XCTAssertTrue(chosenForm.waitForExistence(timeout: 5), "選んだあとの RTK 画面が無い")
+        let chosen = app.buttons["receiver-model"]
+        reveal(chosen, in: chosenForm)
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5), "選んだあとの受信機の行が無い")
+        XCTAssertTrue(chosen.label.contains("R10"), "R10 を選べない")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-r10-ipad" : "rtk-r10-iphone")
     }
 
@@ -68,12 +84,6 @@ final class ReceiverListUITests: XCTestCase {
             } else {
                 scroller.swipeUp()
             }
-        }
-    }
-
-    private func scrollUntilFound(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 where !element.exists {
-            app.swipeUp()
         }
     }
 
