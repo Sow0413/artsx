@@ -1,0 +1,148 @@
+import UIKit
+import XCTest
+
+/// 測設カードの気泡、高さの順、ポール高、小さくする帯を iPhone と iPad で撮る。
+final class StakeoutCardUITests: XCTestCase {
+    private var app = XCUIApplication()
+    private var shotDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("survey-ui-shots", isDirectory: true)
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        try FileManager.default.createDirectory(at: shotDirectory, withIntermediateDirectories: true)
+        app = XCUIApplication()
+        app.launchArguments = [
+            "-surveyUITest",
+            "-skipStatureAsk",
+            "-uitestLatitude", "34.6",
+            "-uitestLongitude", "135.8",
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+        ]
+        app.launch()
+        allowSystemPrompts()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
+    func testStakeoutCardShowsBubbleAndFoldStrip() {
+        openCoordinateStakeout()
+        let bubble = app.descendants(matching: .any)["level-bubble"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 8), "測設カードの気泡が無い")
+        XCTAssertTrue(bubble.frame.intersects(app.frame), "気泡が画面の外")
+        XCTAssertTrue(bubble.label.contains("気泡管"), "気泡の読み上げが \(bubble.label)")
+        let height = app.staticTexts["stakeout-cutfill"]
+        XCTAssertTrue(height.waitForExistence(timeout: 8), "高さの差が無い")
+        if app.staticTexts["stakeout-distance"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-distance"].frame.minY, height.frame.minY, "距離が高さより下にある")
+        }
+        XCTAssertTrue(app.textFields["pole-height-inline"].waitForExistence(timeout: 5), "未確定のポール高欄が開いていない")
+        XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
+        XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
+        XCTAssertTrue(height.frame.intersects(app.frame), "高さが画面の外")
+        XCTAssertTrue(app.buttons["selection-back"].frame.intersects(app.frame), "戻るが画面の外")
+        shot(deviceShot("stakeout-card-expanded"))
+
+        confirmPole("1.500")
+        XCTAssertTrue(app.staticTexts["stakeout-cutfill"].label.contains("＋")
+            || app.staticTexts["stakeout-cutfill"].label.contains("−")
+            || app.staticTexts["stakeout-cutfill"].label.contains("±"),
+            "ポール高のあとの高さが \(app.staticTexts["stakeout-cutfill"].label)")
+        XCTAssertFalse(app.textFields["pole-height-inline"].exists, "確定後もポール高の欄が開いている")
+        app.staticTexts["pole-height-state"].tap()
+        XCTAssertTrue(app.textFields["pole-height-inline"].waitForExistence(timeout: 5), "一行を押してもポール高の欄が開かない")
+        app.buttons["pole-height-apply"].tap()
+        XCTAssertTrue(app.staticTexts["pole-height-state"].waitForExistence(timeout: 5))
+
+        let fold = app.buttons["stakeout-fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), "小さくするが無い")
+        fold.tap()
+        let strip = app.staticTexts["stakeout-folded"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 5), "小さくした帯が無い")
+        XCTAssertTrue(strip.label.contains("測設中"), "帯の文が \(strip.label)")
+        XCTAssertTrue(app.buttons["stakeout-unfold"].waitForExistence(timeout: 5), "開くが無い")
+        XCTAssertTrue(strip.frame.intersects(app.frame), "帯が画面の外")
+        shot(deviceShot("stakeout-card-folded"))
+
+        app.buttons["stakeout-unfold"].tap()
+        XCTAssertTrue(app.buttons["stakeout-stop"].waitForExistence(timeout: 5), "開いても測設が終わっている")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "開いても気泡が無い")
+        XCTAssertTrue(app.staticTexts["stakeout-cutfill"].waitForExistence(timeout: 5), "開いても高さが無い")
+        app.buttons["stakeout-stop"].tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.descendants(matching: .any)["stakeout-guide"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "測設をやめても案内が残る")
+    }
+
+    private func openCoordinateStakeout() {
+        let export = app.buttons["tab-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8), "出すタブが無い")
+        export.tap()
+        let coordinate = app.buttons["open-coordinate"]
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 8), "座標測設が無い")
+        coordinate.tap()
+        let sheet = app.scrollViews["screen-coordinate"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "座標測設が開かない")
+        replace(app.textFields["stakeout-height"], with: "50")
+        let stake = app.buttons["basic-stakeout"]
+        XCTAssertTrue(stake.waitForExistence(timeout: 5), "この座標へが無い")
+        if !stake.isHittable { sheet.swipeUp() }
+        stake.tap()
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5), "地図タブが無い")
+        map.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["stakeout-guide"].waitForExistence(timeout: 8), "測設カードが開かない")
+    }
+
+    private func confirmPole(_ meters: String) {
+        let field = app.textFields["pole-height-inline"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "ポール高の欄が無い")
+        field.tap()
+        field.typeText(meters)
+        app.buttons["pole-height-apply"].tap()
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) にならない。今は \(state.label)")
+    }
+
+    private func replace(_ field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let current = (field.value as? String) ?? ""
+        if !current.isEmpty, current != "高さ m", current != "任意" {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 12)))
+        }
+        field.typeText(text)
+    }
+
+    private func deviceShot(_ stem: String) -> String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "\(stem)-ipad" : "\(stem)-iphone"
+    }
+
+    private func allowSystemPrompts() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let labels = ["Allow While Using App", "Allow Once", "Allow", "OK", "許可", "Appの使用中は許可", "アプリの使用中は許可", "一度だけ許可"]
+        for _ in 0..<3 {
+            let alert = springboard.alerts.firstMatch
+            guard alert.waitForExistence(timeout: 2) else { return }
+            var tapped = false
+            for label in labels where alert.buttons[label].exists {
+                alert.buttons[label].tap()
+                tapped = true
+                break
+            }
+            if !tapped, alert.buttons.firstMatch.exists {
+                alert.buttons.firstMatch.tap()
+            }
+        }
+    }
+
+    private func shot(_ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let url = shotDirectory.appendingPathComponent("\(name).png")
+        try? screenshot.pngRepresentation.write(to: url)
+    }
+}

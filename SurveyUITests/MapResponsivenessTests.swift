@@ -146,6 +146,7 @@ final class MapResponsivenessTests: XCTestCase {
         stake.tap()
         assertStakeoutOffsetsVisible()
         XCTAssertTrue(app.staticTexts["stakeout-zone"].label.contains("第VI系"))
+        assertStakeoutCardLayout()
         assertLoadMenuStays()
         shot("56-stakeout")
         let stop = app.buttons["stakeout-stop"]
@@ -231,7 +232,9 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(signedHeight(detail.label), "詳細の高さが \(detail.label)")
         assertStakeoutHeightExclusive()
         assertZoneWarningOnce()
+        assertStakeoutCardLayout()
         shot("62-stake-height")
+        foldAndUnfoldStakeout(shotPrefix: "62")
     }
 
     func testPrecisionStakeoutFacesTheRod() {
@@ -263,6 +266,8 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(forward.waitForExistence(timeout: 8), "精密の前が出ない")
         let right = app.staticTexts["precision-right"]
         XCTAssertTrue(right.waitForExistence(timeout: 5), "精密の左右が出ない")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "精密の測設に気泡が無い")
+        XCTAssertLessThan(forward.frame.minY, app.staticTexts["precision-dz"].frame.minY, "精密の高さが方角より上にある")
         shot("63-precision")
         XCTAssertTrue(forward.label.contains("前へ"))
         XCTAssertTrue(forward.label.contains("cm"))
@@ -319,14 +324,20 @@ final class MapResponsivenessTests: XCTestCase {
 
     /// 測設の切り盛りは、ポール高を入れてから見る。
     private func confirmPoleHeight(_ meters: String) {
-        let field = app.textFields["pole-height-inline"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
         let state = app.staticTexts["pole-height-state"]
-        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
-        // 同じ現場を開き直すと、入れたポール高は残る。未確定のときだけ空欄を確かめる。
+        XCTAssertTrue(state.waitForExistence(timeout: 8), "ポール高の表示が無い")
+        // 同じ現場を開き直すと、入れたポール高は残る。確定後は一行だけ出す。
+        if state.label.contains("ポール高"), state.label.contains(meters), !app.textFields["pole-height-inline"].exists {
+            return
+        }
         if state.label.contains("ポール高"), state.label.contains(meters) {
             return
         }
+        let field = app.textFields["pole-height-inline"]
+        if !field.waitForExistence(timeout: 2) {
+            state.tap()
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "ポール高の欄が無い")
         assertUnconfirmedPoleField(field)
         replace(field, with: meters)
         let apply = app.buttons["pole-height-apply"]
@@ -334,6 +345,8 @@ final class MapResponsivenessTests: XCTestCase {
         apply.tap()
         XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
         XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
+        let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.textFields["pole-height-inline"])
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "ポール高を入れたあとも欄が開いたまま")
     }
 
     /// 符号付きの高さと「高さは未確認」は、測設カードに同時に出さない。
@@ -422,6 +435,7 @@ final class MapResponsivenessTests: XCTestCase {
         let distance = app.staticTexts["cad-distance"]
         let arrived = expectation(for: NSPredicate(format: "label CONTAINS 'あと' OR label CONTAINS '到達'"), evaluatedWith: distance)
         XCTAssertEqual(XCTWaiter().wait(for: [arrived], timeout: 20), .completed, "距離が出ない。表示は \(distance.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "CAD測設に気泡が無い")
         shot("58-cad-target")
         shot("59-cad-guide")
         assertLoadMenuStays()
@@ -489,6 +503,40 @@ final class MapResponsivenessTests: XCTestCase {
         let menu = app.buttons["map-load"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), "読込が隠れた")
         XCTAssertTrue(menu.isHittable || app.frame.intersects(menu.frame), "読込が押せない")
+    }
+
+    /// 測設カードは距離と方角が先、高さはその下。気泡はカードの中に出す。
+    private func assertStakeoutCardLayout() {
+        let bubble = app.descendants(matching: .any)["level-bubble"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5), "測設カードの気泡が無い")
+        XCTAssertTrue(bubble.frame.intersects(app.frame), "測設カードの気泡が画面の外")
+        let height = app.staticTexts["stakeout-cutfill"]
+        XCTAssertTrue(height.waitForExistence(timeout: 5), "高さの差が無い")
+        if app.staticTexts["stakeout-big"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-big"].frame.minY, height.frame.minY, "距離が高さより下にある")
+        }
+        if app.staticTexts["stakeout-north"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-north"].frame.minY, height.frame.minY, "方角が高さより下にある")
+        }
+        XCTAssertTrue(app.buttons["stakeout-stop"].exists, "測設をやめるが無い")
+        XCTAssertTrue(app.buttons["selection-back"].exists, "戻るが無い")
+        XCTAssertTrue(height.isHittable || app.frame.intersects(height.frame), "高さが画面の外")
+        XCTAssertTrue(app.buttons["selection-back"].isHittable || app.frame.intersects(app.buttons["selection-back"].frame), "戻るが画面の外")
+    }
+
+    private func foldAndUnfoldStakeout(shotPrefix: String) {
+        let fold = app.buttons["stakeout-fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), "小さくするが無い")
+        fold.tap()
+        let strip = app.staticTexts["stakeout-folded"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 5), "小さくした帯が無い")
+        XCTAssertTrue(strip.label.contains("測設中"), "帯の文が \(strip.label)")
+        XCTAssertTrue(app.buttons["stakeout-unfold"].waitForExistence(timeout: 5), "開くが無い")
+        XCTAssertTrue(app.buttons["stakeout-unfold"].label.contains("開く"))
+        shot("\(shotPrefix)-stake-folded")
+        app.buttons["stakeout-unfold"].tap()
+        XCTAssertTrue(app.buttons["stakeout-stop"].waitForExistence(timeout: 5), "開いても測設カードが戻らない")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "開いても気泡が無い")
     }
 
     private func assertStakeoutOffsetsVisible() {
@@ -999,6 +1047,7 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("アンテナ高"), "測設カードのアンテナ高が無い")
         XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("確認中"), "測設カードの確認中が無い")
         assertStakeoutHeightExclusive()
+        assertStakeoutCardLayout()
         shot("14-stakeout")
         let mapGCP = app.buttons["basic-gcp"]
         if mapGCP.waitForExistence(timeout: 3), mapGCP.isEnabled {

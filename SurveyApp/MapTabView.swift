@@ -19,6 +19,7 @@ struct MapTabView: View {
     /// 地図の測点名の一覧は押した時だけ開く（常に出すと地図を隠す。2026-12-21 captain）。
     @State private var showsSiteNames = false
     @State private var showsPaywall = false
+    @State private var stakeoutFolded = false
 
     var body: some View {
         GeometryReader { geo in
@@ -327,14 +328,74 @@ struct MapTabView: View {
             PaywallView()
         }
         .sheet(isPresented: Binding(
-            get: { field.mapTargetVisible },
-            set: { if !$0 { field.dismissMapTarget() } }
+            get: { field.mapTargetVisible && !stakeoutFolded },
+            set: { presented in
+                if !presented && !stakeoutFolded { field.dismissMapTarget() }
+            }
         )) {
             mapTargetCard
-                .presentationDetents([.height(field.precisionStakeout ? 752 : 380)])
+                .presentationDetents([.height(stakeoutCardHeight)])
                 .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 752 : 380)))
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(stakeoutCardHeight)))
         }
+        .overlay(alignment: .bottom) {
+            if field.mapTargetVisible && stakeoutFolded {
+                stakeoutFoldStrip
+            }
+        }
+        .onChange(of: field.mapTargetVisible) { _, visible in
+            if !visible { stakeoutFolded = false }
+        }
+    }
+
+    /// 低い画面ではカードを画面の高さに合わせ、精密のときは中を送る。
+    private var stakeoutCardHeight: CGFloat {
+        let screen = UIScreen.main.bounds.height
+        if field.precisionStakeout {
+            return min(752, max(420, screen * 0.86))
+        }
+        if screen < 700 {
+            return min(520, max(400, screen * 0.72))
+        }
+        return min(560, max(460, screen * 0.62))
+    }
+
+    private var stakeoutShortScreen: Bool {
+        UIScreen.main.bounds.height < 700
+            || (UIDevice.current.userInterfaceIdiom == .pad && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
+    }
+
+    private var stakeoutBubbleSize: CGFloat {
+        stakeoutShortScreen ? 36 : 56
+    }
+
+    private var stakeoutActive: Bool {
+        field.basicTarget != nil || field.cadStaking
+    }
+
+    private var stakeoutFoldStrip: some View {
+        HStack(spacing: 12) {
+            Text("測設中　\(targetTitle)")
+                .font(SurveyType(16, .heavy))
+                .foregroundStyle(SurveyColor.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityIdentifier("stakeout-folded")
+            Spacer(minLength: 8)
+            Button("開く") { stakeoutFolded = false }
+                .font(SurveyType(16, .heavy))
+                .foregroundStyle(SurveyColor.blue)
+                .accessibilityIdentifier("stakeout-unfold")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
+        .background(SurveyColor.background)
+        .overlay(alignment: .top) {
+            Rectangle().fill(SurveyColor.line).frame(height: SurveyColor.stroke)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("stakeout-fold-strip")
     }
 
     private func openPaid(_ feature: PaidFeature, action: @escaping () -> Void) {
@@ -375,14 +436,20 @@ struct MapTabView: View {
     private struct StakeoutGuideBlock: View {
         var lines: StakeoutLines
         var compact = false
+        var hideOffsets = false
+        var hideDistance = false
 
         var body: some View {
             VStack(alignment: .leading, spacing: 2) {
                 guideLine(lines.zone, "stakeout-zone")
                 guideLine(lines.name, "stakeout-name")
-                guideLine(lines.distance, "stakeout-distance")
-                if !lines.north.isEmpty { guideLine(lines.north, "stakeout-north") }
-                if !lines.east.isEmpty { guideLine(lines.east, "stakeout-east") }
+                if !hideDistance {
+                    guideLine(lines.distance, "stakeout-distance")
+                }
+                if !hideOffsets {
+                    if !lines.north.isEmpty { guideLine(lines.north, "stakeout-north") }
+                    if !lines.east.isEmpty { guideLine(lines.east, "stakeout-east") }
+                }
                 guideLine(lines.height, "stakeout-height")
             }
             .font(.system(size: compact ? 16 : 28, weight: .bold, design: .monospaced))
@@ -419,7 +486,7 @@ struct MapTabView: View {
                         .foregroundStyle(SurveyColor.amber)
                         .accessibilityIdentifier("cad-snap-kind")
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 Button {
                     field.dismissMapTarget()
                 } label: {
@@ -428,111 +495,91 @@ struct MapTabView: View {
                         Text("測設をやめる")
                     }
                     .font(SurveyType(15, .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
             }
-            // 測設中は現在地の板が隠れる。ポール高はここで確認する。
-            PoleHeightRow(
-                line: field.poleHeightLine,
-                meters: field.instrument.poleMeters,
-                confirmed: field.instrument.poleHeightConfirmed,
-                onCommit: { field.confirmPoleHeight($0) }
-            )
-            if let offset = field.sameNameOffsetLine {
-                Text(offset)
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("same-name-offset")
+            if stakeoutActive {
+                Button("小さくする") { stakeoutFolded = true }
+                    .font(SurveyType(16, .heavy))
+                    .foregroundStyle(SurveyColor.blue)
+                    .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
+                    .accessibilityIdentifier("stakeout-fold")
             }
-            if let readout = field.precisionReadout {
-                PrecisionDial(readout: readout.close)
-                    .frame(height: 190)
-                    .accessibilityIdentifier("precision-dial")
-                Text(readout.close.forwardText)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .accessibilityIdentifier("precision-forward")
-                Text(readout.close.rightText)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .accessibilityIdentifier("precision-right")
-                if readout.close.northUp {
-                    Text("北基準")
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
-                        .foregroundStyle(SurveyColor.amber)
-                        .accessibilityIdentifier("precision-basis")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    stakeoutDistanceRow
+                    stakeoutHeightBlock
+                    StakeoutPoleHeight(
+                        line: field.poleHeightLine,
+                        meters: field.instrument.poleMeters,
+                        confirmed: field.instrument.poleHeightConfirmed,
+                        onCommit: { field.confirmPoleHeight($0) }
+                    )
+                    if let offset = field.sameNameOffsetLine {
+                        Text(offset)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("same-name-offset")
+                    }
+                    if let readout = field.precisionReadout {
+                        PrecisionDial(readout: readout.close)
+                            .frame(height: stakeoutShortScreen ? 140 : 190)
+                            .accessibilityIdentifier("precision-dial")
+                        if readout.close.northUp {
+                            Text("北基準")
+                                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SurveyColor.amber)
+                                .accessibilityIdentifier("precision-basis")
+                        }
+                        Text(readout.close.deltaXText)
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("precision-dx")
+                        Text(readout.close.deltaYText)
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("precision-dy")
+                        Text("\(readout.xText)　\(readout.yText)")
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .accessibilityIdentifier("precision-xy")
+                        Text(readout.zText)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .accessibilityIdentifier("precision-z")
+                    }
+                    if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
+                        StakeoutGuideBlock(lines: lines, compact: true, hideOffsets: true, hideDistance: bigDistance == nil)
+                    }
+                    if field.cadPick != nil, !field.cadStaking {
+                        Button {
+                            openPaid(.cadStakeout) { field.stakeCadPick() }
+                        } label: {
+                            Text("ここへ測設")
+                                .font(SurveyType(20, .heavy))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundStyle(SurveyColor.onAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("cad-stake")
+                    } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
+                        Button {
+                            field.stakeSelectedControlPoint()
+                        } label: {
+                            Text("測設")
+                                .font(SurveyType(20, .heavy))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundStyle(SurveyColor.onAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("stake-selected")
+                    }
                 }
-                Text(readout.close.deltaXText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("precision-dx")
-                Text(readout.close.deltaYText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("precision-dy")
-                Text(readout.close.deltaZText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .foregroundStyle(SurveyColor.amber)
-                    .accessibilityIdentifier("precision-dz")
-                Text("\(readout.xText)　\(readout.yText)")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityIdentifier("precision-xy")
-                Text(readout.zText)
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityIdentifier("precision-z")
-            } else if let cutFill = field.stakeoutCutFill {
-                Text(cutFill)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .foregroundStyle(SurveyColor.amber)
-                    .accessibilityIdentifier("stakeout-cutfill")
-            }
-            if field.precisionReadout == nil, let headline = bigDistance {
-                Text(headline)
-                    .font(.system(size: 44, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.25)
-                    .accessibilityIdentifier(field.cadStaking ? "cad-distance" : "stakeout-big")
-                if field.cadStaking {
-                    Text(field.cadHint)
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .accessibilityIdentifier("cad-hint")
-                }
-            }
-            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
-                StakeoutGuideBlock(lines: lines, compact: true)
-            }
-            if field.cadPick != nil, !field.cadStaking {
-                Button {
-                    openPaid(.cadStakeout) { field.stakeCadPick() }
-                } label: {
-                    Text("ここへ測設")
-                        .font(SurveyType(20, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(SurveyColor.onAccent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cad-stake")
-            } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
-                Button {
-                    field.stakeSelectedControlPoint()
-                } label: {
-                    Text("測設")
-                        .font(SurveyType(20, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(SurveyColor.onAccent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("stake-selected")
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 16) {
                 Button("戻る") { field.dismissMapTarget() }
@@ -546,8 +593,9 @@ struct MapTabView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SurveyColor.background)
+        .accessibilityIdentifier("map-target-card")
         .onAppear {
             if bigDistance == "到達" {
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -557,6 +605,88 @@ struct MapTabView: View {
             if next == "到達" {
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             }
+        }
+    }
+
+    /// 距離と方角を先に出し、気泡はその右。記録は止めない。
+    private var stakeoutDistanceRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let readout = field.precisionReadout {
+                    Text(readout.close.forwardText)
+                        .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .accessibilityIdentifier("precision-forward")
+                    Text(readout.close.rightText)
+                        .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .accessibilityIdentifier("precision-right")
+                } else {
+                    if let headline = bigDistance {
+                        Text(headline)
+                            .font(.system(size: stakeoutShortScreen ? 32 : 44, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.25)
+                            .accessibilityIdentifier(field.cadStaking ? "cad-distance" : "stakeout-big")
+                    } else if let lines = field.basicStakeoutLines, field.basicTarget != nil, !lines.distance.isEmpty {
+                        Text(lines.distance)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityIdentifier("stakeout-distance")
+                    }
+                    if field.cadStaking {
+                        Text(field.cadHint)
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityIdentifier("cad-hint")
+                    }
+                    if let lines = field.basicStakeoutLines, field.basicTarget != nil {
+                        if !lines.north.isEmpty {
+                            Text(lines.north)
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .accessibilityIdentifier("stakeout-north")
+                        }
+                        if !lines.east.isEmpty {
+                            Text(lines.east)
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .accessibilityIdentifier("stakeout-east")
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            RoundBubbleLevel(
+                pitchDegrees: field.receiverPitchDegrees,
+                rollDegrees: field.receiverRollDegrees,
+                diameter: stakeoutBubbleSize
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var stakeoutHeightBlock: some View {
+        if let readout = field.precisionReadout {
+            Text(readout.close.deltaZText)
+                .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .foregroundStyle(SurveyColor.amber)
+                .accessibilityIdentifier("precision-dz")
+        } else if let cutFill = field.stakeoutCutFill {
+            Text(cutFill)
+                .font(.system(size: stakeoutShortScreen ? 32 : 40, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .foregroundStyle(SurveyColor.amber)
+                .accessibilityIdentifier("stakeout-cutfill")
         }
     }
 
@@ -626,10 +756,12 @@ struct MapTabView: View {
                     siteStatusChip
                 }
                 Spacer(minLength: 4)
-                RoundBubbleLevel(
-                    pitchDegrees: field.receiverPitchDegrees,
-                    rollDegrees: field.receiverRollDegrees
-                )
+                if !(field.mapTargetVisible && !stakeoutFolded) {
+                    RoundBubbleLevel(
+                        pitchDegrees: field.receiverPitchDegrees,
+                        rollDegrees: field.receiverRollDegrees
+                    )
+                }
                 RecenterButton(following: field.followUser) {
                     field.recenter()
                 }
