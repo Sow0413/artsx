@@ -18,8 +18,8 @@ enum RTKControlMetrics {
 
 /// 出典の文字。対話しないので RTK ボタンより小さく、薄くてよい。
 enum GSIAttributionMetrics {
-    static let font: Font = .system(size: 9, weight: .medium)
-    static let inkOpacity: Double = 0.78
+    static let font: Font = .system(size: 11, weight: .semibold)
+    static let inkOpacity: Double = 0.92
 }
 
 extension View {

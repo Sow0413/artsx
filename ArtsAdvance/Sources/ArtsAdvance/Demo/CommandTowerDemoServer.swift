@@ -1,0 +1,613 @@
+import Foundation
+
+/// 状態を持つデモ用の業務口。`demo.invalid` 以外へは出さない。
+public final class CommandTowerDemoServer: @unchecked Sendable {
+    public struct Reply: Sendable {
+        public var status: Int
+        public var json: Any
+        public init(status: Int, json: Any) {
+            self.status = status
+            self.json = json
+        }
+    }
+
+    public struct PendingObservation: Equatable, Sendable {
+        public var candidate: ReviewCandidate
+        public var markName: String
+        public var solution: SolutionKind
+        public var northing: Double
+        public var easting: Double
+        public var recordedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var clock: () -> Date
+    private var startedAt: Date
+    private var lastStep: Date
+    private var closed = false
+    private var assignVersion = 3
+    private var changesetVersion = 0
+    private var rovers: [Rover]
+    private var requests: [Join]
+    private var assignments: [String: String]
+    private var donePoints: Set<String>
+    private var adoptedPoints: Set<String>
+    private var observations: [PendingObservation]
+    private var deliveredObs: Set<String> = []
+    private var tickets: [String: Ticket] = [:]
+    private var login: Login?
+    private var obsSerial = 0
+
+    public init(now: Date = Date(), clock: (() -> Date)? = nil) {
+        self.clock = clock ?? { Date() }
+        self.startedAt = now
+        self.lastStep = now
+        self.rovers = Self.initialRovers(now: now)
+        self.requests = Self.initialRequests
+        self.assignments = Self.initialAssignments
+        self.donePoints = ["P1", "P3"]
+        self.adoptedPoints = ["P1"]
+        self.observations = Self.seedObservations(now: now)
+    }
+
+    public func reset(now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        startedAt = now
+        lastStep = now
+        closed = false
+        assignVersion = 3
+        changesetVersion = 0
+        rovers = Self.initialRovers(now: now)
+        requests = Self.initialRequests
+        assignments = Self.initialAssignments
+        donePoints = ["P1", "P3"]
+        adoptedPoints = ["P1"]
+        observations = Self.seedObservations(now: now)
+        deliveredObs = []
+        tickets = [:]
+        login = nil
+        obsSerial = 0
+    }
+
+    /// 試験から位置を読む。
+    public func roverSnapshot() -> [(no: String, lat: Double, lon: Double, heading: Double, hacc: Double, done: Int)] {
+        lock.lock(); defer { lock.unlock() }
+        stepLocked(to: clock())
+        return rovers.map { ($0.no, $0.latitude, $0.longitude, $0.heading, $0.hacc, $0.done) }
+    }
+
+    public func pendingObservations() -> [PendingObservation] {
+        lock.lock(); defer { lock.unlock() }
+        stepLocked(to: clock())
+        return observations.filter { !deliveredObs.contains($0.candidate.obsID) }
+    }
+
+    public func markDelivered(_ obsID: String) {
+        lock.lock(); deliveredObs.insert(obsID); lock.unlock()
+    }
+
+    public func reply(method: String, path: String, body: [String: Any]?) -> Reply {
+        lock.lock(); defer { lock.unlock() }
+        let now = clock()
+        stepLocked(to: now)
+        if closed, path != "/v1/cases", !path.hasPrefix("/v1/login/") {
+            if method == "GET", path.hasSuffix("/board") {
+                return Reply(status: 409, json: ["error": "closed"])
+            }
+        }
+        switch (method, path) {
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/board"):
+            return Reply(status: 200, json: boardJSON(now: now))
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/points"):
+            return Reply(status: 200, json: pointsJSON())
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/requests"):
+            return Reply(status: 200, json: requestsJSON())
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/observations"):
+            return Reply(status: 200, json: observationsJSON())
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/manifest"):
+            return Reply(status: 404, json: ["error": "no_manifest"])
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/pack"):
+            return Reply(status: 200, json: ["files": []])
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/crs"):
+            return Reply(status: 200, json: ["crs": CommandTowerDemoSite.crs, "version": 1])
+        case ("GET", "/v1/cases"):
+            return Reply(status: 200, json: ["cases": [["code": "DEMO", "name": "デモの案件"]]])
+        case ("PUT", "/v1/sites/\(CommandTowerDemoSite.siteID)/assignments"):
+            return saveAssignments(body)
+        case ("POST", "/v1/sites/\(CommandTowerDemoSite.siteID)/changesets"):
+            return adoptChangeset(body)
+        case ("POST", "/v1/sites/\(CommandTowerDemoSite.siteID)/close"):
+            closed = true
+            return Reply(status: 200, json: ["ok": true])
+        case ("POST", "/v1/sites/\(CommandTowerDemoSite.siteID)/tickets"):
+            return issueTicket(now: now)
+        case ("POST", "/v1/login/qr"):
+            return startLogin()
+        default:
+            break
+        }
+        if method == "POST", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/requests/"), path.hasSuffix("/approve") {
+            let rid = String(path.split(separator: "/").dropLast().last ?? "")
+            return decideRequest(rid: rid, body: body, now: now)
+        }
+        if method == "POST", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/members/"), path.hasSuffix("/remove") {
+            let device = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            return removeMember(deviceID: device.removingPercentEncoding ?? device)
+        }
+        if method == "DELETE", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/tickets/") {
+            let tid = String(path.split(separator: "/").last ?? "")
+            tickets[tid] = nil
+            return Reply(status: 200, json: ["ok": true])
+        }
+        if method == "GET", path.hasPrefix("/v1/login/qr/") {
+            return pollLogin()
+        }
+        return Reply(status: 404, json: ["error": "no_route"])
+    }
+
+    // MARK: 操作
+
+    private func saveAssignments(_ body: [String: Any]?) -> Reply {
+        let base = (body?["base_version"] as? NSNumber)?.intValue ?? -1
+        guard base == assignVersion else { return Reply(status: 409, json: ["error": "version_mismatch"]) }
+        var next: [String: String] = [:]
+        if let assign = body?["assign"] as? [String: [String]] {
+            for (rover, points) in assign {
+                for point in points { next[PointName.key(point)] = PointName.key(rover) }
+            }
+        } else if let assign = body?["assign"] as? [String: Any] {
+            for (rover, value) in assign {
+                for point in value as? [String] ?? [] { next[PointName.key(point)] = PointName.key(rover) }
+            }
+        }
+        assignments = next
+        assignVersion += 1
+        retargetLocked()
+        return Reply(status: 200, json: ["version": assignVersion])
+    }
+
+    private func adoptChangeset(_ body: [String: Any]?) -> Reply {
+        let points = body?["points"] as? [[String: Any]] ?? []
+        for point in points {
+            if let name = point["name"] as? String {
+                adoptedPoints.insert(PointName.key(name))
+                donePoints.insert(PointName.key(name))
+            }
+        }
+        changesetVersion += 1
+        refreshCountsLocked()
+        return Reply(status: 200, json: ["version": changesetVersion, "ok": true])
+    }
+
+    private func decideRequest(rid: String, body: [String: Any]?, now: Date) -> Reply {
+        guard let index = requests.firstIndex(where: { $0.rid == rid }) else {
+            return Reply(status: 404, json: ["error": "no_request"])
+        }
+        let approve = body?["approve"] as? Bool ?? false
+        let request = requests.remove(at: index)
+        guard approve else { return Reply(status: 200, json: ["ok": true]) }
+        if rovers.count >= 10 { requests.insert(request, at: index); return Reply(status: 409, json: ["error": "cap_reached"]) }
+        let wanted = (body?["rover_no"] as? String).map(PointName.key)
+        let taken = Set(rovers.map(\.no))
+        let roverNo = wanted.flatMap { taken.contains($0) ? nil : $0 } ?? nextFreeRover()
+        guard let roverNo else {
+            requests.insert(request, at: index)
+            return Reply(status: 409, json: ["error": "rover_no_taken"])
+        }
+        let start = CommandTowerDemoSite.spot(named: "P5") ?? CommandTowerDemoSite.spots[0]
+        rovers.append(Rover(
+            no: roverNo, device: request.device, name: request.name,
+            northing: start.northing - 8, easting: start.easting - 6,
+            heading: 20, hacc: 0.02, battery: 80, fix: "FIX",
+            source: "NTRIP", age: 1.1, correctionOK: true, lastAt: now, staleAfter: nil
+        ))
+        refreshCountsLocked()
+        retargetLocked()
+        return Reply(status: 200, json: ["rover_no": roverNo])
+    }
+
+    private func removeMember(deviceID: String) -> Reply {
+        guard let index = rovers.firstIndex(where: { $0.device == deviceID }) else {
+            return Reply(status: 404, json: ["error": "not_member"])
+        }
+        let no = rovers[index].no
+        rovers.remove(at: index)
+        assignments = assignments.filter { $0.value != no }
+        assignVersion += 1
+        return Reply(status: 200, json: ["ok": true])
+    }
+
+    private func issueTicket(now: Date) -> Reply {
+        let tid = "tid-\(tickets.count + 1)"
+        let ticket = String((0..<24).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
+        let qr = "artsx-join:v1:\(CommandTowerDemoSite.siteNo):\(ticket)"
+        let expires = now.addingTimeInterval(600)
+        tickets[tid] = Ticket(tid: tid, qr: qr, expires: expires)
+        return Reply(status: 200, json: ["qr": qr, "tid": tid, "expires_at": iso(expires)])
+    }
+
+    private func startLogin() -> Reply {
+        let qid = "0123456789abcdef0123456789abcdef"
+        let token = "demoSurveyorToken0001"
+        let qr = "login:v1:\(qid):\(token)"
+        login = Login(qid: qid, qr: qr, token: "demo-surveyor-session")
+        return Reply(status: 200, json: ["qr": qr, "qid": qid])
+    }
+
+    private func pollLogin() -> Reply {
+        guard let login else { return Reply(status: 404, json: ["error": "no_login"]) }
+        return Reply(status: 200, json: ["surveyor_token": login.token])
+    }
+
+    // MARK: 動き
+
+    private func stepLocked(to now: Date) {
+        guard !closed else { return }
+        var remaining = now.timeIntervalSince(lastStep)
+        guard remaining > 0 else { refreshLiveLocked(now: now); return }
+        // 試験で時計を飛ばしても、歩きは細かく進める。一度に進める上限は 10 分。
+        remaining = min(remaining, 600)
+        var cursor = lastStep
+        while remaining > 0 {
+            let dt = min(1, remaining)
+            cursor = cursor.addingTimeInterval(dt)
+            for i in rovers.indices {
+                walkLocked(index: i, dt: dt, now: cursor)
+            }
+            remaining -= dt
+        }
+        lastStep = now
+        refreshCountsLocked()
+        refreshLiveLocked(now: now)
+    }
+
+    private func walkLocked(index: Int, dt: TimeInterval, now: Date) {
+        var rover = rovers[index]
+        if rover.measureLeft > 0 {
+            rover.measureLeft -= dt
+            rover.hacc = max(0.008, rover.hacc * 0.92)
+            rover.heading = (rover.heading + 8 * dt).truncatingRemainder(dividingBy: 360)
+            if rover.measureLeft <= 0, let target = rover.target {
+                finishMeasureLocked(rover: &rover, point: target, now: now)
+            }
+            place(&rover)
+            rovers[index] = rover
+            return
+        }
+        guard let targetName = rover.target, let spot = CommandTowerDemoSite.spot(named: targetName) else {
+            rover.target = nextTargetLocked(for: rover)
+            place(&rover)
+            rovers[index] = rover
+            return
+        }
+        let dn = spot.northing - rover.northing
+        let de = spot.easting - rover.easting
+        let dist = hypot(dn, de)
+        rover.heading = heading(north: dn, east: de)
+        let step = rover.speed * dt
+        if dist <= max(0.45, step) {
+            rover.northing = spot.northing
+            rover.easting = spot.easting
+            rover.measureLeft = rover.measureSeconds
+            rover.hacc = 0.04
+        } else {
+            rover.northing += dn / dist * step
+            rover.easting += de / dist * step
+            rover.hacc = 0.012 + 0.01 * abs(sin(now.timeIntervalSince(startedAt) + Double(index)))
+        }
+        rover.battery = max(12, rover.battery - Int(dt / 40))
+        rover.age = 0.8 + 0.6 * abs(sin(now.timeIntervalSince(startedAt) / 7 + Double(index)))
+        place(&rover)
+        rovers[index] = rover
+    }
+
+    private func finishMeasureLocked(rover: inout Rover, point: String, now: Date) {
+        let key = PointName.key(point)
+        donePoints.insert(key)
+        rover.measureLeft = 0
+        rover.routeDone.insert(key)
+        obsSerial += 1
+        let spot = CommandTowerDemoSite.spot(named: point)
+        let n = (spot?.northing ?? rover.northing) + 0.012
+        let e = (spot?.easting ?? rover.easting) - 0.008
+        let solution: SolutionKind = rover.fix == "FLOAT" ? .float : (rover.fix == "単独" ? .standalone : .fix)
+        let candidate = ReviewCandidate(
+            obsID: "obs-demo-\(obsSerial)",
+            pointUUID: "pt-\(key.lowercased())",
+            pointName: spot?.name ?? point,
+            roverNo: rover.no,
+            solution: solution,
+            horizontalAccuracyMeters: rover.hacc,
+            northing: n, easting: e,
+            deltaMeters: 0.018
+        )
+        observations.append(PendingObservation(
+            candidate: candidate, markName: candidate.pointName, solution: solution,
+            northing: n, easting: e, recordedAt: now
+        ))
+        rover.target = nextTargetLocked(for: rover)
+        if rover.target == nil {
+            rover.routeDone = []
+            rover.target = nextTargetLocked(for: rover)
+        }
+    }
+
+    private func nextTargetLocked(for rover: Rover) -> String? {
+        let mine = assignments.filter { $0.value == rover.no }.map(\.key).sorted { PointName.areInIncreasingOrder($0, $1) }
+        if let next = mine.first(where: { !donePoints.contains($0) && !rover.routeDone.contains($0) }) {
+            return CommandTowerDemoSite.spot(named: next)?.name ?? next
+        }
+        // 担当が終わっても止まらない。芝生の上の計画点を順に回る。
+        let loop = CommandTowerDemoSite.spots.map(\.name)
+        if let current = rover.target, let idx = loop.firstIndex(of: current) {
+            return loop[(idx + 1) % loop.count]
+        }
+        return loop.first
+    }
+
+    private func retargetLocked() {
+        for i in rovers.indices {
+            if let target = rovers[i].target, assignments[PointName.key(target)] == rovers[i].no, !donePoints.contains(PointName.key(target)) {
+                continue
+            }
+            rovers[i].target = nextTargetLocked(for: rovers[i])
+        }
+    }
+
+    private func refreshCountsLocked() {
+        for i in rovers.indices {
+            let no = rovers[i].no
+            let assigned = assignments.filter { $0.value == no }.map(\.key)
+            rovers[i].assigned = assigned.count
+            rovers[i].done = assigned.filter { donePoints.contains($0) }.count
+            rovers[i].adopted = assigned.filter { adoptedPoints.contains($0) }.count
+        }
+    }
+
+    private func refreshLiveLocked(now: Date) {
+        for i in rovers.indices {
+            rovers[i].lastAt = now
+        }
+    }
+
+    private func place(_ rover: inout Rover) {
+        let geo = CommandTowerDemoSite.geo(northing: rover.northing, easting: rover.easting)
+        rover.latitude = geo.latitude
+        rover.longitude = geo.longitude
+    }
+
+    private func heading(north: Double, east: Double) -> Double {
+        var deg = atan2(east, north) * 180 / .pi
+        if deg < 0 { deg += 360 }
+        return deg
+    }
+
+    private func nextFreeRover() -> String? {
+        let taken = Set(rovers.map(\.no))
+        return (1...10).map { String(format: "R%02d", $0) }.first { !taken.contains($0) }
+    }
+
+    // MARK: JSON
+
+    private func boardJSON(now: Date) -> [String: Any] {
+        [
+            "site_id": CommandTowerDemoSite.siteID,
+            "site_no": CommandTowerDemoSite.siteNo,
+            "site_name": CommandTowerDemoSite.siteName,
+            "crs": CommandTowerDemoSite.crs,
+            "assign_version": assignVersion,
+            "cap": 10,
+            "rovers": rovers.map { roverJSON($0, now: now) },
+        ]
+    }
+
+    private func roverJSON(_ rover: Rover, now: Date) -> [String: Any] {
+        [
+            "rover_no": rover.no,
+            "device_id": rover.device,
+            "stale": false,
+            "at": iso(now),
+            "assigned": rover.assigned,
+            "done": rover.done,
+            "adopted": rover.adopted,
+            "status": [
+                "fix": rover.fix,
+                "lat": rover.latitude,
+                "lon": rover.longitude,
+                "heading": rover.heading,
+                "hacc": rover.hacc,
+                "battery": rover.battery,
+                "correction": ["source": rover.source, "age_s": rover.age, "ok": rover.correctionOK],
+            ],
+        ]
+    }
+
+    private func pointsJSON() -> [String: Any] {
+        [
+            "assign_version": assignVersion,
+            "points": CommandTowerDemoSite.spots.map { spot -> [String: Any] in
+                var row: [String: Any] = ["pid": spot.name, "name": spot.name]
+                if let rover = assignments[PointName.key(spot.name)] { row["rover_no"] = rover }
+                if spot.name == "P1" { row["last_label"] = ["name": "K6", "name2": "2号機"] }
+                return row
+            },
+        ]
+    }
+
+    private func requestsJSON() -> [String: Any] {
+        [
+            "children": rovers.count,
+            "cap": 10,
+            "requests": requests.map { ["rid": $0.rid, "device_id": $0.device, "name": $0.name, "at": $0.at] },
+        ]
+    }
+
+    private func observationsJSON() -> [String: Any] {
+        [
+            "observations": observations.map { item -> [String: Any] in
+                [
+                    "obs_id": item.candidate.obsID,
+                    "point_uuid": item.candidate.pointUUID,
+                    "point_name": item.candidate.pointName,
+                    "rover_no": item.candidate.roverNo,
+                    "solution": item.solution.label,
+                    "hacc": item.candidate.horizontalAccuracyMeters as Any,
+                    "northing": item.northing,
+                    "easting": item.easting,
+                    "delta": item.candidate.deltaMeters as Any,
+                    "recorded_at": iso(item.recordedAt),
+                ]
+            },
+        ]
+    }
+
+    private func iso(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    // MARK: 初期値
+
+    private struct Rover {
+        var no: String
+        var device: String
+        var name: String
+        var northing: Double
+        var easting: Double
+        var latitude: Double = 0
+        var longitude: Double = 0
+        var heading: Double
+        var hacc: Double
+        var battery: Int
+        var fix: String
+        var source: String
+        var age: Double
+        var correctionOK: Bool
+        var lastAt: Date
+        var staleAfter: Date?
+        var assigned = 0
+        var done = 0
+        var adopted = 0
+        var target: String?
+        var measureLeft: TimeInterval = 0
+        var measureSeconds: TimeInterval = 9
+        var speed: Double = 1.15
+        var routeDone: Set<String> = []
+    }
+
+    private struct Join {
+        var rid: String
+        var device: String
+        var name: String
+        var at: String
+    }
+
+    private struct Ticket {
+        var tid: String
+        var qr: String
+        var expires: Date
+    }
+
+    private struct Login {
+        var qid: String
+        var qr: String
+        var token: String
+    }
+
+    private static let initialAssignments: [String: String] = [
+        "P1": "R01", "P2": "R01", "P3": "R01",
+        "P4": "R02", "P5": "R02", "P6": "R02",
+        "P7": "R03", "P8": "R03",
+        "P9": "R04", "P10": "R04",
+    ]
+
+    private static let initialRequests: [Join] = [
+        Join(rid: "req-a", device: "dev-a", name: "子機A", at: "08:10"),
+        Join(rid: "req-b", device: "dev-b", name: "子機B", at: "08:16"),
+    ]
+
+    private static func initialRovers(now: Date) -> [Rover] {
+        let starts: [(String, String, String, String, Double, Double, String, Double, Int)] = [
+            ("R01", "dev-r01", "子機1", "P2", -90, -20, "FIX", 0.012, 86),
+            ("R02", "dev-r02", "子機2", "P5", -50, 20, "FLOAT", 0.16, 54),
+            ("R03", "dev-r03", "子機3", "P7", 10, -40, "単独", 1.2, 41),
+            ("R04", "dev-r04", "子機4", "P9", 20, 50, "FIX", 0.02, 62),
+        ]
+        return starts.map { item in
+            let origin = SitePlane.project(latitude: CommandTowerDemoSite.originLatitude, longitude: CommandTowerDemoSite.originLongitude, zone: CommandTowerDemoSite.zone)
+            var rover = Rover(
+                no: item.0, device: item.1, name: item.2,
+                northing: (origin?.northing ?? 0) + item.4,
+                easting: (origin?.easting ?? 0) + item.5,
+                heading: 30, hacc: item.7, battery: item.8, fix: item.6,
+                source: item.6 == "単独" ? "" : "NTRIP", age: item.6 == "FLOAT" ? 12 : 1.2,
+                correctionOK: item.6 == "FIX", lastAt: now, staleAfter: nil,
+                target: item.3, speed: item.0 == "R04" ? 0.95 : 1.15
+            )
+            let geo = CommandTowerDemoSite.geo(northing: rover.northing, easting: rover.easting)
+            rover.latitude = geo.latitude
+            rover.longitude = geo.longitude
+            return rover
+        }
+    }
+
+    private static func seedObservations(now: Date) -> [PendingObservation] {
+        let p3 = CommandTowerDemoSite.spot(named: "P3")!
+        let p6 = CommandTowerDemoSite.spot(named: "P6")!
+        return [
+            PendingObservation(
+                candidate: ReviewCandidate(obsID: "obs-demo-seed-1", pointUUID: "pt-p3", pointName: "P3", roverNo: "R01",
+                                           solution: .fix, horizontalAccuracyMeters: 0.012, northing: p3.northing + 0.01, easting: p3.easting, deltaMeters: 0.02),
+                markName: "P3", solution: .fix, northing: p3.northing + 0.01, easting: p3.easting, recordedAt: now
+            ),
+            PendingObservation(
+                candidate: ReviewCandidate(obsID: "obs-demo-seed-2", pointUUID: "pt-p6", pointName: "P6", roverNo: "R02",
+                                           solution: .float, horizontalAccuracyMeters: 0.18, northing: p6.northing + 0.03, easting: p6.easting, deltaMeters: 0.05),
+                markName: "P6", solution: .float, northing: p6.northing + 0.03, easting: p6.easting, recordedAt: now
+            ),
+        ]
+    }
+}
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// デモの業務口。`demo.invalid` だけを受ける。
+public final class CommandTowerDemoGateway: URLProtocol {
+    nonisolated(unsafe) public static var server = CommandTowerDemoServer()
+
+    public override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == CommandTowerDemoSite.host
+    }
+
+    public override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    public override func stopLoading() {}
+
+    public override func startLoading() {
+        let path = request.url?.path ?? ""
+        let method = request.httpMethod ?? "GET"
+        var bodyData = request.httpBody
+        if bodyData == nil, let stream = request.httpBodyStream {
+            stream.open()
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                data.append(buffer, count: n)
+            }
+            stream.close()
+            bodyData = data
+        }
+        let body = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let reply = Self.server.reply(method: method, path: path, body: body)
+        let data = (try? JSONSerialization.data(withJSONObject: reply.json)) ?? Data("{}".utf8)
+        let url = request.url ?? URL(string: "https://\(CommandTowerDemoSite.host)/")!
+        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

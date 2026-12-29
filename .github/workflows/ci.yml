@@ -373,6 +373,10 @@ jobs:
             sleep 8
             xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-snapshot-create.png"
             xcrun simctl terminate "$udid" "$bundle" || true
+            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerDemo
+            sleep 8
+            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-demo-portrait.png"
+            xcrun simctl terminate "$udid" "$bundle" || true
           }
           capture large "${{ steps.sims.outputs.large_id }}"
           capture small "${{ steps.sims.outputs.small_id }}"
@@ -396,6 +400,8 @@ jobs:
               -only-testing:SurveyUITests/CommandTowerLayoutTests \
               -only-testing:SurveyUITests/SnapshotShareUITests \
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
+              -only-testing:SurveyUITests/CommandTowerDemoUITests \
+              -only-testing:SurveyUITests/MapStatusRowUITests \
               -only-testing:SurveyUITests/ZumenSendUITests \
             -only-testing:SurveyUITests/ZumenAlignUITests \
               -parallel-testing-enabled NO \
@@ -447,7 +453,7 @@ jobs:
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo "- Small: ${{ steps.sims.outputs.small_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`. Alignment shots are \`zumen-align-*\`."
+            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Demo portraits are \`*-demo-portrait.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`. Alignment shots are \`zumen-align-*\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()

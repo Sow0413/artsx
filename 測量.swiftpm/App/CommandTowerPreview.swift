@@ -170,6 +170,7 @@ final class CommandTowerPreviewGateway: URLProtocol {
         return [
             "site_id": siteID,
             "site_no": "000000",
+            "site_name": "画面確認用の現場",
             "crs": "JGD2011/9",
             "assign_version": 3,
             "rovers": [

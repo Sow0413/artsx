@@ -10,6 +10,7 @@ public struct MarksPreviewCanvas: View {
     @Environment(\.commandPlotInsets) private var plotInsets
     @State private var mode = MapMode.map
     @State private var rtkNote = false
+    @State private var fitToken = 0
 
     public init(store: AdvanceStore) { self.store = store }
 
@@ -21,10 +22,7 @@ public struct MarksPreviewCanvas: View {
                 GeometryReader { geo in
                     let spots = Self.layout(store: store, in: geo.size, insets: plotInsets)
                     ZStack(alignment: .topLeading) {
-                        backdrop(geo.size)
-                        ForEach(spots) { spot in
-                            marker(spot).position(spot.point)
-                        }
+                        mapLayer(size: geo.size, spots: spots)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                     .overlay(alignment: .top) { hud }
@@ -47,6 +45,38 @@ public struct MarksPreviewCanvas: View {
                 : Color(red: 0.80, green: 0.86, blue: 0.78)
         case .drawing:
             return scheme == .dark ? Color(red: 0.12, green: 0.13, blue: 0.14) : Color(red: 0.96, green: 0.96, blue: 0.94)
+        }
+    }
+
+    @ViewBuilder private func mapLayer(size: CGSize, spots: [PlotSpot]) -> some View {
+        #if canImport(UIKit) && canImport(MapKit)
+        if mode == .map {
+            CommandTowerMapCanvas(store: store, plotInsets: plotInsets, fitToken: fitToken) { id in
+                selectMark(id)
+            }
+            .frame(width: size.width, height: size.height)
+        } else {
+            backdrop(size)
+            ForEach(spots) { spot in
+                marker(spot).position(spot.point)
+            }
+        }
+        #else
+        backdrop(size)
+        ForEach(spots) { spot in
+            marker(spot).position(spot.point)
+        }
+        #endif
+    }
+
+    private func selectMark(_ id: String) {
+        if id.hasPrefix("point-mark-") {
+            store.selectPoint(String(id.dropFirst("point-mark-".count)))
+        } else if id.hasPrefix("rover-mark-") {
+            store.selectRover(String(id.dropFirst("rover-mark-".count)))
+        } else if id.hasPrefix("control-mark-") {
+            let name = String(id.dropFirst("control-mark-".count))
+            store.selectControlPoint(store.controls.points.first { $0.name == name }?.id)
         }
     }
 
@@ -91,6 +121,12 @@ public struct MarksPreviewCanvas: View {
             HStack(spacing: 6) {
                 modeButton(.map)
                 modeButton(.drawing)
+                Button { fitToken += 1 } label: {
+                    Text("全体表示").rtkControlChrome()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("map-fit-all")
+                .accessibilityLabel("全体表示")
                 Text(statusText)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.primary.opacity(0.78))
@@ -140,8 +176,8 @@ public struct MarksPreviewCanvas: View {
     private var legend: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("● 済み   ◇ 残り   ▲ 基準点")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.65))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.9))
             if let notice = store.projectionNotice {
                 Text(notice)
                     .font(.system(size: 9, weight: .medium))
