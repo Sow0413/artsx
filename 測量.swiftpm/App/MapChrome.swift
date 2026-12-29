@@ -188,6 +188,7 @@ struct LocationPanel: View {
     var levelTilt: Double? = nil
     var poleLine: String? = nil
     var poleMeters: Double = 2
+    var poleConfirmed = false
     var onPole: ((Double) -> Void)? = nil
     var onRecord: (() -> Void)? = nil
     var onGCP: (() -> Void)? = nil
@@ -229,7 +230,7 @@ struct LocationPanel: View {
                     .disabled(onStature == nil)
                 }
                 if let poleLine {
-                    PoleHeightRow(line: poleLine, meters: poleMeters, onCommit: onPole)
+                    PoleHeightRow(line: poleLine, meters: poleMeters, confirmed: poleConfirmed, onCommit: onPole)
                 }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)
@@ -262,7 +263,7 @@ struct LocationPanel: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                 if let poleLine {
-                    PoleHeightRow(line: poleLine, meters: poleMeters, onCommit: onPole)
+                    PoleHeightRow(line: poleLine, meters: poleMeters, confirmed: poleConfirmed, onCommit: onPole)
                 }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)

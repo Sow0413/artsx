@@ -64,40 +64,49 @@ struct RoundBubbleLevel: View {
 struct PoleHeightRow: View {
     var line: String
     var meters: Double
+    var confirmed: Bool
     var onCommit: ((Double) -> Void)?
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(line)
                 .font(SurveyType(12, .heavy))
                 .foregroundStyle(SurveyColor.amber)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
                 .accessibilityIdentifier("pole-height-state")
-            TextField("ポール高 m", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .keyboardType(.decimalPad)
-                .font(SurveyType(12, .heavy))
-                .frame(width: 68, height: 32)
-                .focused($focused)
-                .accessibilityIdentifier("pole-height-inline")
-                .onSubmit(commit)
-            Button("入れる", action: commit)
-                .font(SurveyType(12, .heavy))
-                .accessibilityIdentifier("pole-height-apply")
+            HStack(spacing: 6) {
+                Text("ポール高")
+                    .font(SurveyType(12, .heavy))
+                    .accessibilityIdentifier("pole-height-caption")
+                TextField(confirmed ? "ポール高 m" : "ポール高を入れてください", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .keyboardType(.decimalPad)
+                    .font(SurveyType(12, .heavy))
+                    .frame(minWidth: 68, maxWidth: .infinity, minHeight: 32, maxHeight: 32)
+                    .focused($focused)
+                    .accessibilityIdentifier("pole-height-inline")
+                    .accessibilityLabel("ポール高")
+                    .onSubmit(commit)
+                Button("入れる", action: commit)
+                    .font(SurveyType(12, .heavy))
+                    .accessibilityIdentifier("pole-height-apply")
+            }
         }
         .frame(minHeight: 32)
-        .onAppear {
-            if text.isEmpty { text = String(format: "%.3f", meters) }
-        }
-        .onChange(of: meters) { _, value in
-            text = String(format: "%.3f", value)
-        }
+        .onAppear { syncField() }
+        .onChange(of: meters) { _, _ in syncField() }
+        .onChange(of: confirmed) { _, _ in syncField() }
         .onReceive(NotificationCenter.default.publisher(for: KeyboardDismiss.note)) { _ in
             focused = false
         }
+    }
+
+    private func syncField() {
+        // 未確定の初期値 2.000 は欄に出さない。確定済みに見える。
+        text = confirmed ? String(format: "%.3f", meters) : ""
     }
 
     private func commit() {

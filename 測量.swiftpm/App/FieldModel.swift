@@ -3492,6 +3492,7 @@ final class FieldModel: ObservableObject {
 
     var basicStakeoutLines: StakeoutLines? {
         guard SurveyBuild.basicMode, let target = basicTarget else { return nil }
+        let height = stakeoutHeightLine(for: target)
         guard zoneIsExplicit else {
             return StakeoutLines(
                 zone: "系を選んでください",
@@ -3499,19 +3500,14 @@ final class FieldModel: ObservableObject {
                 distance: "奈良の現場は第VI系です。",
                 north: "",
                 east: "",
-                height: "高さは未確認"
+                height: height
             )
         }
         let zone = PlaneZoneLabel.button(drawing.zone)
         guard let position = navigationReading.position, position.isPlottable,
               let guide = stakeGuide(from: position, to: target) else {
-            return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
+            return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: height)
         }
-        let delivered = deliveredPosition(position)
-        let height = CoordinateText.cutFill(
-            current: stakeoutHeightDifference(current: delivered, target: target),
-            design: 0
-        ) ?? "高さは未確認"
         let close = closeReadout(for: position, guide: guide)
         let north = Self.offsetText(guide.northMeters, positive: "北", negative: "南")
         var east = Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
@@ -3524,6 +3520,16 @@ final class FieldModel: ObservableObject {
             east: east,
             height: height
         )
+    }
+
+    /// 切り盛りか「高さは未確認」か、どちらか一方。系が未選択でも同じ判定にする。
+    private func stakeoutHeightLine(for target: CoordinateBookEntry) -> String {
+        guard let position = navigationReading.position else { return "高さは未確認" }
+        let delivered = deliveredPosition(position)
+        return CoordinateText.cutFill(
+            current: stakeoutHeightDifference(current: delivered, target: target),
+            design: 0
+        ) ?? "高さは未確認"
     }
 
     func refreshPrecisionGate() {
@@ -3574,13 +3580,10 @@ final class FieldModel: ObservableObject {
     }
 
     /// 標高どうし、または楕円体高どうし。基準がそろわないときは高さは未確認。
+    /// 詳細行と同じ文にして、盛りと未確認を同時に出さない。
     var stakeoutCutFill: String? {
-        guard let target = basicTarget, let position = navigationReading.position else { return nil }
-        let delivered = deliveredPosition(position)
-        return CoordinateText.cutFill(
-            current: stakeoutHeightDifference(current: delivered, target: target),
-            design: 0
-        ) ?? "高さは未確認"
+        guard let target = basicTarget, navigationReading.position != nil else { return nil }
+        return stakeoutHeightLine(for: target)
     }
 
     /// ポールは確認済みのとき、下レーザーは測った距離があるときだけ地上高。
