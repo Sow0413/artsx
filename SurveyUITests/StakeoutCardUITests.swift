@@ -33,8 +33,13 @@ final class StakeoutCardUITests: XCTestCase {
         XCTAssertTrue(bubble.label.contains("気泡管"), "気泡の読み上げが \(bubble.label)")
         let height = app.staticTexts["stakeout-cutfill"]
         XCTAssertTrue(height.waitForExistence(timeout: 8), "高さの差が無い")
-        if app.staticTexts["stakeout-distance"].exists {
+        if app.staticTexts["stakeout-big"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-big"].frame.minY, height.frame.minY, "距離が高さより下にある")
+        } else if app.staticTexts["stakeout-distance"].exists {
             XCTAssertLessThan(app.staticTexts["stakeout-distance"].frame.minY, height.frame.minY, "距離が高さより下にある")
+        }
+        if app.staticTexts["stakeout-north"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-north"].frame.minY, height.frame.minY, "方角が高さより下にある")
         }
         XCTAssertTrue(app.textFields["pole-height-inline"].waitForExistence(timeout: 5), "未確定のポール高欄が開いていない")
         XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
@@ -100,7 +105,10 @@ final class StakeoutCardUITests: XCTestCase {
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが無い")
         map.tap()
         let zone = app.staticTexts["map-zone"]
-        XCTAssertTrue(zone.waitForExistence(timeout: 20), "図面が出ない")
+        if !zone.waitForExistence(timeout: 8) {
+            openDrawingOnMap()
+        }
+        XCTAssertTrue(zone.waitForExistence(timeout: 25), "図面が出ない")
         let before = app.staticTexts["survey-points"]
         XCTAssertTrue(before.waitForExistence(timeout: 8), "測点が出ない")
         let beforeCount = Int(before.label.replacingOccurrences(of: "測点 ", with: "")) ?? 0
@@ -174,12 +182,27 @@ final class StakeoutCardUITests: XCTestCase {
     private func confirmPole(_ meters: String) {
         let field = app.textFields["pole-height-inline"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "ポール高の欄が無い")
-        field.tap()
-        field.typeText(meters)
+        replace(field, with: meters)
+        let typed = expectation(for: NSPredicate(format: "value CONTAINS %@", meters), evaluatedWith: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 4), .completed, "ポール高の欄に \(meters) が入らない")
         app.buttons["pole-height-apply"].tap()
         let state = app.staticTexts["pole-height-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
         XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) にならない。今は \(state.label)")
+    }
+
+    private func openDrawingOnMap() {
+        let export = app.buttons["tab-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8), "出すタブが無い")
+        export.tap()
+        let draw = app.buttons["open-draw"]
+        XCTAssertTrue(draw.waitForExistence(timeout: 8), "図面を読み込むが無い")
+        draw.tap()
+        let place = app.buttons["view-on-map"]
+        XCTAssertTrue(place.waitForExistence(timeout: 25), "地図で見るが無い")
+        place.tap()
+        let map = app.buttons["tab-map"]
+        if map.waitForExistence(timeout: 5) { map.tap() }
     }
 
     private func replace(_ field: XCUIElement, with text: String) {

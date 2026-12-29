@@ -329,9 +329,9 @@ struct MapTabView: View {
             PaywallView()
         }
         .sheet(isPresented: Binding(
-            get: { field.mapTargetVisible && !stakeoutFolded },
+            get: { field.tab == .map && field.mapTargetVisible && !stakeoutFolded },
             set: { presented in
-                if !presented && !stakeoutFolded { field.dismissMapTarget() }
+                if !presented && !stakeoutFolded && field.tab == .map { field.dismissMapTarget() }
             }
         )) {
             mapTargetCard
@@ -340,7 +340,7 @@ struct MapTabView: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(stakeoutCardHeight)))
         }
         .overlay(alignment: .bottom) {
-            if field.mapTargetVisible && stakeoutFolded {
+            if field.tab == .map && field.mapTargetVisible && stakeoutFolded {
                 stakeoutFoldStrip
             }
         }

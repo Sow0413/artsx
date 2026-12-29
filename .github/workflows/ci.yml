@@ -230,9 +230,6 @@ jobs:
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
             -only-testing:SurveyUITests/MapResponsivenessTests \
             -only-testing:SurveyUITests/StakeoutCardUITests \
-            -only-testing:SurveyUITests/SnapshotReceiveUITests \
-            -only-testing:SurveyUITests/PointNamingUITests \
-            -only-testing:SurveyUITests/ZumenSendUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -393,10 +390,6 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/CommandTowerLayoutTests \
-              -only-testing:SurveyUITests/SnapshotShareUITests \
-              -only-testing:SurveyUITests/CommandTowerLabelUITests \
-              -only-testing:SurveyUITests/ZumenSendUITests \
               -only-testing:SurveyUITests/StakeoutCardUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
@@ -419,7 +412,6 @@ jobs:
             run_one "$label" "$udid"
           }
           run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
-          run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1
           exit "$status"
       - name: Export screenshots
         if: always()

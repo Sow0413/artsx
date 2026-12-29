@@ -139,7 +139,6 @@ struct StakeoutPoleHeight: View {
                     .contentShape(Rectangle())
                     .onTapGesture { editing = true }
                     .accessibilityIdentifier("pole-height-state")
-                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint("ポール高を直す")
             } else {
                 PoleHeightRow(
