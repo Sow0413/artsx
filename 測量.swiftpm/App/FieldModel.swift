@@ -3459,7 +3459,7 @@ final class FieldModel: ObservableObject {
             aimBasic(entry)
         } else {
             aimBasic(
-                name: bookDisplayLabel(target),
+                name: target.mapLabel,
                 latitude: String(target.latitudeDegrees),
                 longitude: String(target.longitudeDegrees),
                 height: ""
