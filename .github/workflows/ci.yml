@@ -234,6 +234,7 @@ jobs:
             -only-testing:SurveyUITests/PointNamingUITests \
             -only-testing:SurveyUITests/ZumenSendUITests \
             -only-testing:SurveyUITests/ZumenAlignUITests \
+            -only-testing:SurveyUITests/ReceiverListUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -400,6 +401,7 @@ jobs:
               -only-testing:SurveyUITests/ZumenSendUITests \
               -only-testing:SurveyUITests/StakeoutCardUITests \
               -only-testing:SurveyUITests/ZumenAlignUITests \
+              -only-testing:SurveyUITests/ReceiverListUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \

@@ -28,7 +28,29 @@ struct ReceiverModelPicker: View {
         let found = ReceiverCatalog.search(query)
         let ready = found.filter(\.profile.connectable)
         let waiting = found.filter { !$0.profile.connectable }
+        let picks = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ReceiverMakers.picks() : []
         List {
+            if !picks.isEmpty {
+                Section("おすすめの受信機") {
+                    ForEach(Array(picks.enumerated()), id: \.offset) { _, pick in
+                        switch pick {
+                        case .one(let model):
+                            Button { choose(model) } label: { row(model) }
+                                .accessibilityIdentifier("receiver-pick-\(model.id)")
+                        case .maker(let maker):
+                            DisclosureGroup {
+                                ForEach(maker.ready) { model in
+                                    Button { choose(model) } label: { row(model) }
+                                        .accessibilityIdentifier("receiver-pick-\(model.id)")
+                                }
+                            } label: {
+                                Text(pick.title).font(SurveyType(17, .heavy))
+                            }
+                            .accessibilityIdentifier("receiver-pick-\(pick.title)")
+                        }
+                    }
+                }
+            }
             if !ready.isEmpty {
                 Section("つなげる機種") {
                     ForEach(ready) { model in
