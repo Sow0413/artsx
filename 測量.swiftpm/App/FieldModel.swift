@@ -4435,6 +4435,12 @@ final class FieldModel: ObservableObject {
         }
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            try? ZumenSiteFiles.saveCoordinateOriginal(
+                data: data,
+                fileName: filename,
+                projectName: project.name,
+                at: drawing.projectsRoot
+            )
             sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
             try? sequenceStore.save(to: siteDirectory)
             if adoptZone {
@@ -4496,6 +4502,12 @@ final class FieldModel: ObservableObject {
         controlPoints = points
         catalogPoints = points
         try? ProjectStore.saveControlCatalog(data, projectName: project.name, at: drawing.projectsRoot)
+        try? ZumenSiteFiles.saveCoordinateOriginal(
+            data: data,
+            fileName: "control-points.csv",
+            projectName: project.name,
+            at: drawing.projectsRoot
+        )
         try? project.name.write(
             to: siteDirectory.appendingPathComponent("control-points-owner.txt"),
             atomically: true,

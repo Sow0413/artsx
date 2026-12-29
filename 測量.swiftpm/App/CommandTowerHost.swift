@@ -29,7 +29,12 @@ struct CommandTowerHost: View {
                     }
                 )
             } else if ready, let liveStore {
-                AdvanceRootView(store: liveStore, onLeave: onLeave)
+                AdvanceRootView(store: liveStore, onLeave: {
+                    if let token = liveStore.commander.client.surveyorToken {
+                        ZumenSurveyorStore.token = token
+                    }
+                    onLeave()
+                })
             } else {
                 statusBody
             }
@@ -54,6 +59,9 @@ struct CommandTowerHost: View {
             let store = liveStore ?? CommandTowerConnection.makeStore()
             liveStore = store
             await store?.open(siteID: CommandTowerConnection.siteID)
+            if let token = store?.commander.client.surveyorToken {
+                ZumenSurveyorStore.token = token
+            }
             if store?.board == nil {
                 failure = store?.boardError ?? "ボードがありません"
                 showsSettings = true
@@ -66,7 +74,12 @@ struct CommandTowerHost: View {
     private var previewBody: some View {
         Group {
             if ready {
-                AdvanceRootView(store: CommandTowerPreview.store, onLeave: onLeave)
+                AdvanceRootView(store: CommandTowerPreview.store, onLeave: {
+                    if let token = CommandTowerPreview.store.commander.client.surveyorToken {
+                        ZumenSurveyorStore.token = token
+                    }
+                    onLeave()
+                })
             } else {
                 statusBody
             }
