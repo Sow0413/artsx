@@ -13,53 +13,6 @@ enum KeyboardDismiss {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
-
-    /// 画面に出ている欄の文字。SwiftUI の束縛より先に、見えている値を返す。
-    static func text(ofField identifier: String) -> String? {
-        #if canImport(UIKit)
-        guard let window = keyWindow() else { return nil }
-        if let found = findText(identifier, in: window), !found.isEmpty { return found }
-        return focusedText(in: window)
-        #else
-        return nil
-        #endif
-    }
-
-    #if canImport(UIKit)
-    private static func findText(_ identifier: String, in view: UIView) -> String? {
-        if view.accessibilityIdentifier == identifier {
-            if let field = view as? UITextField { return field.text }
-            if let nested = firstTextField(in: view) { return nested.text }
-        }
-        for child in view.subviews {
-            if let found = findText(identifier, in: child) { return found }
-        }
-        return nil
-    }
-
-    private static func focusedText(in view: UIView) -> String? {
-        if view.isFirstResponder, let field = view as? UITextField { return field.text }
-        for child in view.subviews {
-            if let found = focusedText(in: child) { return found }
-        }
-        return nil
-    }
-
-    private static func firstTextField(in view: UIView) -> UITextField? {
-        if let field = view as? UITextField { return field }
-        for child in view.subviews {
-            if let found = firstTextField(in: child) { return found }
-        }
-        return nil
-    }
-
-    private static func keyWindow() -> UIWindow? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
-    }
-    #endif
 }
 
 extension View {

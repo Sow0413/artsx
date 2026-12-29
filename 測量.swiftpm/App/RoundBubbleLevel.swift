@@ -1,5 +1,8 @@
 import SwiftUI
 import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 丸い気泡。受信機の pitch / roll だけを見る。音も、合わせ方の文も出さない。
 struct RoundBubbleLevel: View {
@@ -68,7 +71,7 @@ struct PoleHeightRow: View {
     var confirmed: Bool
     var onCommit: ((Double) -> Void)?
     @State private var text = ""
-    @FocusState private var focused: Bool
+    @State private var fieldHandle = PoleFieldHandle()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -82,15 +85,13 @@ struct PoleHeightRow: View {
                 Text("ポール高")
                     .font(SurveyType(12, .heavy))
                     .accessibilityIdentifier("pole-height-caption")
-                TextField(confirmed ? "ポール高 m" : "ポール高を入れてください", text: $text)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.decimalPad)
-                    .font(SurveyType(12, .heavy))
-                    .frame(minWidth: 68, maxWidth: .infinity, minHeight: 32, maxHeight: 32)
-                    .focused($focused)
-                    .accessibilityIdentifier("pole-height-inline")
-                    .accessibilityLabel("ポール高")
-                    .onSubmit(commit)
+                PoleMetersField(
+                    text: $text,
+                    placeholder: confirmed ? "ポール高 m" : "ポール高を入れてください",
+                    handle: fieldHandle,
+                    onEndEditing: commit
+                )
+                .frame(minWidth: 68, maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                 Button("入れる", action: commit)
                     .font(SurveyType(12, .heavy))
                     .accessibilityIdentifier("pole-height-apply")
@@ -101,7 +102,7 @@ struct PoleHeightRow: View {
         .onChange(of: meters) { _, _ in syncField() }
         .onChange(of: confirmed) { _, _ in syncField() }
         .onReceive(NotificationCenter.default.publisher(for: KeyboardDismiss.note)) { _ in
-            focused = false
+            fieldHandle.field?.resignFirstResponder()
         }
     }
 
@@ -111,18 +112,18 @@ struct PoleHeightRow: View {
     }
 
     private func commit() {
-        // 欄に見えている数字を入れる。束縛がまだ空でも、表示どおりに確定する。
+        // 欄に見えている数字を入れる。入力の終わりでも、その数字で確定する。
+        guard !fieldHandle.committing else { return }
+        fieldHandle.committing = true
+        defer { fieldHandle.committing = false }
         let typed = visibleMeters()
-        focused = false
+        fieldHandle.field?.resignFirstResponder()
         KeyboardDismiss.resign()
-        if applyMeters(typed) { return }
-        DispatchQueue.main.async {
-            _ = applyMeters(visibleMeters())
-        }
+        _ = applyMeters(typed)
     }
 
     private func visibleMeters() -> String {
-        let shown = KeyboardDismiss.text(ofField: "pole-height-inline") ?? ""
+        let shown = fieldHandle.field?.text ?? ""
         if !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return shown
         }
@@ -138,6 +139,71 @@ struct PoleHeightRow: View {
         onCommit?(value)
         text = String(format: "%.3f", value)
         return true
+    }
+}
+
+/// ポール高の欄。画面に出ている文字を、そのまま確定に渡す。
+private final class PoleFieldHandle {
+    weak var field: UITextField?
+    var committing = false
+}
+
+private struct PoleMetersField: UIViewRepresentable {
+    @Binding var text: String
+    var placeholder: String
+    var handle: PoleFieldHandle
+    var onEndEditing: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, handle: handle, onEndEditing: onEndEditing)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.delegate = context.coordinator
+        field.borderStyle = .roundedRect
+        field.keyboardType = .decimalPad
+        field.placeholder = placeholder
+        field.font = .systemFont(ofSize: 12, weight: .heavy)
+        field.accessibilityIdentifier = "pole-height-inline"
+        field.accessibilityLabel = "ポール高"
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        handle.field = field
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.handle = handle
+        context.coordinator.onEndEditing = onEndEditing
+        handle.field = field
+        field.placeholder = placeholder
+        if !field.isFirstResponder, field.text != text {
+            field.text = text
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var text: Binding<String>
+        var handle: PoleFieldHandle
+        var onEndEditing: () -> Void
+
+        init(text: Binding<String>, handle: PoleFieldHandle, onEndEditing: @escaping () -> Void) {
+            self.text = text
+            self.handle = handle
+            self.onEndEditing = onEndEditing
+        }
+
+        @objc func changed(_ field: UITextField) {
+            text.wrappedValue = field.text ?? ""
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            handle.field = textField
+            text.wrappedValue = textField.text ?? ""
+            onEndEditing()
+        }
     }
 }
 
