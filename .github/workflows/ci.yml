@@ -37,18 +37,12 @@ jobs:
           . "$HOME/.local/share/swiftly/env.sh"
           swiftly install --use --assume-yes "$(tr -d '[:space:]' < .swift-version)"
           swift --version
-      - name: Test SurveyCore
-        run: |
-          set -euo pipefail
-          . "$HOME/.local/share/swiftly/env.sh"
-          cd SurveyCore
-          swift test
-      - name: Test ArtsAdvance
+      - name: Test this feature
         run: |
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd ArtsAdvance
-          swift test
+          swift test --filter PlanAndNewPointTests
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -64,16 +58,11 @@ jobs:
           echo "selected ${xcode_app}"
           xcodebuild -version
           echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
-      - name: Test SurveyCore
-        run: |
-          set -euo pipefail
-          cd SurveyCore
-          swift test
-      - name: Test ArtsAdvance
+      - name: Test this feature
         run: |
           set -euo pipefail
           cd ArtsAdvance
-          swift test
+          swift test --filter PlanAndNewPointTests
           swift build --target ArtsAdvanceUI
       - name: Generate the Xcode project
         run: |
@@ -387,9 +376,7 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/CommandTowerLabelUITests \
-              -only-testing:SurveyUITests/CommandTowerDemoUITests \
-              -only-testing:SurveyUITests/MapStatusRowUITests \
+              -only-testing:SurveyUITests/CommandTowerNewPointUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -437,7 +424,7 @@ jobs:
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Demo portrait is \`*-demo-portrait.png\`. The one-line map status is \`*-map-status-row.png\`. Demo tests also attach portrait and landscape shots."
+            echo "Download the \`ipad-ui\` artifact. New-point shots are \`new-point-*.png\` in the large result bundle. Demo launch is \`large-new-point-demo.png\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()

@@ -10,8 +10,9 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
     var plotInsets: CommandPlotInsets
     var fitToken: Int
     var onSelect: (String) -> Void
+    var onMapTap: ((Double, Double) -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
+    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect, onMapTap: onMapTap) }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView(frame: .zero)
@@ -25,22 +26,46 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         map.isScrollEnabled = true
         map.backgroundColor = UIColor(red: 0.80, green: 0.86, blue: 0.78, alpha: 1)
         context.coordinator.installTiles(on: map)
+        context.coordinator.installTap(on: map)
+        map.accessibilityIdentifier = "command-tower-map"
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.onSelect = onSelect
+        context.coordinator.onMapTap = onMapTap
         context.coordinator.sync(map: map, store: store, insets: plotInsets, fitToken: fitToken)
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var onSelect: (String) -> Void
+        var onMapTap: ((Double, Double) -> Void)?
         private var tileOverlay: MKTileOverlay?
         private var marks: [String: TowerAnnotation] = [:]
         private var fittedToken = -1
         private var tileFailures = 0
 
-        init(onSelect: @escaping (String) -> Void) { self.onSelect = onSelect }
+        init(onSelect: @escaping (String) -> Void, onMapTap: ((Double, Double) -> Void)?) {
+            self.onSelect = onSelect
+            self.onMapTap = onMapTap
+        }
+
+        func installTap(on map: MKMapView) {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            tap.cancelsTouchesInView = false
+            map.addGestureRecognizer(tap)
+        }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let map = gesture.view as? MKMapView else { return }
+            let point = gesture.location(in: map)
+            if map.annotations.contains(where: { annotation in
+                guard let view = map.view(for: annotation) else { return false }
+                return view.frame.insetBy(dx: -8, dy: -8).contains(point)
+            }) { return }
+            let coord = map.convert(point, toCoordinateFrom: map)
+            onMapTap?(coord.latitude, coord.longitude)
+        }
 
         func installTiles(on map: MKMapView) {
             let overlay = GSICommandTileOverlay()
