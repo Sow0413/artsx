@@ -9,7 +9,7 @@ final class MapResponsivenessTests: XCTestCase {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: shotDirectory, withIntermediateDirectories: true)
         app = XCUIApplication()
-        app.launchArguments = ["-surveyUITest"]
+        app.launchArguments = ["-surveyUITest", "-uitestDeselectSite"]
         if name.contains("DrawingFixture") {
             app.launchArguments.append("-surveyUITestDrawings")
         }

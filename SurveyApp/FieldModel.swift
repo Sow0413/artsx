@@ -2023,6 +2023,7 @@ final class FieldModel: ObservableObject {
         loadUITestDrawingIfRequested()
         loadVIPackIfRequested()
         loadSceneIfRequested()
+        deselectSiteIfUITestRequested()
         if !SurveyBuild.basicMode,
            stature.statureMeters == nil,
            !ProcessInfo.processInfo.arguments.contains("-skipStatureAsk") {
@@ -4701,6 +4702,12 @@ final class FieldModel: ObservableObject {
         } else {
             importProjectSheet(data: dxf, fileName: "epsg6.dxf", sidecar: meta)
         }
+    }
+
+    /// 画面試験だけ。前の試験が選んだ現場を外し、次の試験を未選択から始める。
+    private func deselectSiteIfUITestRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-uitestDeselectSite") else { return }
+        drawing.deselect()
     }
 
     private func loadSceneIfRequested() {

@@ -38,6 +38,15 @@ final class BookIdentityUITests: XCTestCase {
         }
         setOrientation(.portrait)
         app.terminate()
+        // 画面の現場選びは「選ぶ」でも外れない。試験用の起動で現場を外し、次の試験が未選択から始まるようにする。
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestDeselectSite"]
+        app.launch()
+        allowSystemPrompts()
+        let map = app.buttons["tab-map"]
+        if map.waitForExistence(timeout: 8), !map.isSelected {
+            map.tap()
+        }
+        app.terminate()
     }
 
     func testDuplicateNamesShowDateName2OnListMapAndStakeout() {
