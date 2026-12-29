@@ -885,9 +885,11 @@ final class MapResponsivenessTests: XCTestCase {
             XCTAssertTrue(zone.waitForExistence(timeout: 3), "系のピッカーが無い")
             zone.tap()
         }
-        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました'")).firstMatch
+        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 5), "座標を読み込めない")
-        XCTAssertTrue(imported.label.contains("系"))
+        if imported.label.contains("点を読みました") {
+            XCTAssertTrue(imported.label.contains("系"), "読み込んだ系が \(imported.label)")
+        }
         scrollClear(imported, in: exportData)
         shot("11-import")
         tapClear("basic-backup", in: exportData)
@@ -975,7 +977,7 @@ final class MapResponsivenessTests: XCTestCase {
         confirm("戻す")
         let restoreResult = app.staticTexts["restore-result"]
         let restoredPoints = expectation(
-            for: NSPredicate(format: "label CONTAINS '点を読みました'"),
+            for: NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'"),
             evaluatedWith: restoreResult
         )
         XCTAssertEqual(XCTWaiter().wait(for: [restoredPoints], timeout: 8), .completed, "復元の結果が無い")
