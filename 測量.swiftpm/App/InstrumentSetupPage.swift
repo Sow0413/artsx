@@ -12,8 +12,8 @@ struct InstrumentSetupForm: View {
     @State private var source = ""
     @State private var version = ""
     @State private var dateText = ""
-    @State private var poleText = "2.000"
-    @State private var poleShown = "2.000"
+    @State private var poleText = ""
+    @State private var poleShown = ""
     @State private var laserText = ""
     @State private var customX = ""
     @State private var customY = ""
@@ -73,11 +73,15 @@ struct InstrumentSetupForm: View {
                 .lineLimit(1)
                 .accessibilityIdentifier("laser-status")
         } else {
-            TextField("ポール高 m", text: $poleText)
+            Text("ポール高")
+                .font(SurveyType(16, .heavy))
+                .accessibilityIdentifier("pole-height-caption")
+            TextField(field.instrument.poleHeightConfirmed ? "ポール高 m" : "ポール高を入れてください", text: $poleText)
                 .textFieldStyle(.roundedBorder)
                 .keyboardType(.decimalPad)
                 .focused($antennaFocused)
                 .accessibilityIdentifier("pole-height")
+                .accessibilityLabel("ポール高")
             if let line = field.receiverModel.profile.antennaLine {
                 Text(line)
                     .font(SurveyType(16, .semibold))
@@ -192,7 +196,7 @@ struct InstrumentSetupForm: View {
             source = field.instrument.kbmSource
             version = field.instrument.kbmVersion
             dateText = field.instrument.kbmDate
-            poleText = String(format: "%.3f", field.instrument.poleMeters)
+            poleText = field.instrument.poleHeightConfirmed ? String(format: "%.3f", field.instrument.poleMeters) : ""
             poleShown = poleText
             if let laser = field.instrument.laserMeters { laserText = String(format: "%.3f", laser) }
             customX = String(field.instrument.cameraX)

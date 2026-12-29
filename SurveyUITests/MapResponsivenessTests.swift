@@ -219,9 +219,18 @@ final class MapResponsivenessTests: XCTestCase {
         let cut = app.staticTexts["stakeout-cutfill"]
         XCTAssertTrue(cut.waitForExistence(timeout: 8), "盛り切りが無い")
         XCTAssertTrue(cut.label.contains("高さは未確認"), "ポール高が無いのに切り盛りが出た。今は \(cut.label)")
+        assertStakeoutHeightExclusive()
+        assertZoneWarningOnce()
         confirmPoleHeight("1.500")
         XCTAssertTrue(cut.waitForExistence(timeout: 8), "ポール高を入れたあと盛り切りが無い")
         XCTAssertTrue(cut.label.contains("盛り") || cut.label.contains("切り"), "切り盛りが \(cut.label)")
+        XCTAssertFalse(cut.label.contains("高さは未確認"), "切り盛りを出したのに未確認が残っている。今は \(cut.label)")
+        let detail = app.staticTexts["stakeout-height"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5), "高さの詳細行が無い")
+        XCTAssertFalse(detail.label.contains("高さは未確認"), "盛りを出したのに詳細行が未確認のまま。今は \(detail.label)")
+        XCTAssertTrue(detail.label.contains("盛り") || detail.label.contains("切り"), "詳細の高さが \(detail.label)")
+        assertStakeoutHeightExclusive()
+        assertZoneWarningOnce()
         shot("62-stake-height")
     }
 
@@ -312,6 +321,7 @@ final class MapResponsivenessTests: XCTestCase {
     private func confirmPoleHeight(_ meters: String) {
         let field = app.textFields["pole-height-inline"]
         XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
+        assertUnconfirmedPoleField(field)
         replace(field, with: meters)
         let apply = app.buttons["pole-height-apply"]
         XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
@@ -319,6 +329,36 @@ final class MapResponsivenessTests: XCTestCase {
         let state = app.staticTexts["pole-height-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
         XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
+    }
+
+    /// 盛り切りと「高さは未確認」は、測設カードに同時に出さない。
+    private func assertStakeoutHeightExclusive() {
+        let labels = ["stakeout-cutfill", "stakeout-height"].compactMap { id -> String? in
+            let text = app.staticTexts[id]
+            return text.exists ? text.label : nil
+        }
+        let showsCut = labels.contains { $0.contains("盛り") || $0.contains("切り") }
+        let showsUnknown = labels.contains { $0.contains("高さは未確認") }
+        XCTAssertFalse(showsCut && showsUnknown, "盛り切りと高さは未確認が同時に出ている。\(labels)")
+        XCTAssertTrue(showsCut || showsUnknown, "高さの案内が無い。\(labels)")
+    }
+
+    /// 系の警告は測設カードに1回だけ出す。
+    private func assertZoneWarningOnce() {
+        let warning = "奈良の現場は第VI系です。"
+        let hits = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", warning))
+        if app.staticTexts["stakeout-distance"].exists, app.staticTexts["stakeout-distance"].label.contains(warning) {
+            XCTAssertEqual(hits.count, 1, "系の警告が \(hits.count) 回出ている")
+            XCTAssertFalse(app.staticTexts["stakeout-big"].exists && app.staticTexts["stakeout-big"].label.contains(warning), "系の警告が見出しにも出ている")
+        }
+    }
+
+    /// 未確定のポール高欄は空で、初期値 2.000 を見せない。
+    private func assertUnconfirmedPoleField(_ field: XCUIElement) {
+        let value = (field.value as? String) ?? ""
+        XCTAssertFalse(value.contains("2.000"), "未確定なのに欄に 2.000 がある。今は \(value)")
+        XCTAssertTrue(value.isEmpty || value == "ポール高を入れてください" || value == "ポール高 m", "未確定の欄が空でない。今は \(value)")
+        XCTAssertTrue(app.staticTexts["pole-height-caption"].waitForExistence(timeout: 3), "ポール高の見出しが無い")
     }
 
     private func centimeters(in label: String) -> Int {
@@ -487,7 +527,7 @@ final class MapResponsivenessTests: XCTestCase {
         shot("01-pole-keyboard")
 
         let current = (field.value as? String) ?? ""
-        if !current.isEmpty {
+        if !current.isEmpty, current != "ポール高を入れてください", current != "ポール高 m" {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 12)))
         }
         field.typeText("1.500")
@@ -618,8 +658,11 @@ final class MapResponsivenessTests: XCTestCase {
         let gcp = app.buttons["basic-gcp"]
         XCTAssertTrue(gcp.exists, "GCP ボタンが無い")
         XCTAssertFalse(gcp.isEnabled, "FIX 以外で GCP が押せる")
-        XCTAssertLessThan(panel.frame.height, 320, "現在地カードが半分まで縮んでいない")
+        XCTAssertLessThan(panel.frame.height, 360, "現在地カードが半分まで縮んでいない")
         XCTAssertTrue(app.textFields["pole-height-inline"].exists, "ポール高をその場で入れられない")
+        assertUnconfirmedPoleField(app.textFields["pole-height-inline"])
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("アンテナ高"), "アンテナ高の表示が無い")
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("確認中"), "viDoc の確認中が無い")
         shot("01-map")
 
         app.scrollViews["map-controls"].swipeUp()
@@ -943,6 +986,10 @@ final class MapResponsivenessTests: XCTestCase {
         stake.tap()
         openTab("tab-map", showing: "stakeout-guide")
         assertStakeoutOffsetsVisible()
+        assertUnconfirmedPoleField(app.textFields["pole-height-inline"])
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("アンテナ高"), "測設カードのアンテナ高が無い")
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("確認中"), "測設カードの確認中が無い")
+        assertStakeoutHeightExclusive()
         shot("14-stakeout")
         let mapGCP = app.buttons["basic-gcp"]
         if mapGCP.waitForExistence(timeout: 3), mapGCP.isEnabled {
@@ -988,7 +1035,7 @@ final class MapResponsivenessTests: XCTestCase {
                 entered = true
                 break
             }
-            if !current.isEmpty, current != "プロジェクト名" {
+            if !current.isEmpty, current != "プロジェクト名", current != "ポール高を入れてください", current != "ポール高 m" {
                 focusForTyping(field)
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 40)))
             }

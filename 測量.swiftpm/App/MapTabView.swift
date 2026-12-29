@@ -331,9 +331,9 @@ struct MapTabView: View {
             set: { if !$0 { field.dismissMapTarget() } }
         )) {
             mapTargetCard
-                .presentationDetents([.height(field.precisionStakeout ? 700 : 328)])
+                .presentationDetents([.height(field.precisionStakeout ? 752 : 380)])
                 .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 700 : 328)))
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 752 : 380)))
         }
     }
 
@@ -436,6 +436,7 @@ struct MapTabView: View {
             PoleHeightRow(
                 line: field.poleHeightLine,
                 meters: field.instrument.poleMeters,
+                confirmed: field.instrument.poleHeightConfirmed,
                 onCommit: { field.confirmPoleHeight($0) }
             )
             if let offset = field.sameNameOffsetLine {
@@ -569,6 +570,8 @@ struct MapTabView: View {
         if lines.distance.contains("m") || lines.distance.contains("cm") || lines.distance.contains("km") {
             return "あと \(lines.distance)"
         }
+        // 系の警告は詳細行に1回だけ出す。見出しへ重ねない。
+        if lines.distance == "奈良の現場は第VI系です。" { return nil }
         return lines.distance
     }
 
@@ -725,6 +728,7 @@ struct MapTabView: View {
                         levelTilt: field.sightTiltRadians,
                         poleLine: field.poleHeightLine,
                         poleMeters: field.instrument.poleMeters,
+                        poleConfirmed: field.instrument.poleHeightConfirmed,
                         onPole: { field.confirmPoleHeight($0) },
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
