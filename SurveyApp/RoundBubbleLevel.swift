@@ -111,11 +111,33 @@ struct PoleHeightRow: View {
     }
 
     private func commit() {
+        // 欄に見えている数字を入れる。束縛がまだ空でも、表示どおりに確定する。
+        let typed = visibleMeters()
         focused = false
         KeyboardDismiss.resign()
-        guard let value = Double(text) else { return }
+        if applyMeters(typed) { return }
+        DispatchQueue.main.async {
+            _ = applyMeters(visibleMeters())
+        }
+    }
+
+    private func visibleMeters() -> String {
+        let shown = KeyboardDismiss.text(ofField: "pole-height-inline") ?? ""
+        if !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return shown
+        }
+        return text
+    }
+
+    @discardableResult
+    private func applyMeters(_ raw: String) -> Bool {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(normalized) else { return false }
         onCommit?(value)
         text = String(format: "%.3f", value)
+        return true
     }
 }
 
