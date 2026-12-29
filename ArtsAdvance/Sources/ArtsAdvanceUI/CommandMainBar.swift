@@ -33,7 +33,7 @@ struct CommandMainBar: View {
                 CommandButton(title: "参加 QR", identifier: "join-qr") { store.show(.joinQR) }
                 CommandButton(title: "採否 \(store.reviewBadge)", identifier: "review-queue") { store.show(.reviewQueue) }
                 CommandButton(title: "測量士", identifier: "surveyor-login") { store.show(.surveyorLogin) }
-                CommandButton(title: "現場を閉じる", identifier: "close-site", role: .destructive) { store.show(.closeSite) }
+                CommandButton(title: "現場を閉じる", role: .destructive, identifier: "close-site") { store.show(.closeSite) }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
