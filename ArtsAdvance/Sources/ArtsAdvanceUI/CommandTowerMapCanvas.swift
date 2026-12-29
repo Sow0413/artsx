@@ -25,6 +25,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         map.isScrollEnabled = true
         map.backgroundColor = UIColor(red: 0.80, green: 0.86, blue: 0.78, alpha: 1)
         context.coordinator.installTiles(on: map)
+        context.coordinator.installTap(on: map)
         return map
     }
 
@@ -41,6 +42,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         private var edgeMarks: [TowerAnnotation] = []
         private var fittedToken = -1
         private var tileFailures = 0
+        private var drawing = false
 
         init(onSelect: @escaping (String) -> Void) { self.onSelect = onSelect }
 
@@ -51,7 +53,34 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             map.addOverlay(overlay, level: .aboveLabels)
         }
 
+        func installTap(on map: MKMapView) {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleMapTap(_:)))
+            tap.cancelsTouchesInView = false
+            map.addGestureRecognizer(tap)
+        }
+
+        /// 作図中は、押した位置にいちばん近い計画点を足す。子機の印が重なっても点を選べる。
+        @objc private func handleMapTap(_ gesture: UITapGestureRecognizer) {
+            guard drawing, let map = gesture.view as? MKMapView else { return }
+            let point = gesture.location(in: map)
+            var bestID: String?
+            var bestDistance = CGFloat.greatestFiniteMagnitude
+            for annotation in map.annotations {
+                guard let mark = annotation as? TowerAnnotation, mark.kind == .point else { continue }
+                let viewPoint = map.convert(mark.coordinate, toPointTo: map)
+                let distance = hypot(viewPoint.x - point.x, viewPoint.y - point.y)
+                if distance < bestDistance {
+                    bestDistance = distance
+                    bestID = mark.markID
+                }
+            }
+            if let bestID, bestDistance <= 56 {
+                onSelect(bestID)
+            }
+        }
+
         func sync(map: MKMapView, store: AdvanceStore, insets: CommandPlotInsets, fitToken: Int) {
+            drawing = store.sketches.isDrawing
             var next: [String: TowerAnnotation] = [:]
             let crs = store.board?.crs ?? store.commander.crs
             for mark in store.planMarks {
@@ -90,6 +119,9 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             for (id, annotation) in next where marks[id] == nil {
                 map.addAnnotation(annotation)
                 marks[id] = annotation
+            }
+            for annotation in marks.values {
+                annotation.boundView?.isEnabled = !drawing || annotation.kind == .point
             }
             if fitToken != fittedToken, !next.isEmpty {
                 fittedToken = fitToken
@@ -189,13 +221,18 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 ?? TowerAnnotationView(annotation: mark, reuseIdentifier: "tower-mark")
             view.annotation = mark
             view.apply(mark)
+            view.isEnabled = !drawing || mark.kind == .point
             mark.boundView = view
             return view
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let mark = view.annotation as? TowerAnnotation else { return }
-            if mark.kind != .edge { onSelect(mark.markID) }
+            if drawing {
+                if mark.kind == .point { onSelect(mark.markID) }
+            } else if mark.kind != .edge {
+                onSelect(mark.markID)
+            }
             mapView.deselectAnnotation(mark, animated: false)
         }
     }

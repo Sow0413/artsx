@@ -56,8 +56,11 @@ final class CommandTowerSketchUITests: XCTestCase {
         tapPoint(app, "P1")
         tapPoint(app, "P2")
         tapPoint(app, "P5")
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-draft-count"].waitForExistence(timeout: 5))
+        let draft = app.descendants(matching: .any)["tower-sketch-draft-count"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5), "作図中の点の数が無い")
+        XCTAssertTrue(draft.label.contains("3"), "3点が線に入っていない: \(draft.label)")
         app.descendants(matching: .any)["tower-sketch-undo"].tap()
+        XCTAssertTrue(draft.label.contains("2"), "1つ戻したあと2点になっていない: \(draft.label)")
         app.descendants(matching: .any)["tower-sketch-color-red"].tap()
         app.descendants(matching: .any)["tower-sketch-style-dashed"].tap()
         shot(name + "-line")
