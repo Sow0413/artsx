@@ -12,7 +12,7 @@ struct ZumenLedgerSection: View {
 
     var body: some View {
         let plan: ZumenPlan = session.plan
-        let child: Bool = session.isChild
+        let isChildDevice: Bool = session.isChild
         let showingSheet: Bool = session.phase != .idle
         VStack(alignment: .leading, spacing: 12) {
             Text("図面・座標")
@@ -25,7 +25,7 @@ struct ZumenLedgerSection: View {
             } else {
                 fileList(plan)
                 sentOnlyList
-                if child {
+                if isChildDevice {
                     Text(ZumenCopy.childNotice)
                         .font(SurveyType(18, .heavy))
                         .accessibilityIdentifier("zumen-child-notice")
