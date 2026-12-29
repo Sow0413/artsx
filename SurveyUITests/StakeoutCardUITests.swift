@@ -185,10 +185,44 @@ final class StakeoutCardUITests: XCTestCase {
         replace(field, with: meters)
         let typed = expectation(for: NSPredicate(format: "value CONTAINS %@", meters), evaluatedWith: field)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 4), .completed, "ポール高の欄に \(meters) が入らない")
+        let before = poleHeightProbe()
         app.buttons["pole-height-apply"].tap()
         let state = app.staticTexts["pole-height-state"]
-        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
-        XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) にならない。今は \(state.label)")
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い。\(before)")
+        let after = poleHeightProbe()
+        XCTAssertTrue(
+            state.label.contains(meters),
+            "ポール高が \(meters) にならない。今は \(state.label)。押す前 \(before)。押したあと \(after)"
+        )
+    }
+
+    /// 失敗したとき、同じ id の個数、位置、欄の値を残す。
+    private func poleHeightProbe() -> String {
+        let fields = app.textFields.matching(identifier: "pole-height-inline")
+        let applies = app.buttons.matching(identifier: "pole-height-apply")
+        let states = app.staticTexts.matching(identifier: "pole-height-state")
+        var parts = [
+            "欄 \(fields.count)",
+            "入れる \(applies.count)",
+            "表示 \(states.count)",
+            "キーボード \(app.keyboards.count)",
+        ]
+        for index in 0..<min(fields.count, 4) {
+            let field = fields.element(boundBy: index)
+            parts.append("欄\(index) \(field.frame) 値 \(String(describing: field.value)) 押せる \(field.isHittable)")
+        }
+        for index in 0..<min(applies.count, 4) {
+            let apply = applies.element(boundBy: index)
+            parts.append("入れる\(index) \(apply.frame) 押せる \(apply.isHittable)")
+        }
+        for index in 0..<min(states.count, 4) {
+            let state = states.element(boundBy: index)
+            parts.append("表示\(index) \(state.frame) \(state.label)")
+        }
+        if app.keyboards.firstMatch.exists {
+            parts.append("キーボード位置 \(app.keyboards.firstMatch.frame)")
+        }
+        return parts.joined(separator: " / ")
     }
 
     private func openDrawingOnMap() {

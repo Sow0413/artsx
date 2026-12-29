@@ -338,7 +338,6 @@ struct MapTabView: View {
                 .presentationDetents([.height(stakeoutCardHeight)])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(stakeoutCardHeight)))
-                .modifier(StakeoutKeyboardPin())
         }
         .overlay(alignment: .bottom) {
             if field.tab == .map && field.mapTargetVisible && stakeoutFolded {
@@ -1170,16 +1169,5 @@ private struct PrecisionDial: View {
         let radians = bearing * .pi / 180
         let radius = max(ring * pixels * 0.88, 26)
         return CGSize(width: sin(radians) * radius, height: -cos(radians) * radius)
-    }
-}
-
-/// iPad の測設シートは、キーボードの開閉で「入れる」が指の下から動かないようにする。
-private struct StakeoutKeyboardPin: ViewModifier {
-    func body(content: Content) -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            content.ignoresSafeArea(.keyboard)
-        } else {
-            content
-        }
     }
 }

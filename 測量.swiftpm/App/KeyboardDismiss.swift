@@ -69,8 +69,6 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
         var current = touch.view
         while let view = current {
             if view is UITextField || view is UITextView || view is UIControl { return false }
-            // SwiftUI の Button は UIControl ではない。ここで閉じると iPad のシートが動き、「入れる」が外れる。
-            if view.accessibilityTraits.contains(.button) { return false }
             current = view.superview
         }
         return true

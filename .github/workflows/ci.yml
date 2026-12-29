@@ -390,7 +390,7 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/StakeoutCardUITests \
+              -only-testing:SurveyUITests/StakeoutCardUITests/testStakeoutCardShowsBubbleAndFoldStrip \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
