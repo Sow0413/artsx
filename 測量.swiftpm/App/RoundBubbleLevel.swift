@@ -1,5 +1,8 @@
 import SwiftUI
 import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 丸い気泡。受信機の pitch / roll だけを見る。音も、合わせ方の文も出さない。
 struct RoundBubbleLevel: View {
@@ -91,11 +94,14 @@ struct PoleHeightRow: View {
                     .accessibilityIdentifier("pole-height-inline")
                     .accessibilityLabel("ポール高")
                     .onSubmit(commit)
-                Button("入れる", action: commit)
+                Button(action: commit) {
+                    Text("入れる")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
                     .font(SurveyType(12, .heavy))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
                     .accessibilityIdentifier("pole-height-apply")
+                    .background(PoleApplyMarker())
             }
         }
         .frame(minHeight: 32)
@@ -118,6 +124,21 @@ struct PoleHeightRow: View {
         guard let value = Double(text) else { return }
         onCommit?(value)
         text = String(format: "%.3f", value)
+    }
+}
+
+/// 「入れる」の範囲。操作は受けず、キーボードを閉じる判定だけに使う。
+private struct PoleApplyMarker: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        KeyboardDismiss.registerApplyMarker(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        KeyboardDismiss.registerApplyMarker(uiView)
     }
 }
 

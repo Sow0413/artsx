@@ -13,6 +13,13 @@ enum KeyboardDismiss {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
+
+    /// 「入れる」の目印。操作は受けない。
+    static func registerApplyMarker(_ view: UIView) {
+        #if canImport(UIKit)
+        KeyboardDismissTap.shared.registerApplyMarker(view)
+        #endif
+    }
 }
 
 extension View {
@@ -50,6 +57,11 @@ private struct KeyboardDismissInstaller: UIViewRepresentable {
 private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     static let shared = KeyboardDismissTap()
     private weak var installedWindow: UIWindow?
+    private weak var applyMarker: UIView?
+
+    func registerApplyMarker(_ view: UIView) {
+        applyMarker = view
+    }
 
     func install(from view: UIView) {
         guard let window = view.window ?? keyWindow() else { return }
@@ -66,14 +78,20 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if touchIsOnApplyMarker(touch) { return false }
         var current = touch.view
         while let view = current {
             if view is UITextField || view is UITextView || view is UIControl { return false }
-            // 「入れる」だけ。ここでキーボードを閉じると、iPad のシートが動いてボタンの動作が届かない。
-            if view.accessibilityIdentifier == "pole-height-apply" { return false }
             current = view.superview
         }
         return true
+    }
+
+    private func touchIsOnApplyMarker(_ touch: UITouch) -> Bool {
+        guard let marker = applyMarker, let window = marker.window else { return false }
+        let point = touch.location(in: window)
+        let frame = marker.convert(marker.bounds, to: window)
+        return frame.contains(point)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
