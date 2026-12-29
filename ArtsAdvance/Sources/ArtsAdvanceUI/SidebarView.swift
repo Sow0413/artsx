@@ -187,18 +187,32 @@ struct PointListSection: View {
             .onChangeCompat(of: filter) { p.filter = [.all, .remaining, .done][$0] }
             List {
                 ForEach(p.rows) { r in
-                    HStack(spacing: 4) {
-                        Text(r.isDone ? "●" : "◇").font(.caption)
-                        Text(r.point.name).font(.subheadline)
-                        Spacer(minLength: 0)
-                        if let rv = store.assignment.rover(of: r.point.name) {
-                            Text(rv)
-                                .font(.caption2)
-                                .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+                    Button {
+                        store.selectPoint(r.point.name)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(r.isDone ? "●" : "◇").font(.caption)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.point.name).font(.subheadline)
+                                if let note = store.measuredNote(for: r.point.name) {
+                                    Text(note)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("measured-label-\(r.point.name)")
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if let rv = store.assignment.rover(of: r.point.name) {
+                                Text(rv)
+                                    .font(.caption2)
+                                    .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+                            }
                         }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.selectPoint(r.point.name) }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("point-row-\(r.point.name)")
                     .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
                     .listRowBackground(Color.clear)
                 }
@@ -206,7 +220,7 @@ struct PointListSection: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 22)
-            .frame(height: 56)
+            .frame(height: 96)
         }
     }
 }

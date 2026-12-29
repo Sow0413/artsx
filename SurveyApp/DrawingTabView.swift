@@ -492,6 +492,23 @@ struct DrawingTabView: View {
             }
             .pickerStyle(.menu)
             .tint(SurveyColor.text)
+            if !drawing.zoneAreaOptions(latitude: field.workingReading.position?.latitudeDegrees, longitude: field.workingReading.position?.longitudeDegrees).isEmpty {
+                Picker("市町村・区域", selection: zoneAreaBinding) {
+                    Text("未選択").tag(Optional<String>.none)
+                    ForEach(drawing.zoneAreaOptions(latitude: field.workingReading.position?.latitudeDegrees, longitude: field.workingReading.position?.longitudeDegrees)) { area in
+                        Text(area.label).tag(Optional(area.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(SurveyColor.text)
+                .accessibilityIdentifier("zone-area")
+                if let note = drawing.positionZone(latitude: field.workingReading.position?.latitudeDegrees, longitude: field.workingReading.position?.longitudeDegrees)?.note {
+                    Text(note)
+                        .font(SurveyType(13, .semibold))
+                        .foregroundStyle(SurveyColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Picker("系", selection: zoneBinding) {
                 ForEach(drawing.zoneChoices, id: \.self) { number in
                     Text(WorldCrsRegistry.label(number)).tag(number)
@@ -810,6 +827,16 @@ struct DrawingTabView: View {
             set: { name in
                 let here = field.workingReading.position
                 drawing.setPrefecture(name, latitude: here?.latitudeDegrees, longitude: here?.longitudeDegrees)
+            }
+        )
+    }
+
+    private var zoneAreaBinding: Binding<String?> {
+        Binding(
+            get: { drawing.zoneArea },
+            set: { id in
+                guard let id else { return }
+                drawing.chooseZoneArea(id)
             }
         )
     }

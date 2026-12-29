@@ -204,19 +204,24 @@ public struct MarksPreviewCanvas: View {
             .accessibilityIdentifier("rover-mark-\(mark.roverNo)")
             .accessibilityLabel("\(mark.roverNo) \(mark.mapCaption)")
         case .plan(let name, let shape, let colorIndex):
-            HStack(spacing: 2) {
-                Text(shape.rawValue)
-                    .font(.system(size: 9))
-                    .foregroundStyle(RoverPalette.color(colorIndex))
-                Text(name)
-                    .font(.system(size: 10, weight: .medium))
+            Button {
+                store.selectPoint(name)
+            } label: {
+                HStack(spacing: 2) {
+                    Text(shape.rawValue)
+                        .font(.system(size: 9))
+                        .foregroundStyle(RoverPalette.color(colorIndex))
+                    Text(name)
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundStyle(.primary.opacity(0.82))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(.ultraThinMaterial, in: Capsule())
             }
-            .foregroundStyle(.primary.opacity(0.82))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(.ultraThinMaterial, in: Capsule())
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
             .accessibilityIdentifier("point-mark-\(name)")
+            .accessibilityLabel(name)
         case .control(let name):
             HStack(spacing: 2) {
                 Text("▲")

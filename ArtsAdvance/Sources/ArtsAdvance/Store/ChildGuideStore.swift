@@ -1,4 +1,5 @@
 import Foundation
+import SurveyCore
 
 /// 子機（iPhone）の誘導。Android の AdvanceChildModel と同じ順で業務口を呼ぶ。
 /// 承認を確かめる（/v1/me）→ 現場パック（目録・ファイル・ack）→ 割り振り → 誘導・観測 → 結果の送信。
@@ -64,9 +65,14 @@ public final class ChildGuideStore {
     public private(set) var busy = false
     /// いま向かっている点（人が選ぶ。選んでいなければ残りの先頭）。
     public private(set) var selectedPID: String?
+    /// 世界の座標系の現場。日本の系なら nil。
+    public private(set) var siteDefinition: SiteCrsDefinition?
+    public private(set) var crsProblem: String?
 
     private var fixLostSince: Date?
     private var fixWarned = false
+    private var siteGeoid: CrsGeoidGrid?
+    private var heldSiteLabel: String?
 
     public init(child: Child) { self.child = child }
 
@@ -99,8 +105,11 @@ public final class ChildGuideStore {
             return
         } catch { message = "つながりません"; return }
         guard case .child(let sid, let sno, let rno) = ModePolicy.decide(me: me, error: nil, idiom: .phone) else {
-            phase = .waitingApproval; message = nil; return
+            // 現場が閉じた・外された。前の位置と座標系を残さない。
+            if siteID != nil { clearSite(closed: true) } else { phase = .waitingApproval; message = nil }
+            return
         }
+        if siteID != sid { clearSite(closed: false) }
         siteID = sid; siteNo = sno; roverNo = rno
         if !child.canGuide(site: sid) || child.needsManifestRefresh(site: sid) {
             phase = .loadingPack; changed()
@@ -109,7 +118,72 @@ public final class ChildGuideStore {
             } catch { message = "現場パックを受け取れません"; return }
         }
         await loadAssignment(site: sid)
+        await checkSiteCRS(site: sid)
+        if crsProblem != nil { phase = .loadingPack; message = crsProblem; return }
         phase = child.canGuide(site: sid) ? .guiding : .loadingPack
+    }
+
+    /// 現場パックが世界の座標系なら、サーバーの設定を取り、系の文字が同じことを確かめる。
+    public func checkSiteCRS(site: String) async {
+        let label = manifest?.crs
+        guard WorldSiteCRS.isWorld(label) else {
+            if WorldSiteCRS.isWorld(heldSiteLabel) { WorldSiteCRS.forget() }
+            siteDefinition = nil; siteGeoid = nil; crsProblem = nil; heldSiteLabel = label
+            return
+        }
+        if heldSiteLabel == label, siteDefinition != nil, WorldSiteCRS.zone(label) != nil { crsProblem = nil; return }
+        do {
+            let reply = try await child.fetchSiteCRS(site: site)
+            guard reply.label == label, let definition = reply.definition else {
+                siteDefinition = nil; siteGeoid = nil
+                crsProblem = "座標系の設定が食い違っています。司令塔に現場パックの出し直しを頼んでください。"
+                return
+            }
+            _ = try WorldSiteCRS.adopt(label: label!, definition: definition)
+            siteDefinition = definition
+            siteGeoid = nil
+            heldSiteLabel = label
+            crsProblem = nil
+        } catch {
+            siteDefinition = nil; siteGeoid = nil
+            crsProblem = "座標系の設定を取れませんでした。電波の良い所で、現場パックを受け取り直してください。"
+        }
+    }
+
+    /// 観測に、現場の座標系の北・東と高さを入れる。世界の座標系で外なら nil。
+    public func place(_ o: CommonObservation, point: PackPoint?) async -> CommonObservation? {
+        var x = o
+        guard let lat = o.lat, let lon = o.lon else { return x }
+        if let definition = siteDefinition {
+            var grid = siteGeoid
+            if definition.geoid != nil, grid?.height(latitude: lat, longitude: lon) == nil, let ref = definition.geoid {
+                grid = await fetchGeoid(ref: ref, latitude: lat, longitude: lon)
+                siteGeoid = grid
+            }
+            guard let site = try? SiteCrs(definition, geoid: grid),
+                  let here = site.forward(latitude: lat, longitude: lon, height: o.ellH) else { return nil }
+            x.n = here.north; x.e = here.east; x.h = here.height
+            return x
+        }
+        if let zone = SiteCRS.planeZone(manifest?.crs),
+           let plane = PlaneRectangular.forward(latitudeDegrees: lat, longitudeDegrees: lon, zone: zone) {
+            x.n = plane.northingMeters; x.e = plane.eastingMeters
+        } else {
+            x.n = point?.n; x.e = point?.e
+        }
+        return x
+    }
+
+    public func note(_ text: String) { message = text; changed() }
+
+    /// 現場を離れた。位置の送信に使う値と、前の現場の座標系を捨てる。
+    public func clearSite(closed: Bool) {
+        siteID = nil; siteNo = nil; roverNo = nil; rows = []; selectedPID = nil
+        siteDefinition = nil; siteGeoid = nil; crsProblem = nil; heldSiteLabel = nil
+        WorldSiteCRS.forget()
+        phase = closed ? .refused("この現場は閉じられました") : .idle
+        message = closed ? "この現場は閉じられました" : nil
+        changed()
     }
 
     /// 割り振りを取り直し、前と比べて音を出す。
@@ -188,6 +262,19 @@ public final class ChildGuideStore {
                                         correctionAge: correctionAge, battery: battery, point: target?.pid)
     }
 
+    /// 準備中の返事のあと、聞き直すまでの時間。試験では 0 にする。
+    public var geoidRetryNanoseconds: UInt64 = 1_000_000_000
+
+    /// 現場のジオイド。一覧の広さの限りを使って取る。取れなければ nil。
+    public func fetchGeoid(ref: CrsGeoidRef, latitude: Double, longitude: Double) async -> CrsGeoidGrid? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("child-crs-\(child.client.config.deviceID)", isDirectory: true)
+        let client = child.client
+        let library = CrsLibrary(folder: folder, retryNanoseconds: geoidRetryNanoseconds) { path, _ in
+            await client.downloadReply("/v1/\(path)")
+        }
+        return await library.geoid(for: ref, latitude: latitude, longitude: longitude)
+    }
+
     nonisolated static func refusalText(_ e: Error) -> String {
         switch e as? Child.SubmitRefusal {
         case .notGuiding?: return "現場パックの版が合っていません。取り直してください"
@@ -201,4 +288,14 @@ public final class ChildGuideStore {
     }
 
     private func changed() { onChange?() }
+}
+
+/// 子機が位置を送るか。参加中は送り、休憩中は送らない。
+public enum ChildGuideStatus {
+    public static let interval: TimeInterval = 10
+
+    public static func shouldSend(guiding: Bool, paused: Bool, last: Date?, now: Date) -> Bool {
+        guard guiding, !paused else { return false }
+        return last.map { now.timeIntervalSince($0) >= interval } ?? true
+    }
 }

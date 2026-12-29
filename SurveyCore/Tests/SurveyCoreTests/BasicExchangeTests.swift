@@ -69,9 +69,10 @@ final class BasicExchangeTests: XCTestCase {
             satelliteCount: nil,
             fixDurationSeconds: 0,
             recordedAt: Date(),
-            kind: "設計"
+            kind: "設計",
+            poleHeightApplied: true
         )
-        let guide = BasicStakeout.guide(from: here, to: target, zone: 7)
+        let guide = BasicStakeout.guide(from: here, to: target, zone: 7, currentGroundReady: true)
         XCTAssertNotNil(guide)
         XCTAssertGreaterThan(guide?.northMeters ?? 0, 5)
         XCTAssertLessThan(abs(guide?.eastMeters ?? 10), 5)

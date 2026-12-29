@@ -107,6 +107,18 @@ public enum SurveyMarkLayer {
         }
     }
 
+    /// 同じ現場の台帳に、同じ名前と位置の基準点が既にあれば、地図では台帳の印だけ残す。
+    public static func siteMarks(catalog: [ControlPoint], book: [ControlPoint]) -> [ControlPoint] {
+        let unique = catalog.filter { point in
+            !book.contains { mark in
+                mark.name == point.name
+                    && abs(mark.latitudeDegrees - point.latitudeDegrees) < 1e-7
+                    && abs(mark.longitudeDegrees - point.longitudeDegrees) < 1e-7
+            }
+        }
+        return forMap(catalog: unique, book: book)
+    }
+
     /// 基準点と観測点は、出どころと名前の id で両方残す。
     public static func forMap(catalog: [ControlPoint], book: [ControlPoint]) -> [ControlPoint] {
         var byID: [String: ControlPoint] = [:]

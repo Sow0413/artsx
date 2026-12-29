@@ -269,6 +269,23 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("site-result")
             }
             if field.drawing.project != nil {
+                TextField("点名の頭（T）", text: prefixBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("point-prefix")
+                if let next = field.nextPointName {
+                    Text("次の点名は \(next)")
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("next-point-name")
+                } else {
+                    Text("点名の頭は、空や見えない文字を除いて30文字までにしてください。")
+                        .font(SurveyType(15, .semibold))
+                        .accessibilityIdentifier("prefix-error")
+                }
+                TextField("この端末の名前", text: deviceBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("device-name")
                 SiteCrsRow(field: field)
                 guideButton(title: "地図で記録", systemImage: "location.fill", identifier: "go-map-from-site", prominent: true) {
                     field.tab = .map
@@ -340,6 +357,14 @@ struct BasicDesk: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(entry.name)  \(entry.kind ?? "")")
                         .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("book-name-\(entry.name)")
+                    if let name2 = entry.name2, !name2.isEmpty {
+                        Text(name2)
+                            .font(SurveyType(14, .semibold))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityIdentifier("book-name2-\(entry.name)")
+                            .accessibilityLabel(name2)
+                    }
                     Text(SitePlaneText.line(
                         latitudeDegrees: entry.latitudeDegrees,
                         longitudeDegrees: entry.longitudeDegrees,
@@ -511,12 +536,20 @@ struct BasicDesk: View {
     }
 
 
+    private var prefixBinding: Binding<String> {
+        Binding(get: { field.pointPrefix }, set: { field.setPointPrefix($0) })
+    }
+
+    private var deviceBinding: Binding<String> {
+        Binding(get: { field.deviceName }, set: { field.setDeviceName($0) })
+    }
+
     private var projectBinding: Binding<String?> {
         Binding(
             get: { field.drawing.project?.id },
             set: { id in
                 guard let id, let project = field.drawing.projects.first(where: { $0.id == id }) else { return }
-                field.drawing.select(project)
+                field.selectProject(named: project.name)
             }
         )
     }
@@ -555,7 +588,8 @@ struct BasicDesk: View {
         case nil: quality = ""
         }
         let accuracy = String(format: "±%.2fm", entry.horizontalAccuracyMeters)
-        return "\(quality) \(accuracy) \(entry.source ?? "")"
+        let device = entry.name2.map { "  \($0)" } ?? ""
+        return "\(quality) \(accuracy) \(entry.source ?? "")\(device)"
     }
 }
 

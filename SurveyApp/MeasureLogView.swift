@@ -106,14 +106,15 @@ struct MeasureLogView: View {
                 )
                 }
                 if !SurveyBuild.basicMode, field.operation.showsAdvanced {
-                    Text("今の作業「\(field.workCatalog.selected.title)」で点を残します。点名は頭のアルファベットと連番です。下見で取った点は捨てず、あとから測量点の座標に乗せ替えられます。")
+                    Text("今の作業「\(field.workCatalog.selected.title)」で点を残します。点名は頭の文字と連番です。下見で取った点は捨てず、あとから測量点の座標に乗せ替えられます。")
                         .font(SurveyType(16, .semibold))
                         .foregroundStyle(SurveyColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     TextField("点名の頭（T）", text: prefixBinding)
                         .textFieldStyle(.roundedBorder)
-                        .textInputAutocapitalization(.characters)
+                        .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .accessibilityIdentifier("point-prefix")
                     if let folder = field.drawing.activeRecordFolder {
                         Text("この頭文字は記録 \(folder) に残します。")
                             .font(SurveyType(13, .semibold))

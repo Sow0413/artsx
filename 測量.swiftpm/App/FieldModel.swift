@@ -204,12 +204,17 @@ final class FieldModel: ObservableObject {
         var measuredNorth: Double
     }
     @Published var localizeDrafts: [LocalizeDraft] = []
+    @Published var siteLocalization: Similarity2D?
     @Published var instrument = SiteInstrument()
     @Published var instrumentMessage: String?
     @Published var tiltDegrees: Double?
     @Published var tiltMeanDegrees: Double?
     @Published var tiltMaxDegrees: Double?
     @Published var deviceTiltLive = false
+    @Published var receiverPitchDegrees: Double?
+    @Published var receiverRollDegrees: Double?
+    private var receiverTiltSamples: [BubbleLevel.Sample] = []
+    private var measureStartedAt: TimeInterval?
     @Published var laserReadingMeters: Double?
     @Published var laserLamp: ViDocCommandPlan.Lamp = .off
     @Published var rawCaptureEnabled = true
@@ -335,8 +340,10 @@ final class FieldModel: ObservableObject {
     private var incidentTimer: Timer?
     private var restoredIncidentProject: String?
     private(set) var controlPoints: [ControlPoint]
-    /// 起動時の公式基準点。現場の読み込みでは増やさない。
+    /// 起動時の公式基準点。現場を選んでいないときだけ地図に出す。
     private var catalogPoints: [ControlPoint] = []
+    /// 起動時に読んだ共有の基準点。現場を外したときに戻す。
+    private var launchCatalogPoints: [ControlPoint] = []
     /// この現場の座標簿。距離では落とさず、再起動後も地図に戻す。
     @Published private(set) var projectMarks: [ControlPoint] = []
     private var stagedOwner: [UUID: String] = [:]
@@ -345,6 +352,8 @@ final class FieldModel: ObservableObject {
     let gnss: GNSSLink
     let gnssAvailable: Bool
     private var prefixStore: PointPrefixStore
+    private var sequenceStore: PointSequenceStore
+    @Published var deviceName: String
     private var lastFixSave = Date.distantPast
     private let source: any PositionSource
     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
@@ -400,6 +409,7 @@ final class FieldModel: ObservableObject {
         self.siteDirectory = siteDirectory
         self.controlPoints = controlPoints
         self.catalogPoints = controlPoints
+        self.launchCatalogPoints = controlPoints
         self.controlPointNotice = controlPointNotice
         self.workCatalog = WorkCatalog.load(from: siteDirectory)
         self.instrumentTrust = InstrumentTrust.load(from: siteDirectory)
@@ -414,6 +424,8 @@ final class FieldModel: ObservableObject {
         self.correctionStore = CorrectionStore.load(from: siteDirectory)
         let prefixes = PointPrefixStore.load(from: siteDirectory)
         self.prefixStore = prefixes
+        self.sequenceStore = PointSequenceStore.load(from: siteDirectory)
+        self.deviceName = DeviceNameStore.resolved(stored: DeviceNameStore.load(from: siteDirectory), machine: DeviceIdentity.machine)
         self.pointPrefix = prefixes.prefix(for: prefixes.activeKey)
         self.drawing = DrawingSession(projectsRoot: siteDirectory.appendingPathComponent("プロジェクト", isDirectory: true))
         self.extras = ExtraSwitchStore.load(from: siteDirectory)
@@ -472,7 +484,12 @@ final class FieldModel: ObservableObject {
         drawing.onProjectCommitted = { [weak self] in
             self?.rememberSession()
             self?.adoptSavedZone()
+            self?.refreshInstrument()
             self?.reloadProjectMarks()
+            self?.reloadSiteCatalog()
+            self?.adoptSiteNaming()
+            self?.selectedControlPointID = nil
+            self?.basicTarget = nil
         }
         $tab.dropFirst().sink { [weak self] _ in
             self?.rememberSession()
@@ -494,6 +511,7 @@ final class FieldModel: ObservableObject {
         if let name = saved.projectName, let project = drawing.projects.first(where: { $0.name == name }) {
             drawing.select(project)
         }
+        adoptSiteNaming()
         gnss.onState = { [weak self] state in
             self?.gnssState = state
         }
@@ -501,9 +519,14 @@ final class FieldModel: ObservableObject {
         rtkSession?.onDeviceTilt = { [weak self] degrees in
             self?.noteTilt(degrees, fromDevice: true)
         }
+        rtkSession?.onDeviceAttitude = { [weak self] pitch, roll in
+            self?.receiverPitchDegrees = pitch
+            self?.receiverRollDegrees = roll
+        }
         rtkSession?.onReceiverChange = { [weak self] in
             self?.receiverFirmware = nil
             self?.dropLaserHeightIfUnsupported()
+            self?.applyReceiverAntennaHeight()
             self?.objectWillChange.send()
         }
         rtkSession?.onLaserDistance = { [weak self] meters in
@@ -1339,7 +1362,23 @@ final class FieldModel: ObservableObject {
     }
 
     var nextPointName: String? {
-        PointNamer.nextName(prefix: pointPrefix, existing: occupiedNames())
+        let prefix = PointNamer.normalizePrefix(pointPrefix) ?? (pointPrefix.isEmpty ? PointNamer.defaultPrefix : nil)
+        guard let prefix else { return nil }
+        let project = drawing.project?.name ?? ""
+        return PointNamer.nextName(
+            prefix: prefix,
+            existing: occupiedNames(),
+            highWater: sequenceStore.maximum(project: project, prefix: prefix)
+        )
+    }
+
+    var recordedDeviceName: String {
+        DeviceNameStore.resolved(stored: deviceName, machine: deviceMachine)
+    }
+
+    func setDeviceName(_ raw: String) {
+        deviceName = raw
+        try? DeviceNameStore.save(DeviceNameStore.sanitize(raw), to: siteDirectory)
     }
 
     var canRecordControlPoint: Bool {
@@ -1351,9 +1390,13 @@ final class FieldModel: ObservableObject {
     func setPointPrefix(_ raw: String) {
         pointPrefix = raw
         guard let prefix = PointNamer.normalizePrefix(raw) else { return }
-        let key = drawing.activeRecordFolder ?? prefixStore.activeKey
-        prefixStore.activeKey = key
-        prefixStore.prefixes[key] = prefix
+        if let project = drawing.project?.name {
+            prefixStore.setPrefix(prefix, project: project, record: drawing.activeRecordFolder)
+        } else {
+            let key = drawing.activeRecordFolder ?? prefixStore.activeKey
+            prefixStore.activeKey = key
+            prefixStore.prefixes[key] = prefix
+        }
         try? prefixStore.save(to: siteDirectory)
         if let folder = drawing.activeRecordFolder, let project = drawing.project {
             try? ProjectStore.setRecordPrefix(
@@ -1388,13 +1431,13 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let work = workCatalog.selected
         let correction = correctionStore.active
         let shifted = correction?.applies(to: position, now: Date()) == true ? correction?.subtracting(from: position) : nil
-        let condition = ObservationCondition.snapshot(
+        var condition = ObservationCondition.snapshot(
             position: position,
             stage: stageTransition.stage,
             durationSeconds: epochWatch.duration(at: position.timestamp),
@@ -1402,6 +1445,7 @@ final class FieldModel: ObservableObject {
             stature: stature,
             sight: liveSight
         )
+        annotate(&condition, position: position)
         let observation = FieldObservation(
             name: name,
             workID: work.id,
@@ -1411,7 +1455,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: bookKind(for: work)))
+        remember(bookEntry(from: observation, kind: bookKind(for: work)))
         captureMessage = shifted == nil
             ? "\(observation.name)を残しました。下見の座標は捨てません。"
             : "\(observation.name)を残しました。補正を引いた座標も残し、取得時の位置は捨てません。"
@@ -1441,6 +1485,7 @@ final class FieldModel: ObservableObject {
 
     private func stageCurrentPoint(asGCP: Bool) -> Bool {
         rtkSession?.setObserving(true)
+        measureStartedAt = Date().timeIntervalSinceReferenceDate
         defer { rtkSession?.setObserving(false) }
         guard basicProjectReady() else { return false }
         guard let position = mapRecordPosition(), position.isPlottable, position.hasValidHorizontalAccuracy else {
@@ -1448,10 +1493,6 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard !asGCP || position.fixQuality == .rtkFix else { return false }
-        if !PrecisionGate.tiltAllowsStart(degrees: tiltDegrees) {
-            captureMessage = "鉛直から 0.5° を超えているので、観測を始めません。"
-            return false
-        }
         if instrument.complianceEnabled {
             let duration = epochWatch.duration(at: position.timestamp) ?? 0
             if !PrecisionGate.complianceAllowsStart(fix: position.fixQuality == .rtkFix, durationSeconds: duration) {
@@ -1460,7 +1501,7 @@ final class FieldModel: ObservableObject {
             }
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -1505,15 +1546,16 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
-        let condition = ObservationCondition.snapshot(
+        var condition = ObservationCondition.snapshot(
             position: position,
             stage: stageTransition.stage,
             durationSeconds: epochWatch.duration(at: position.timestamp),
             epochCount: epochWatch.count
         )
+        annotate(&condition, position: position)
         let observation = FieldObservation(
             name: name,
             workID: "boundary",
@@ -1521,7 +1563,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: "GCP"))
+        remember(bookEntry(from: observation, kind: "GCP"))
         let vertical = position.verticalAccuracyMeters.map { CoordinateText.accuracyMeters($0) } ?? "—"
         captureMessage = "\(name)を基準点にしました。\(condition.solutionLabel) 水平 \(CoordinateText.accuracyMeters(position.horizontalAccuracyMeters))、高さ \(vertical)。"
         return true
@@ -1548,15 +1590,16 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
-        let condition = ObservationCondition.snapshot(
+        var condition = ObservationCondition.snapshot(
             position: fix.position,
             stage: stageTransition.stage,
             durationSeconds: fix.fixDurationSeconds,
             epochCount: fix.epochCount
         )
+        annotate(&condition, position: fix.position)
         let observation = FieldObservation(
             name: name,
             workID: "boundary",
@@ -1565,7 +1608,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: SurveyBuild.basicMode ? "GCP" : "基準点"))
+        remember(bookEntry(from: observation, kind: SurveyBuild.basicMode ? "GCP" : "基準点"))
         let satellites = condition.satelliteNote
         let vertical = fix.verticalAccuracyMeters.map { CoordinateText.accuracyMeters($0) } ?? "—"
         captureMessage = "\(name)を基準点にしました。\(condition.solutionLabel) \(Int(fix.fixDurationSeconds.rounded()))秒、水平 \(CoordinateText.accuracyMeters(fix.horizontalAccuracyMeters))、高さ \(vertical)、衛星 \(satellites)。"
@@ -1635,7 +1678,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         position.ellipsoidalHeightMeters = record.heightMeters
@@ -1652,7 +1695,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: record.kind))
+        remember(bookEntry(from: observation, kind: record.kind))
         let guide = record.guide ? "\(BatterMath.guideWord)。" : ""
         if let note {
             captureMessage = "\(name)を丁張にしました。\(note)"
@@ -1692,7 +1735,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let origin = reading.position
@@ -1723,7 +1766,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: CrosshairMath.kind))
+        remember(bookEntry(from: observation, kind: CrosshairMath.kind))
         captureMessage = "\(name)を簡易ターゲットにしました。\(rangeLabel)、段階0。"
         return true
     }
@@ -1831,7 +1874,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         let sigma = PaceMath.paceSigma(distanceMeters: fix.pathMeters)
@@ -1857,7 +1900,7 @@ final class FieldModel: ObservableObject {
             condition: condition
         )
         store(observation)
-        remember(CoordinateBookIndex.entry(from: observation, kind: PaceMath.kind))
+        remember(bookEntry(from: observation, kind: PaceMath.kind))
         captureMessage = "\(name)を歩測で残しました。\(PaceMath.distanceText(fix.pathMeters))、段階0。\(PaceMath.estimateText(sigma))。"
         return true
     }
@@ -1889,7 +1932,7 @@ final class FieldModel: ObservableObject {
                 for item in updated where StatureMath.applies(stage: item.captured.stage, receiver: item.captured.receiver) || item.condition?.stature != nil {
                     try? self.journal.commit(item)
                     let kind = item.workID == "boundary" ? "基準点" : (catalog.works.first { $0.id == item.workID }?.shortTitle ?? item.workID)
-                    self.remember(CoordinateBookIndex.entry(from: item, kind: kind))
+                    self.remember(self.bookEntry(from: item, kind: kind))
                 }
                 self.observations = FieldObservationLog(observations: self.journal.recent())
                 self.observationCount = self.journal.count()
@@ -2445,14 +2488,31 @@ final class FieldModel: ObservableObject {
     }
 
     private func occupiedNames() -> Set<String> {
-        var names = Set(observations.observations.map(\.name))
-        names.formUnion(controlPoints.map(\.name))
-        names.formUnion(journal.names())
-        names.formUnion(journal.bookNames())
-        if let project = drawing.project {
-            names.formUnion(ProjectStore.coordinateBookNames(projectName: project.name, at: drawing.projectsRoot))
+        var names = Set(controlPoints.map(\.name))
+        if let project = drawing.project?.name {
+            names.formUnion(ProjectStore.coordinateBookNames(projectName: project, at: drawing.projectsRoot))
+            names.formUnion(stagedPoints().map(\.name))
+            names.formUnion(journal.bookNames())
+        } else {
+            names.formUnion(journal.names())
+            names.formUnion(journal.bookNames())
         }
         return names
+    }
+
+    /// 現場を切り替えたら、その現場の接頭辞と座標簿だけを見る。
+    private func adoptSiteNaming() {
+        guard let project = drawing.project?.name else {
+            journal.bookProject = ""
+            return
+        }
+        journal.adoptLegacyBook(into: project)
+        journal.bookProject = project
+        let stored = prefixStore.prefix(project: project, record: drawing.activeRecordFolder)
+        pointPrefix = stored.isEmpty ? PointNamer.defaultPrefix : stored
+        let names = occupiedNames()
+        sequenceStore.note(project: project, prefix: pointPrefix, names: names)
+        try? sequenceStore.save(to: siteDirectory)
     }
 
     func beginBookEnclosure() {
@@ -2482,7 +2542,8 @@ final class FieldModel: ObservableObject {
                 CoordinateBookIndex.collect(
                     book: SiteCoordinateBook.load(from: siteDirectory),
                     observations: observations.observations,
-                    known: controlPoints
+                    known: controlPoints,
+                    setup: deliverySetup
                 ),
                 query: bookQuery
             )
@@ -2493,7 +2554,8 @@ final class FieldModel: ObservableObject {
             query: bookQuery,
             observations: observations.observations,
             known: controlPoints,
-            siteBook: SiteCoordinateBook.load(from: siteDirectory)
+            siteBook: SiteCoordinateBook.load(from: siteDirectory),
+            setup: deliverySetup
         )
     }
 
@@ -2504,7 +2566,8 @@ final class FieldModel: ObservableObject {
                 CoordinateBookIndex.collect(
                     book: siteBook,
                     observations: observations.observations,
-                    known: controlPoints
+                    known: controlPoints,
+                    setup: deliverySetup
                 ),
                 query: bookQuery
             )
@@ -2516,7 +2579,8 @@ final class FieldModel: ObservableObject {
             query: bookQuery,
             observations: observations.observations,
             known: controlPoints,
-            siteBook: siteBook
+            siteBook: siteBook,
+            setup: deliverySetup
         )
     }
 
@@ -2528,6 +2592,7 @@ final class FieldModel: ObservableObject {
         let site = siteDirectory
         let known = controlPoints
         let journal = journal
+        let setup = deliverySetup
         exportMessage = "書き出しています。"
         exportURL = nil
         DispatchQueue.global(qos: .userInitiated).async {
@@ -2541,11 +2606,12 @@ final class FieldModel: ObservableObject {
                     query: query,
                     observations: observations,
                     known: known,
-                    siteBook: siteBook
+                    siteBook: siteBook,
+                    setup: setup
                 )
             } else {
                 entries = CoordinateBookQuery.apply(
-                    CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known),
+                    CoordinateBookIndex.collect(book: siteBook, observations: observations, known: known, setup: setup),
                     query: query
                 )
             }
@@ -2622,13 +2688,22 @@ final class FieldModel: ObservableObject {
 
     /// 検品した仮置きを、人が押したときだけ台帳へ入れる。
     func acceptStaged(_ observation: FieldObservation) {
+        var observation = observation
+        if observation.name2 == nil || observation.name2?.isEmpty == true {
+            observation.name2 = recordedDeviceName
+        }
         let work = workCatalog.works.first { $0.id == observation.workID }
         let kind = observation.workID == "boundary" ? "GCP" : (work?.shortTitle ?? observation.workID)
-        remember(CoordinateBookIndex.entry(from: observation, kind: kind))
+        remember(bookEntry(from: observation, kind: kind))
         captureMessage = "\(observation.name)を台帳に入れました。"
     }
 
     private func remember(_ entry: CoordinateBookEntry) {
+        if let project = drawing.project?.name {
+            journal.bookProject = project
+            sequenceStore.note(project: project, prefix: pointPrefix, names: [entry.name])
+            try? sequenceStore.save(to: siteDirectory)
+        }
         try? journal.upsertBook(entry)
         if let project = drawing.project {
             try? ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
@@ -2637,17 +2712,22 @@ final class FieldModel: ObservableObject {
         reloadProjectMarks()
     }
 
-    /// 現場があるときはその台帳を距離で落とさない。無いときは公式点を 50km 以内だけ。
+    /// 現場があるときはその現場の点だけ。無いときは公式点を 50km 以内だけ。
     func mapMarks() -> [ControlPoint] {
         let site = drawing.project != nil
         let position = navigationReading.position ?? reading.position
+        let source = catalogPoints
         let catalog = SurveyMarkLayer.catalog(
-            catalogPoints,
+            source,
             siteSelected: site,
             userLatitude: position?.isPlottable == true ? position?.latitudeDegrees : nil,
             userLongitude: position?.isPlottable == true ? position?.longitudeDegrees : nil
         )
-        return SurveyMarkLayer.forMap(catalog: catalog, book: site ? projectMarks : [])
+        let book = site ? projectMarks : []
+        if site {
+            return SurveyMarkLayer.siteMarks(catalog: catalog, book: book)
+        }
+        return SurveyMarkLayer.forMap(catalog: catalog, book: book)
     }
 
     var siteReadout: String {
@@ -2680,6 +2760,8 @@ final class FieldModel: ObservableObject {
             return
         }
         drawing.select(project)
+        adoptSiteNaming()
+        reloadProjectMarks()
         switchNote = project.name
     }
 
@@ -2732,6 +2814,60 @@ final class FieldModel: ObservableObject {
         }
     }
 
+    /// 選んでいる現場の基準点だけを読む。前の現場の共有ファイルは載せない。
+    private func reloadSiteCatalog() {
+        if let name = drawing.project?.name {
+            migrateLegacyCatalog(into: name)
+            catalogPoints = loadSiteCatalog(named: name)
+        } else {
+            catalogPoints = launchCatalogPoints
+        }
+        controlPoints = catalogPoints
+        refreshVisibleControlPoints()
+    }
+
+    private func loadSiteCatalog(named name: String) -> [ControlPoint] {
+        guard let stored = ProjectStore.loadControlCatalog(projectName: name, at: drawing.projectsRoot) else { return [] }
+        if stored.fileName.hasSuffix(".json") {
+            return (try? ControlPointCatalog.loadJSON(stored.data)) ?? []
+        }
+        let text = ControlPointCatalog.text(from: stored.data)
+        return (try? ControlPointCatalog.loadCSV(text)) ?? []
+    }
+
+    /// 共有の control-points は、その点を既に台帳へ入れた現場だけへ移す。
+    private func migrateLegacyCatalog(into name: String) {
+        if ProjectStore.loadControlCatalog(projectName: name, at: drawing.projectsRoot) != nil { return }
+        let ownerURL = siteDirectory.appendingPathComponent("control-points-owner.txt")
+        let owner = (try? String(contentsOf: ownerURL, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let owner, !owner.isEmpty, owner != name { return }
+        let legacyJSON = siteDirectory.appendingPathComponent("control-points.json")
+        let legacyCSV = siteDirectory.appendingPathComponent("control-points.csv")
+        let fileName: String
+        let data: Data
+        let points: [ControlPoint]
+        if let json = try? Data(contentsOf: legacyJSON), let loaded = try? ControlPointCatalog.loadJSON(json), !loaded.isEmpty {
+            fileName = "control-points.json"
+            data = json
+            points = loaded
+        } else if let csv = try? Data(contentsOf: legacyCSV) {
+            let loaded = (try? ControlPointCatalog.loadCSV(ControlPointCatalog.text(from: csv))) ?? []
+            guard !loaded.isEmpty else { return }
+            fileName = "control-points.csv"
+            data = csv
+            points = loaded
+        } else {
+            return
+        }
+        let bookNames = Set(ProjectStore.coordinateBookNames(projectName: name, at: drawing.projectsRoot))
+        let catalogNames = Set(points.map(\.name))
+        let owned = owner == name || ProjectStore.legacyCatalogBelongs(catalogNames: catalogNames, bookNames: bookNames)
+        guard owned else { return }
+        try? ProjectStore.saveControlCatalog(data, projectName: name, at: drawing.projectsRoot, fileName: fileName)
+        try? name.write(to: ownerURL, atomically: true, encoding: .utf8)
+    }
+
     private func adoptSavedZone() {
         if crsSuggestedProject != drawing.project?.id { crsSuggestion = nil }
         if let zone = drawing.project?.zone {
@@ -2771,6 +2907,8 @@ final class FieldModel: ObservableObject {
         do {
             try ProjectStore.deleteCoordinate(name: oldName, projectName: project.name, at: drawing.projectsRoot)
             try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: [oldName, name])
+            try? sequenceStore.save(to: siteDirectory)
             if basicTarget?.name == oldName { basicTarget = entry }
             basicRevision += 1
             reloadProjectMarks()
@@ -2796,7 +2934,8 @@ final class FieldModel: ObservableObject {
             satelliteCount: nil,
             fixDurationSeconds: 0,
             recordedAt: Date(),
-            kind: "設計"
+            kind: "設計",
+            poleHeightApplied: Double(height) == nil ? nil : true
         )
         stakePlane = plane
         captureMessage = "\(basicTarget?.name ?? "入力") へ測設します。"
@@ -2806,11 +2945,9 @@ final class FieldModel: ObservableObject {
     }
 
     func aimBasic(_ entry: CoordinateBookEntry) {
-        var horizontal = entry
-        horizontal.ellipsoidalHeightMeters = nil
-        basicTarget = horizontal
+        basicTarget = entry
         stakePlane = nil
-        captureMessage = "\(entry.name) へ測設します。高さは未確認。"
+        captureMessage = "\(entry.name) へ測設します。"
         tab = .map
         followCad()
         refreshPrecisionGate()
@@ -2904,9 +3041,24 @@ final class FieldModel: ObservableObject {
         fetchHeights(library, at: position, first: true)
     }
 
-    /// 標高を決めた日本の現場で、持っている範囲の外へ出たら続きを取る。1分に1回まで。
+    /// 地図の注記。海外で座標系が決まる前は JGD2024 と出さない。
+    var mapPreviewNote: String {
+        let decided = zoneIsExplicit || drawing.project?.zone != nil || drawing.zone >= SiteCrsDefinition.firstID
+        let overseas: Bool = {
+            if crsSuggestion != nil { return true }
+            guard let position = reading.position, position.isPlottable else { return false }
+            let lat = position.latitudeDegrees
+            let lon = position.longitudeDegrees
+            return !(lat >= 20 && lat <= 46 && lon >= 122 && lon <= 154.2)
+        }()
+        return CoordinateText.previewNote(zone: drawing.zone, coordinateSystemDecided: decided, overseas: overseas)
+    }
+
+    /// 標高を決めた現場で、持っている範囲の外へ出たら続きを取る。日本の系も、世界の座標系も。1分に1回まで。
     func extendHeights(_ library: CrsLibrary) {
-        guard canAskHeights, !fetchingHeights, let held = drawing.heights, let position = reading.position,
+        let world = drawing.zone >= SiteCrsDefinition.firstID
+        guard (canAskHeights || world), !fetchingHeights, let held = drawing.heights, let position = reading.position,
+              position.isPlottable,
               held.undulation(latitude: position.latitudeDegrees, longitude: position.longitudeDegrees) == nil else { return }
         let now = Date()
         if let asked = heightsAskedAt, now.timeIntervalSince(asked) < 60 { return }
@@ -2923,13 +3075,33 @@ final class FieldModel: ObservableObject {
         Task { [weak self] in
             defer { self?.fetchingHeights = false }
             if library.geoids == nil { await library.refresh() }
+            let world = await MainActor.run { self?.drawing.zone ?? 0 >= SiteCrsDefinition.firstID }
+            if world {
+                guard let held else { return }
+                let grid = await library.geoid(for: held.geoid, latitude: latitude, longitude: longitude)
+                guard let self, self.drawing.project?.id == project else { return }
+                guard let grid else {
+                    if first { self.captureMessage = "標高のデータを取得できませんでした。電波の良い所でもう一度押してください。" }
+                    return
+                }
+                let grids = (self.drawing.heights?.grids ?? []) + [grid]
+                if self.drawing.setHeights(SiteHeights(geoid: held.geoid, grids: grids)), first {
+                    self.captureMessage = "\(held.geoid.name)で標高を出しています。"
+                }
+                return
+            }
             let choices = library.geoids?.candidates(iso: "JP", latitude: latitude, longitude: longitude) ?? []
             let info = choices.first { info in
                 guard let held else { return info.country == "JP" }
                 return info.id == held.geoid.id && (info.sha256 ?? "") == held.geoid.sha256
             }
             var grid: CrsGeoidGrid?
-            if let info { grid = await library.geoid(info, latitude: latitude, longitude: longitude) }
+            if let info {
+                // 一覧の広さの限りを使う。id だけで組み直すと、1点ずつの配布元では取れない。
+                grid = await library.geoid(library.listedGeoid(info.id) ?? info, latitude: latitude, longitude: longitude)
+            } else if let held {
+                grid = await library.geoid(for: held.geoid, latitude: latitude, longitude: longitude)
+            }
             guard let self, self.drawing.project?.id == project, self.drawing.zone < SiteCrsDefinition.firstID else { return }
             guard let info, let grid else {
                 if first { self.captureMessage = "標高のデータを取得できませんでした。電波の良い所でもう一度押してください。" }
@@ -3200,12 +3372,18 @@ final class FieldModel: ObservableObject {
     /// スナップした目標は、保持した東・北をそのまま使う。
     private func stakeGuide(from position: GeodeticPosition, to target: CoordinateBookEntry) -> BasicStakeoutGuide? {
         let plane = stakePlane?.zone == drawing.zone ? stakePlane : nil
+        let delivered = deliveredPosition(position)
         return BasicStakeout.guide(
-            from: position,
+            from: delivered,
             to: target,
             zone: drawing.zone,
             targetEasting: plane?.easting,
-            targetNorthing: plane?.northing
+            targetNorthing: plane?.northing,
+            currentOrthometric: currentOrthometric(delivered),
+            designOrthometric: target.orthometricHeightMeters,
+            currentOrthometricSource: currentOrthometric(delivered) == nil ? nil : "kbm",
+            designOrthometricSource: target.orthometricHeightMeters == nil ? nil : "kbm",
+            currentGroundReady: currentGroundReady
         )
     }
 
@@ -3314,6 +3492,7 @@ final class FieldModel: ObservableObject {
 
     var basicStakeoutLines: StakeoutLines? {
         guard SurveyBuild.basicMode, let target = basicTarget else { return nil }
+        let height = stakeoutHeightLine(for: target)
         guard zoneIsExplicit else {
             return StakeoutLines(
                 zone: "系を選んでください",
@@ -3321,18 +3500,14 @@ final class FieldModel: ObservableObject {
                 distance: "奈良の現場は第VI系です。",
                 north: "",
                 east: "",
-                height: "高さは未確認"
+                height: height
             )
         }
         let zone = PlaneZoneLabel.button(drawing.zone)
         guard let position = navigationReading.position, position.isPlottable,
               let guide = stakeGuide(from: position, to: target) else {
-            return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: "高さは未確認")
+            return StakeoutLines(zone: zone, name: target.name, distance: "位置を待っています", north: "", east: "", height: height)
         }
-        let height = CoordinateText.cutFill(
-            current: position.ellipsoidalHeightMeters,
-            design: target.ellipsoidalHeightMeters
-        ) ?? "高さは未確認"
         let close = closeReadout(for: position, guide: guide)
         let north = Self.offsetText(guide.northMeters, positive: "北", negative: "南")
         var east = Self.offsetText(guide.eastMeters, positive: "東", negative: "西")
@@ -3345,6 +3520,16 @@ final class FieldModel: ObservableObject {
             east: east,
             height: height
         )
+    }
+
+    /// 切り盛りか「高さは未確認」か、どちらか一方。系が未選択でも同じ判定にする。
+    private func stakeoutHeightLine(for target: CoordinateBookEntry) -> String {
+        guard let position = navigationReading.position else { return "高さは未確認" }
+        let delivered = deliveredPosition(position)
+        return CoordinateText.cutFill(
+            current: stakeoutHeightDifference(current: delivered, target: target),
+            design: 0
+        ) ?? "高さは未確認"
     }
 
     func refreshPrecisionGate() {
@@ -3369,14 +3554,15 @@ final class FieldModel: ObservableObject {
                 courseDegrees: position.courseDegrees,
                 headingDegrees: position.headingDegrees
               ) else { return nil }
+        let shown = deliveredPosition(position)
         let here = PlaneRectangular.forward(
-            latitudeDegrees: position.latitudeDegrees,
-            longitudeDegrees: position.longitudeDegrees,
+            latitudeDegrees: shown.latitudeDegrees,
+            longitudeDegrees: shown.longitudeDegrees,
             zone: drawing.zone
         )
         let northing = here.map { "X \(FixedNumber.string($0.northingMeters, fractionDigits: 2))" } ?? "X —"
         let easting = here.map { "Y \(FixedNumber.string($0.eastingMeters, fractionDigits: 2))" } ?? "Y —"
-        let height = "\(CoordinateText.ellipsoidalHeight(position.ellipsoidalHeightMeters))　\(CoordinateText.siteHeight(position, zone: drawing.zone))"
+        let height = "\(CoordinateText.ellipsoidalHeight(shown.ellipsoidalHeightMeters))　\(CoordinateText.siteHeight(shown, zone: drawing.zone))"
         return PrecisionReadout(close: close, xText: northing, yText: easting, zText: height)
     }
 
@@ -3393,10 +3579,38 @@ final class FieldModel: ObservableObject {
         )
     }
 
-    /// 設計の楕円体高があるときだけ。ジオイドは作らない。
+    /// 標高どうし、または楕円体高どうし。基準がそろわないときは高さは未確認。
+    /// 詳細行と同じ文にして、盛りと未確認を同時に出さない。
     var stakeoutCutFill: String? {
-        guard let target = basicTarget, let position = navigationReading.position else { return nil }
-        return CoordinateText.cutFill(current: position.ellipsoidalHeightMeters, design: target.ellipsoidalHeightMeters)
+        guard let target = basicTarget, navigationReading.position != nil else { return nil }
+        return stakeoutHeightLine(for: target)
+    }
+
+    /// ポールは確認済みのとき、下レーザーは測った距離があるときだけ地上高。
+    private var currentGroundReady: Bool {
+        instrument.antennaToGroundMeters != nil
+    }
+
+    private func stakeoutHeightDifference(current delivered: GeodeticPosition, target: CoordinateBookEntry) -> Double? {
+        let currentHeight = currentOrthometric(delivered)
+        return CoordinateText.stakeoutDifference(
+            currentEllipsoidal: delivered.ellipsoidalHeightMeters,
+            currentOrthometric: currentHeight,
+            designEllipsoidal: target.ellipsoidalHeightMeters,
+            designOrthometric: target.orthometricHeightMeters,
+            currentOrthometricSource: currentHeight == nil ? nil : "kbm",
+            designOrthometricSource: target.orthometricHeightMeters == nil ? nil : "kbm",
+            currentGroundReady: currentGroundReady,
+            designGroundApplied: target.poleHeightApplied
+        )
+    }
+
+    /// 測設の標高は KBM だけ。ジオイドの標高とは混ぜない。
+    private func currentOrthometric(_ delivered: GeodeticPosition) -> Double? {
+        guard let separation = deliverySetup.acceptedKBM,
+              let ellipsoidal = delivered.ellipsoidalHeightMeters,
+              ellipsoidal.isFinite else { return nil }
+        return ellipsoidal - separation
     }
 
     private static func horizontalText(_ meters: Double) -> String {
@@ -3432,10 +3646,6 @@ final class FieldModel: ObservableObject {
             captureMessage = "位置が無いので残せません。"
             return false
         }
-        if !PrecisionGate.tiltAllowsStart(degrees: tiltDegrees) {
-            captureMessage = "鉛直から 0.5° を超えているので、観測を始めません。"
-            return false
-        }
         if instrument.complianceEnabled {
             let duration = epochWatch.duration(at: position.timestamp) ?? 0
             if !PrecisionGate.complianceAllowsStart(fix: position.fixQuality == .rtkFix, durationSeconds: duration) {
@@ -3448,7 +3658,7 @@ final class FieldModel: ObservableObject {
             return false
         }
         guard let name = nextPointName else {
-            captureMessage = "点名の頭は半角アルファベットだけにしてください。"
+            captureMessage = "点名の頭は、空や見えない文字を除いて30文字までにしてください。"
             return false
         }
         var condition = ObservationCondition.snapshot(
@@ -3521,7 +3731,23 @@ final class FieldModel: ObservableObject {
             localizeMessage = "点が重なっているので、合わせられません。"
             return
         }
+        siteLocalization = fit.transform
+        if let name = drawing.project?.name {
+            try? ProjectStore.saveLocalization(
+                SiteLocalizationRecord(zone: drawing.zone, transform: fit.transform),
+                projectName: name,
+                at: drawing.projectsRoot
+            )
+        }
         localizeMessage = String(format: "合わせました。残差 %.1f mm。縮尺は1のまま。", fit.rmsMeters * 1000)
+    }
+
+    func clearLocalize() {
+        siteLocalization = nil
+        if let name = drawing.project?.name {
+            ProjectStore.clearLocalization(projectName: name, at: drawing.projectsRoot)
+        }
+        localizeMessage = "合わせを外しました。"
     }
 
     func refreshCadPoints() -> [NamedStakePoint] {
@@ -4212,6 +4438,8 @@ final class FieldModel: ObservableObject {
         }
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
+            try? sequenceStore.save(to: siteDirectory)
             if adoptZone {
                 let chosen = source == .chosen
                 applyExplicitZone(
@@ -4269,7 +4497,13 @@ final class FieldModel: ObservableObject {
     private func adoptControlCatalog(_ points: [ControlPoint], data: Data) {
         guard let project = drawing.project else { return }
         controlPoints = points
-        try? data.write(to: siteDirectory.appendingPathComponent("control-points.csv"), options: .atomic)
+        catalogPoints = points
+        try? ProjectStore.saveControlCatalog(data, projectName: project.name, at: drawing.projectsRoot)
+        try? project.name.write(
+            to: siteDirectory.appendingPathComponent("control-points-owner.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
         refreshVisibleControlPoints()
         let entries = points.map { point in
             CoordinateBookEntry(
@@ -4288,6 +4522,8 @@ final class FieldModel: ObservableObject {
         }
         do {
             try ProjectStore.saveCoordinates(entries, projectName: project.name, at: drawing.projectsRoot)
+            sequenceStore.note(project: project.name, prefix: pointPrefix, names: entries.map(\.name))
+            try? sequenceStore.save(to: siteDirectory)
             basicRevision += 1
             showSurveyMarks(entries)
             let total = basicPoints().count
@@ -4382,6 +4618,8 @@ final class FieldModel: ObservableObject {
                 select: "遠方"
             )
             sceneFrame = (43, 142)
+        case "isolation":
+            seedIsolationSites()
         case "open":
             drawing.deselect()
             catalogPoints = [
@@ -4451,6 +4689,64 @@ final class FieldModel: ObservableObject {
         default:
             break
         }
+    }
+
+    /// 画面試験用。現場Aに近い34点と記録点を置き、現場Bは空のままにする。
+    private func seedIsolationSites() {
+        if drawing.projects.contains(where: { $0.name == "現場A" }) {
+            if let project = drawing.projects.first(where: { $0.name == "現場A" }) {
+                drawing.select(project)
+            }
+            sceneFrame = (34.6004, 135.8004)
+            return
+        }
+        drawing.createProject(named: "現場A")
+        drawing.noteCommittedZone(6, source: .chosen)
+        let names = ["3-1MIYA'", "4-6MIYA'", "4-13MIYA'", "4-18MIYA'"]
+        var csv = ["id,name,kind,grade,latitude_deg,longitude_deg,height_m,height_kind,ellipsoidal_height_m,source_note"]
+        for index in 0..<34 {
+            let name = index < names.count ? names[index] : String(format: "M%02d", index + 1)
+            let latitude = 34.600 + Double(index) * 0.00003
+            let longitude = 135.800 + Double(index) * 0.00003
+            csv.append("\"\(name)\",\"\(name)\",基準点,,\(latitude),\(longitude),,orthometric,,試験")
+            let entry = CoordinateBookEntry(
+                name: name,
+                latitudeDegrees: latitude,
+                longitudeDegrees: longitude,
+                ellipsoidalHeightMeters: 40,
+                horizontalAccuracyMeters: 0.02,
+                verticalAccuracyMeters: 0.03,
+                satelliteCount: 12,
+                fixDurationSeconds: 30,
+                recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                kind: "基準点",
+                source: "基準点"
+            )
+            try? ProjectStore.saveCoordinate(entry, projectName: "現場A", at: drawing.projectsRoot)
+        }
+        let recorded = CoordinateBookEntry(
+            name: "記録A",
+            latitudeDegrees: 34.6009,
+            longitudeDegrees: 135.8009,
+            ellipsoidalHeightMeters: 41,
+            horizontalAccuracyMeters: 0.02,
+            verticalAccuracyMeters: 0.03,
+            satelliteCount: 12,
+            fixDurationSeconds: 30,
+            recordedAt: Date(timeIntervalSince1970: 1_700_000_100),
+            kind: "観測",
+            source: "観測",
+            solution: .rtkFix
+        )
+        try? ProjectStore.saveCoordinate(recorded, projectName: "現場A", at: drawing.projectsRoot)
+        try? ProjectStore.saveControlCatalog(Data(csv.joined(separator: "\n").utf8), projectName: "現場A", at: drawing.projectsRoot)
+        drawing.createProject(named: "現場B")
+        if let siteA = drawing.projects.first(where: { $0.name == "現場A" }) {
+            drawing.select(siteA)
+        }
+        reloadProjectMarks()
+        reloadSiteCatalog()
+        sceneFrame = (34.6004, 135.8004)
     }
 
     private func seedSite(
@@ -4575,10 +4871,68 @@ final class FieldModel: ObservableObject {
         )
     }
 
+    var poleHeightLine: String {
+        switch antennaHeightState {
+        case .unset:
+            return "ポール高が入っていません"
+        case .provisional(let meters):
+            return String(format: "アンテナ高 %.3f m %@", meters, AntennaHeightGuide.provisionalLabel)
+        case .set(let meters):
+            return String(format: "ポール高 %.3f m", meters)
+        }
+    }
+
+    var antennaHeightState: AntennaHeightGuide.State {
+        AntennaHeightGuide.state(
+            modelID: receiverModel.id,
+            poleMeters: instrument.poleMeters,
+            heightConfirmed: instrument.poleHeightConfirmed,
+            catalogMeters: AntennaHeightGuide.catalogMeters(modelID: receiverModel.id)
+        )
+    }
+
+    func confirmPoleHeight(_ meters: Double) {
+        instrument.confirmEnteredPole(meters)
+        guard instrument.poleHeightConfirmed, instrument.poleMeters == meters else { return }
+        if let name = drawing.project?.name {
+            try? ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
+        }
+    }
+
+    func applyReceiverAntennaHeight() {
+        receiverPitchDegrees = nil
+        receiverRollDegrees = nil
+        if receiverModel.id == "vidoc", !instrument.poleHeightConfirmed {
+            return
+        }
+        if let catalog = AntennaHeightGuide.catalogMeters(modelID: receiverModel.id) {
+            instrument.poleMeters = catalog
+            instrument.poleHeightConfirmed = true
+        }
+    }
+
     func refreshInstrument() {
         guard let name = drawing.project?.name else { return }
         instrument = ProjectStore.loadInstrument(projectName: name, at: drawing.projectsRoot)
+        if let saved = ProjectStore.loadLocalization(projectName: name, at: drawing.projectsRoot), saved.zone == drawing.zone {
+            siteLocalization = saved.transform
+        } else {
+            siteLocalization = nil
+        }
         dropLaserHeightIfUnsupported()
+    }
+
+    var deliverySetup: SiteDeliverySetup {
+        SiteDeliverySetup.make(instrument: instrument, localization: siteLocalization, zone: drawing.zone)
+    }
+
+    func bookEntry(from observation: FieldObservation, kind: String) -> CoordinateBookEntry {
+        CoordinateBookIndex.entry(from: observation, kind: kind, setup: deliverySetup)
+    }
+
+    /// 測設と表示。アンテナ高、KBM、ローカライズを一度だけ掛ける。
+    func deliveredPosition(_ position: GeodeticPosition) -> GeodeticPosition {
+        InstrumentDelivery.apply(position, setup: deliverySetup)
     }
 
     /// 下レーザーのアンテナ高は ViDoc の筐体寸法を足す。レーザーの無い機種では使わない。
@@ -4589,7 +4943,7 @@ final class FieldModel: ObservableObject {
         instrumentMessage = "\(receiverModel.name) に下レーザーはありません。ポール高に替えました。"
     }
 
-    func saveInstrument() {
+    func saveInstrument(poleEdited: Bool = false) {
         guard let name = drawing.project?.name else {
             instrumentMessage = "先に現場を作ってください。"
             return
@@ -4603,6 +4957,9 @@ final class FieldModel: ObservableObject {
             instrument.cameraX = CameraOffset.spcPlus15ProMax.x
             instrument.cameraY = CameraOffset.spcPlus15ProMax.y
             instrument.cameraZ = CameraOffset.spcPlus15ProMax.z
+        }
+        if poleEdited {
+            instrument.confirmEnteredPole(instrument.poleMeters)
         }
         do {
             try ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
@@ -4625,9 +4982,12 @@ final class FieldModel: ObservableObject {
         if fromDevice, !deviceTiltLive {
             deviceTiltLive = true
             tiltWindow.removeAll(keepingCapacity: true)
+            receiverTiltSamples.removeAll(keepingCapacity: true)
         }
-        if !fromDevice, deviceTiltLive { return }
+        if !fromDevice { return }
         let now = Date().timeIntervalSinceReferenceDate
+        receiverTiltSamples.append(BubbleLevel.Sample(at: now, degrees: degrees))
+        receiverTiltSamples.removeAll { now - $0.at > 30 }
         tiltWindow.append((now, degrees))
         tiltWindow.removeAll { now - $0.0 > 15 }
         guard let stats = TiltMath.stats(tiltWindow.map(\.1)) else { return }
@@ -4771,12 +5131,15 @@ final class FieldModel: ObservableObject {
         condition.antennaMethod = instrument.antennaMethodLabel
         if let height = position.ellipsoidalHeightMeters {
             condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
+            condition.groundHeightConfirmed = condition.groundHeightMeters == nil ? nil : true
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop
-        condition.tiltMedianDegrees = tiltDegrees
-        condition.tiltMeanDegrees = tiltMeanDegrees
-        condition.tiltMaxDegrees = tiltMaxDegrees
+        let tilt = BubbleLevel.stats(receiverTiltSamples, from: measureStartedAt)
+        condition.tiltMedianDegrees = tilt?.mean
+        condition.tiltMeanDegrees = tilt?.mean
+        condition.tiltMaxDegrees = tilt?.maximum
+        measureStartedAt = nil
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
            let record = IMUCalibrationStore.latest(hardwareID: DeviceIdentity.machine, bleName: receiverModel.name, in: documents) {
             condition.calibrationUsedAt = record.recordedAt
@@ -4970,6 +5333,14 @@ final class FieldModel: ObservableObject {
     }
 
     private func store(_ observation: FieldObservation) {
+        var observation = observation
+        if observation.name2 == nil || observation.name2?.isEmpty == true {
+            observation.name2 = recordedDeviceName
+        }
+        if let project = drawing.project?.name {
+            sequenceStore.note(project: project, prefix: pointPrefix, names: [observation.name])
+            try? sequenceStore.save(to: siteDirectory)
+        }
         observations = observations.appending(observation)
         if observations.observations.count > FieldJournal.recentLimit {
             observations = FieldObservationLog(observations: Array(observations.observations.suffix(FieldJournal.recentLimit)))

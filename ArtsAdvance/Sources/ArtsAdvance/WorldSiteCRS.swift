@@ -79,6 +79,13 @@ public struct SiteCrsReply: Equatable, Sendable {
     }
 }
 
+public extension Child {
+    /// 子機が、現場パックの系の文字とサーバーの設定を照らすために取る。
+    func fetchSiteCRS(site: String) async throws -> SiteCrsReply {
+        try SiteCrsReply.parse(try await client.call("GET", "/v1/sites/\(site)/crs"))
+    }
+}
+
 public extension Commander {
     func fetchSiteCRS() async throws -> SiteCrsReply {
         let sid = try requireSite()

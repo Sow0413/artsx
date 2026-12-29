@@ -28,14 +28,15 @@ struct OperationBar: View {
                 Text("次の点名は \(name)")
                     .font(SurveyType(16, .heavy))
             } else {
-                Text("頭文字は半角アルファベットだけにしてください。")
+                Text("点名の頭は、空や見えない文字を除いて30文字までにしてください。")
                     .font(SurveyType(16, .heavy))
             }
             if field.operation.level == .beginner, showsSkill || field.nextPointName == nil {
                 TextField("点名の頭（T）", text: prefixBinding)
                     .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.characters)
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .accessibilityIdentifier("point-prefix")
             }
             if compact {
                 ScrollView(.horizontal, showsIndicators: false) {

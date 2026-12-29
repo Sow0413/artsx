@@ -45,6 +45,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     @Published public private(set) var heightKnown: Bool?
     public var onReceiverChange: (() -> Void)?
     public var onDeviceTilt: ((Double) -> Void)?
+    public var onDeviceAttitude: ((Double, Double) -> Void)?
     public var onLaserDistance: ((Double) -> Void)?
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
@@ -89,6 +90,9 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         }
         vidoc.onTilt = { [weak self] degrees in
             self?.setMain { self?.onDeviceTilt?(degrees) }
+        }
+        vidoc.onAttitude = { [weak self] pitch, roll in
+            self?.setMain { self?.onDeviceAttitude?(pitch, roll) }
         }
         vidoc.onLaserMeters = { [weak self] meters in
             self?.setMain { self?.onLaserDistance?(meters) }

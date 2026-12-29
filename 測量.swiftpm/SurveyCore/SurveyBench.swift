@@ -25,6 +25,11 @@ public struct WorkProgress: Equatable, Sendable {
 }
 
 public enum SurveyBench {
+    /// 共有の CI ランナーだけ、時間の判定に余裕を足す。手元の目標は変えない。
+    public static func ciBudget(_ milliseconds: Double) -> Double {
+        ProcessInfo.processInfo.environment["CI"] == nil ? milliseconds : milliseconds * 1.5
+    }
+
     /// 毎回の実行で、名前とミリ秒を出す。
     @discardableResult
     public static func measure(_ name: String, budget milliseconds: Double, _ body: () throws -> Void) rethrows -> Double {

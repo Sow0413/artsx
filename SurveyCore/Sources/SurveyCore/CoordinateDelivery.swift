@@ -68,7 +68,8 @@ public enum CoordinateBookIndex {
     public static func collect(
         book: [CoordinateBookEntry],
         observations: [FieldObservation],
-        known: [ControlPoint]
+        known: [ControlPoint],
+        setup: SiteDeliverySetup? = nil
     ) -> [CoordinateBookEntry] {
         var byName: [String: CoordinateBookEntry] = [:]
         for point in known {
@@ -89,7 +90,7 @@ public enum CoordinateBookIndex {
             )
         }
         for observation in observations {
-            byName[observation.name] = entry(from: observation)
+            byName[observation.name] = entry(from: observation, setup: setup)
         }
         for saved in book {
             byName[saved.name] = saved
@@ -97,13 +98,43 @@ public enum CoordinateBookIndex {
         return byName.values.sorted { $0.name < $1.name }
     }
 
-    public static func entry(from observation: FieldObservation, kind: String? = nil, source: String = "観測") -> CoordinateBookEntry {
+    public static func entry(
+        from observation: FieldObservation,
+        kind: String? = nil,
+        source: String = "観測",
+        setup: SiteDeliverySetup? = nil
+    ) -> CoordinateBookEntry {
         let condition = observation.condition
+        let recorded = usableRecordedGround(
+            condition: condition,
+            antennaHeightMeters: observation.captured.ellipsoidalHeightMeters
+        )
+        let delivered: DeliveredCoordinate
+        if let setup {
+            delivered = InstrumentDelivery.apply(
+                latitudeDegrees: observation.captured.latitudeDegrees,
+                longitudeDegrees: observation.captured.longitudeDegrees,
+                ellipsoidalHeightMeters: observation.captured.ellipsoidalHeightMeters,
+                recordedGroundHeightMeters: recorded.height,
+                statureGroundHeightMeters: condition?.stature?.groundHeightMeters,
+                setup: setup
+            )
+        } else {
+            delivered = DeliveredCoordinate(
+                latitudeDegrees: observation.captured.latitudeDegrees,
+                longitudeDegrees: observation.captured.longitudeDegrees,
+                ellipsoidalHeightMeters: condition?.stature?.groundHeightMeters
+                    ?? recorded.height
+                    ?? observation.captured.ellipsoidalHeightMeters,
+                orthometricHeightMeters: nil
+            )
+        }
         return CoordinateBookEntry(
             name: observation.name,
-            latitudeDegrees: observation.captured.latitudeDegrees,
-            longitudeDegrees: observation.captured.longitudeDegrees,
-            ellipsoidalHeightMeters: observation.condition?.stature?.groundHeightMeters ?? observation.captured.ellipsoidalHeightMeters,
+            latitudeDegrees: delivered.latitudeDegrees,
+            longitudeDegrees: delivered.longitudeDegrees,
+            ellipsoidalHeightMeters: delivered.ellipsoidalHeightMeters,
+            orthometricHeightMeters: delivered.orthometricHeightMeters,
             horizontalAccuracyMeters: observation.horizontalAccuracyAtCapture,
             verticalAccuracyMeters: observation.verticalAccuracyAtCapture,
             satelliteCount: condition?.satelliteCount ?? observation.captured.satelliteCount,
@@ -118,8 +149,34 @@ public enum CoordinateBookIndex {
             correctionSource: condition?.correctionSource ?? observation.captured.correctionSource,
             epochCount: condition?.epochCount,
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
-            satelliteNote: condition?.satelliteNote
+            satelliteNote: condition?.satelliteNote,
+            name2: observation.name2,
+            poleHeightApplied: groundHeightApplied(condition: condition, setup: setup, recorded: recorded)
         )
+    }
+
+    /// 印のある地上高だけを使う。印の無い前の記録は、差が 2.000 m ならアンテナ高のままにする。
+    static func usableRecordedGround(
+        condition: ObservationCondition?,
+        antennaHeightMeters: Double?
+    ) -> (height: Double?, applied: Bool?) {
+        guard let ground = condition?.groundHeightMeters, ground.isFinite else { return (nil, nil) }
+        if condition?.groundHeightConfirmed == true { return (ground, true) }
+        guard let antenna = antennaHeightMeters, antenna.isFinite else { return (nil, nil) }
+        if abs((antenna - ground) - 2) < 0.0005 { return (antenna, nil) }
+        return (ground, true)
+    }
+
+    /// 記録時の地上高、身長補正の地盤高、または今回引いたアンテナ高があるときだけ印を付ける。
+    static func groundHeightApplied(
+        condition: ObservationCondition?,
+        setup: SiteDeliverySetup?,
+        recorded: (height: Double?, applied: Bool?)
+    ) -> Bool? {
+        if let stature = condition?.stature?.groundHeightMeters, stature.isFinite { return true }
+        if let applied = recorded.applied { return applied }
+        if recorded.height != nil { return nil }
+        return setup?.antennaDropMeters != nil
     }
 }
 
@@ -178,7 +235,7 @@ public enum CoordinateDelivery {
     }
 
     public static func csv(_ entries: [CoordinateBookEntry], zone: Int) -> String {
-        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別"]
+        var lines = ["点名,種類,出典,解,段階,北,東,緯度,経度,楕円体高,水平精度m,高さ精度m,PDOP,衛星,補正遅れ秒,補正元,観測時刻,秒数,エポック,機器,標高,高さ種別,名前2,ポール高適用"]
         for entry in entries {
             lines.append(csvRow(entry, zone: zone))
         }
@@ -363,22 +420,29 @@ public enum CoordinateDelivery {
             epochs,
             entry.receiverLabel ?? "",
             Self.heightFields(entry, zone: zone).orthometricLabel,
-            Self.heightFields(entry, zone: zone).kind
+            Self.heightFields(entry, zone: zone).kind,
+            entry.name2 ?? "",
+            appliedText(entry.poleHeightApplied)
         ]
         return columns.joined(separator: ",")
+    }
+
+    private static func appliedText(_ applied: Bool?) -> String {
+        guard let applied else { return "" }
+        return applied ? "1" : "0"
     }
 
     /// 楕円体高と標高を、種類の名前つきで並べる。無い標高は未計算。
     static func heightFields(_ entry: CoordinateBookEntry, zone: Int) -> (ellipsoidal: String, orthometric: String, orthometricLabel: String, kind: String) {
         let ellipsoidal = entry.ellipsoidalHeightMeters.map { String(format: "%.3f", $0) } ?? ""
-        if let site = siteHeight(entry, zone: zone) {
-            let text = String(format: "%.3f", site.meters)
-            return (ellipsoidal, text, text, "楕円体高・\(site.kind == .site ? "現場の高さ" : "標高")")
-        }
         if let orthometric = entry.orthometricHeightMeters, orthometric.isFinite {
             let text = String(format: "%.3f", orthometric)
             let kind = ellipsoidal.isEmpty ? "標高" : "楕円体高・標高"
             return (ellipsoidal, text, text, kind)
+        }
+        if let site = siteHeight(entry, zone: zone) {
+            let text = String(format: "%.3f", site.meters)
+            return (ellipsoidal, text, text, "楕円体高・\(site.kind == .site ? "現場の高さ" : "標高")")
         }
         return (ellipsoidal, "", "未計算", ellipsoidal.isEmpty ? "未計算" : "楕円体高")
     }

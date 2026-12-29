@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 8,
+  "updated_at": "2026-12-25T00:00:00Z",
+  "profiles": [
+    {
+      "id": "drogger-ble",
+      "transport": "ble",
+      "gatt": {
+        "service": "0BABA001-0000-1000-8000-00805F9B34FB",
+        "notify": "0BABA002-0000-1000-8000-00805F9B34FB",
+        "write": "0BABA003-0000-1000-8000-00805F9B34FB"
+      },
+      "handshake": "streaming",
+      "capabilities": [],
+      "name_prefixes": ["RZS", "RWS", "DG-PRO1RWS"],
+      "platforms": ["ios"],
+      "verified": false,
+      "note": "実機未確認。受信機を BLE 用ファームウェアにしてください"
+    },
+    {
+      "id": "spp-nmea",
+      "transport": "spp",
+      "handshake": "streaming",
+      "capabilities": [],
+      "name_prefixes": [],
+      "platforms": ["android"],
+      "verified": false,
+      "note": "実機未確認"
+    }
+  ],
+  "models": [
+    {
+      "id": "drogger-rws-dc03",
+      "maker": "ビズステーション（Drogger）",
+      "name": "RWS.DC03",
+      "registrations": [],
+      "profiles": ["spp-nmea", "drogger-ble"]
+    }
+  ]
+}

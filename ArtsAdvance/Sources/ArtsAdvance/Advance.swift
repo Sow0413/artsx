@@ -16,6 +16,14 @@ public actor OfflineQueue {
             else if let v = try? JSONDecoder().decode([Item].self, from: d) { items = v }
         }
     }
+    /// 子機の送り損ね。画面を閉じても残し、開き直したら同じファイルから読む。
+    public static func childFile(deviceID: String) -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let folder = root.appendingPathComponent("child-queue", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = deviceID.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return folder.appendingPathComponent("\(safe.isEmpty ? "local" : safe).json")
+    }
     public var count: Int { items.count }
     /// 貯めるのは参加した後の観測・状態だけ。参加（/v1/join）は貯めない＝圏外での参加は認めない（captain 決定 2026-12-13）。
     @discardableResult
@@ -233,11 +241,13 @@ public final class Child: @unchecked Sendable {
     /// 観測は貯めてから送る（圏外・艦が止まっていても消えない）。
     /// 現場の系を知らない（参加後に一度も assignment を取っていない）時は貯めずに false（違う系で送って弾かれるより、測る前に止める）。
     @discardableResult
-    public func recordObservation(site: String, pointUUID: String, name: String, obsID: String, fix: String, n: Double, e: Double) async -> Bool {
+    public func recordObservation(site: String, pointUUID: String, name: String, obsID: String, fix: String, n: Double, e: Double, name2: String? = nil) async -> Bool {
         guard let crs = crsBySite[site] else { return false }
         // 判断待ち: base_version（changeset の版）の意味をサーバと合わせる。今は 0。パックの版は別の欄（pack_version・pack_sha256）で付ける。
+        var observation: [String: Any] = ["obs_id": obsID, "fix_state": fix, "crs": crs, "value": ["N": n, "E": e]]
+        if let label = ObservationLabel.json(name: name, name2: name2) { observation["label"] = label }
         var body: [String: Any] = ["idem_key": obsID, "base_version": 0, "crs": crs,
-                                   "points": [["uuid": pointUUID, "name": name, "observations": [["obs_id": obsID, "fix_state": fix, "crs": crs, "value": ["N": n, "E": e]]]]]]
+                                   "points": [["uuid": pointUUID, "name": name, "observations": [observation]]]]
         if let m = qa.get(site)?.manifest { body["pack_version"] = m.version; body["pack_sha256"] = m.sha256 }   // 受け取った版（箱166-4）
         return await queue.push(.init(path: "/v1/sites/\(site)/changesets", body: try! JSONSerialization.data(withJSONObject: body), idem: obsID))
     }
