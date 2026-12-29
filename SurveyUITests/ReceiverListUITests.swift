@@ -27,14 +27,18 @@ final class ReceiverListUITests: XCTestCase {
         XCTAssertTrue(rtk.isHittable, "RTK のボタンをタップできない")
         rtk.tap()
         XCTAssertTrue(app.navigationBars["RTK"].waitForExistence(timeout: 6), "RTK のシートが開かない")
-        XCTAssertTrue(app.staticTexts["vidoc-status"].waitForExistence(timeout: 5), "接続の行が無い")
+        // iPad の RTK は短いシート。役割の欄が先に出て、接続の行は送らないと画面に出ない。
+        let form = app.collectionViews["rtk-settings"]
+        XCTAssertTrue(form.waitForExistence(timeout: 5), "RTK の画面が無い")
+        let status = app.descendants(matching: .any)["vidoc-status"]
+        reveal(status, in: form)
+        XCTAssertTrue(status.waitForExistence(timeout: 3), "接続の行が無い")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-connect-ipad" : "rtk-connect-iphone")
 
         let receiver = app.buttons["receiver-model"]
-        for _ in 0..<8 where !receiver.exists || !receiver.isHittable {
-            app.swipeDown()
-        }
+        reveal(receiver, in: form)
         XCTAssertTrue(receiver.waitForExistence(timeout: 6), "受信機の行が無い")
+        XCTAssertTrue(receiver.isHittable, "受信機の行をタップできない")
         receiver.tap()
         XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 6), "受信機の一覧が開かない")
         XCTAssertTrue(app.staticTexts["おすすめの受信機"].waitForExistence(timeout: 5), "おすすめの欄が無い")
@@ -54,6 +58,17 @@ final class ReceiverListUITests: XCTestCase {
         XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["receiver-model"].label.contains("R10"), "R10 を選べない")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-r10-ipad" : "rtk-r10-iphone")
+    }
+
+    private func reveal(_ element: XCUIElement, in scroller: XCUIElement) {
+        for _ in 0..<10 {
+            if element.exists && element.isHittable { return }
+            if element.exists, element.frame.midY < scroller.frame.minY {
+                scroller.swipeDown()
+            } else {
+                scroller.swipeUp()
+            }
+        }
     }
 
     private func scrollUntilFound(_ element: XCUIElement, in app: XCUIApplication) {
