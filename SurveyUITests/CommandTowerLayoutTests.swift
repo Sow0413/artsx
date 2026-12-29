@@ -105,12 +105,20 @@ final class CommandTowerLayoutTests: XCTestCase {
         }
 
         let join = app.buttons["参加 QR"]
+        XCTAssertTrue(join.waitForExistence(timeout: 5), "参加 QR が無い")
+        XCTAssertTrue(join.isHittable, "参加 QR に届かない")
+        let bar = app.descendants(matching: .any)["tower-main-bar"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "中央下の主要ボタンが無い")
         if landscape {
-            XCTAssertTrue(join.waitForExistence(timeout: 5))
-            XCTAssertTrue(join.isHittable, "横置きで左の欄が出ていない")
+            let sidebar = app.descendants(matching: .any)["advance-sidebar"]
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "横置きで左の欄が出ていない")
             assertLandscapeRoversVisible(in: app, join: join, window: window)
-        } else if join.exists {
-            XCTAssertFalse(join.isHittable, "縦置きで左が畳んでいない")
+        } else {
+            XCTAssertFalse(app.descendants(matching: .any)["advance-sidebar"].exists, "縦置きで左が畳んでいない")
+            let viewing = app.descendants(matching: .any)["tower-open-viewing"]
+            XCTAssertTrue(viewing.waitForExistence(timeout: 5), "縦置きで見る入口が無い")
+            viewing.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["advance-sidebar"].waitForExistence(timeout: 5), "縦置きで見る情報が開かない")
         }
 
         let leave = app.descendants(matching: .any)["command-leave-field"]

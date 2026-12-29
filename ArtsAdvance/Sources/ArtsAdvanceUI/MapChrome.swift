@@ -199,9 +199,11 @@ struct OptionalAccessibilityID: ViewModifier {
 public struct CommandPlotInsets: Equatable, Sendable {
     public var leading: Double
     public var trailing: Double
-    public init(leading: Double = 12, trailing: Double = 12) {
+    public var bottom: Double
+    public init(leading: Double = 12, trailing: Double = 12, bottom: Double = 48) {
         self.leading = leading
         self.trailing = trailing
+        self.bottom = bottom
     }
 }
 

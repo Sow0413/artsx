@@ -1,4 +1,4 @@
-// 左：現場の頭・申請・子機・点。幅が細いので見出しは抑え、ボタンは RTK ボタンと同じ大きさ。
+// 左：見る情報。現場の進み、端末、子機、点。操作は右と中央下。
 #if canImport(SwiftUI)
 import SwiftUI
 import ArtsAdvance
@@ -14,12 +14,11 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             SiteHeaderSection(header: store.header)
                 .padding(.horizontal, 8)
-            RequestsSection(store: store)
+            DeviceInfoSection(store: store)
                 .padding(.horizontal, 8)
             RoverListSection(store: store)
                 .padding(.horizontal, 8)
             PointListSection(store: store)
-            BottomButtons(store: store)
         }
         .fixedSize(horizontal: false, vertical: true)
         .navigationTitle(store.header.titleText)
@@ -50,6 +49,29 @@ struct SiteHeaderSection: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct DeviceInfoSection: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+
+    var body: some View {
+        let _ = vm.track()
+        VStack(alignment: .leading, spacing: 2) {
+            Text("端末")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(store.roverRows) { row in
+                Text("\(row.roverNo)  \(row.deviceID ?? "端末なし")")
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("device-info-\(row.roverNo)")
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar-devices")
     }
 }
 
@@ -232,30 +254,4 @@ struct PointListSection: View {
     }
 }
 
-struct BottomButtons: View {
-    let store: AdvanceStore
-    @EnvironmentObject private var vm: AdvanceViewModel
-
-    var body: some View {
-        let _ = vm.track()
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                CommandButton(title: "参加 QR") { store.show(.joinQR) }
-                CommandButton(title: "接続状況") { store.show(.devices) }
-            }
-            HStack(spacing: 6) {
-                CommandButton(title: "基準点") { store.show(.controlPoints) }
-                CommandButton(title: "採否 \(store.reviewBadge)") { store.show(.reviewQueue) }
-            }
-            CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
-            CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
-                Task { await store.saveAssignment() }
-            }
-            CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
-        }
-        .padding(4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial)
-    }
-}
 #endif

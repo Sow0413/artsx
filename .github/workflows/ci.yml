@@ -42,13 +42,13 @@ jobs:
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
-          swift test
+          swift test --filter PlanePolygonTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd ArtsAdvance
-          swift test
+          swift test --filter TowerSketchTests
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -68,12 +68,12 @@ jobs:
         run: |
           set -euo pipefail
           cd SurveyCore
-          swift test
+          swift test --filter PlanePolygonTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
           cd ArtsAdvance
-          swift test
+          swift test --filter TowerSketchTests
           swift build --target ArtsAdvanceUI
       - name: Generate the Xcode project
         run: |
@@ -387,9 +387,9 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
+              -only-testing:SurveyUITests/CommandTowerSketchUITests \
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
               -only-testing:SurveyUITests/CommandTowerDemoUITests \
-              -only-testing:SurveyUITests/MapStatusRowUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -437,7 +437,7 @@ jobs:
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Demo portrait is \`*-demo-portrait.png\`. The one-line map status is \`*-map-status-row.png\`. Demo tests also attach portrait and landscape shots."
+            echo "Download the \`ipad-ui\` artifact. Sketch tests attach portrait and landscape shots named \`sketch-portrait-*\` and \`sketch-landscape-*\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()

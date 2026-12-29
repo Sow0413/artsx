@@ -138,10 +138,12 @@ public enum MapMarks {
             )
         }
     }
-    public static func plan(_ p: PointProgress?, assignment: [String: String]) -> [PlanMark] {
-        (p?.rows ?? []).map { r in
+    public static func plan(_ p: PointProgress?, assignment: [String: String], observations: [ObservedMark] = []) -> [PlanMark] {
+        let fixes = TowerSketchGeometry.fixes(plan: p?.rows.map(\.point) ?? [], observations: observations)
+        return (p?.rows ?? []).map { r in
             let rv = assignment[r.id]
-            return PlanMark(name: r.point.name, northing: r.point.northing, easting: r.point.easting,
+            let fix = fixes[r.id]
+            return PlanMark(name: r.point.name, northing: fix?.northing ?? r.point.northing, easting: fix?.easting ?? r.point.easting,
                             shape: r.isDone ? .doneDot : .remainingDiamond, roverNo: rv, colorIndex: rv.map(colorIndex))
         }
     }
