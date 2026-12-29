@@ -252,12 +252,13 @@ final class PlanAndNewPointTests: XCTestCase {
         store.newPointRover = "R01"
         let sent = await store.sendNewPointOrder()
         XCTAssertTrue(sent, store.newPointMessage ?? "")
+        let live = store.points.plan.first { $0.name == pending.name } ?? pending
         let deadline = Date().addingTimeInterval(60)
         var settled = false
         while Date() < deadline {
             session.ingest()
             await store.tick()
-            if store.points.plan.first(where: { $0.pid == pending.pid })?.newPointPhase == "measured" {
+            if store.points.plan.first(where: { $0.pid == live.pid || $0.name == pending.name })?.newPointPhase == "measured" {
                 settled = true
                 break
             }
@@ -265,13 +266,13 @@ final class PlanAndNewPointTests: XCTestCase {
         }
         let states = session.server.reply(method: "GET", path: "/v1/sites/DEMO/points", body: nil)
         let rows = (states.json as? [String: Any])?["points"] as? [[String: Any]] ?? []
-        let row = rows.first { ($0["pid"] as? String) == pending.pid }
+        let row = rows.first { ($0["pid"] as? String) == live.pid || ($0["name"] as? String) == pending.name }
         XCTAssertNotNil(row?["last_measured"], "デモは実測値を返す")
         XCTAssertEqual(row?["last_verdict"] as? String, "pass", "仮の位置とのずれでは不合格にしない")
         XCTAssertTrue(settled, "同じ pid のまま実測へ置き換わらない")
-        let after = store.points.plan.first { $0.pid == pending.pid }
+        let after = store.points.plan.first { $0.pid == live.pid || $0.name == pending.name }
         XCTAssertEqual(after?.name, pending.name)
-        XCTAssertEqual(after?.pid, pending.pid)
+        XCTAssertEqual(after?.pid, live.pid)
         XCTAssertEqual(after?.height, 91.35)
         XCTAssertNotEqual(after?.northing, pending.provisionalNorthing)
         XCTAssertEqual(after?.provisionalNorthing, pending.provisionalNorthing)

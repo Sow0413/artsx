@@ -11,6 +11,8 @@ public final class TowerSketchBook {
     }
 
     public var onChange: (() -> Void)?
+    public var onPersist: (() -> Void)?
+    private var applyingServer = false
     public let store: TowerSketchStore
     public private(set) var siteID: String = ""
     public private(set) var archive = TowerSketchArchive()
@@ -204,6 +206,50 @@ public final class TowerSketchBook {
         archive.storedSymbol(for: PointName.key(pointID))?.symbolCode
     }
 
+    /// サーバーの図で手元を置き換える。欠けた欄の図形は飛ばす。
+    public func applyServer(_ snap: DrawingSnapshot, pointIDForSketch: (String) -> String) {
+        let now = Date()
+        var lines: [TowerSketchLine] = []
+        var areas: [TowerSketchArea] = []
+        for shape in snap.shapes {
+            let deleted = shape["deleted"] as? Bool ?? false
+            if deleted { continue }
+            let ids = (shape["point_ids"] as? [String] ?? []).map { PointName.key($0) }.filter { !$0.isEmpty }
+            let color = (shape["color_code"] as? String) ?? TowerSketchCodes.defaultColor
+            let style = (shape["line_style_code"] as? String) ?? TowerSketchCodes.defaultLineStyle
+            let sid = (shape["shape_id"] as? String) ?? UUID().uuidString
+            let id = Self.uuid(from: sid)
+            switch shape["kind"] as? String {
+            case "polygon":
+                guard ids.count >= 3 else { continue }
+                areas.append(TowerSketchArea(id: id, pointIDs: ids, colorCode: color, lineStyleCode: style, updatedAt: now))
+            case "line", nil:
+                guard ids.count >= 2 else { continue }
+                lines.append(TowerSketchLine(id: id, pointIDs: ids, colorCode: color, lineStyleCode: style, updatedAt: now))
+            default:
+                continue
+            }
+        }
+        var symbols: [TowerPointSymbol] = []
+        for (pid, code) in snap.symbols {
+            symbols.append(TowerPointSymbol(pointID: PointName.key(pid), symbolCode: code, updatedAt: now, deleted: false))
+        }
+        archive = TowerSketchArchive(lines: lines, areas: areas, symbols: symbols)
+        applyingServer = true
+        persist()
+        applyingServer = false
+        changed()
+        _ = pointIDForSketch
+    }
+
+    static func uuid(from raw: String) -> UUID {
+        if let id = UUID(uuidString: raw) { return id }
+        var bytes = [UInt8](repeating: 0, count: 16)
+        for (i, b) in raw.utf8.enumerated() { bytes[i % 16] ^= b }
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
     public func chooseSymbolPoint(_ pointID: String?) {
         symbolPointID = pointID.map(PointName.key)
         if tool != .symbol { tool = .symbol }
@@ -229,6 +275,7 @@ public final class TowerSketchBook {
     private func persist() {
         guard !siteID.isEmpty else { return }
         store.save(archive, siteID: siteID)
+        if !applyingServer { onPersist?() }
     }
 
     private func changed() { onChange?() }

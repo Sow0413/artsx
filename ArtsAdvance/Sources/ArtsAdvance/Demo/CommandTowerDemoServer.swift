@@ -5,9 +5,13 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     public struct Reply: Sendable {
         public var status: Int
         public var json: Any
-        public init(status: Int, json: Any) {
+        public var data: Data?
+        public var contentType: String
+        public init(status: Int, json: Any, data: Data? = nil, contentType: String = "application/json") {
             self.status = status
             self.json = json
+            self.data = data
+            self.contentType = contentType
         }
     }
 
@@ -42,6 +46,14 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
     private var extraSpots: [String: CommandTowerDemoSite.Spot] = [:]
     private var measured: [String: MeasuredFix] = [:]
     private var reservedIDs: Set<String> = []
+    private var bookVersion = 1
+    private var tombstoned: Set<String> = []
+    private var adoptedBook: [String: [String: Double]] = ["P1": ["N": 0, "E": 0]]
+    private var conflicts: [[String: Any]] = []
+    private var drawingVersion = 0
+    private var drawingShapes: [[String: Any]] = []
+    private var drawingSymbols: [String: String] = [:]
+    private var drawingIdem: [String: [String: Any]] = [:]
 
     public init(now: Date = Date(), clock: (() -> Date)? = nil) {
         self.clock = clock ?? { Date() }
@@ -55,6 +67,7 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         self.observations = Self.seedObservations(now: now)
         self.manifestPoints = Self.initialManifestPoints()
         self.reservedIDs = Set(CommandTowerDemoSite.spots.map { PointName.key($0.name) })
+        self.conflicts = [Self.seedConflict()]
     }
 
     public func reset(now: Date = Date()) {
@@ -79,6 +92,14 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         extraSpots = [:]
         measured = [:]
         reservedIDs = Set(CommandTowerDemoSite.spots.map { PointName.key($0.name) })
+        bookVersion = 1
+        tombstoned = []
+        adoptedBook = ["P1": ["N": 0, "E": 0]]
+        conflicts = [Self.seedConflict()]
+        drawingVersion = 0
+        drawingShapes = []
+        drawingSymbols = [:]
+        drawingIdem = [:]
     }
 
     /// 試験から位置を読む。
@@ -98,7 +119,7 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         lock.lock(); deliveredObs.insert(obsID); lock.unlock()
     }
 
-    public func reply(method: String, path: String, body: [String: Any]?) -> Reply {
+    public func reply(method: String, path: String, body: [String: Any]?, query: String? = nil) -> Reply {
         lock.lock(); defer { lock.unlock() }
         let now = clock()
         stepLocked(to: now)
@@ -108,6 +129,22 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
             }
         }
         switch (method, path) {
+        case ("GET", "/v1/me"):
+            return Reply(status: 200, json: meJSON())
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/book"):
+            return Reply(status: 200, json: bookJSON())
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/book/pending"):
+            return Reply(status: 200, json: ["site_id": CommandTowerDemoSite.siteID, "version": bookVersion, "pending_observations": pendingBookJSON()])
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/conflicts"):
+            return Reply(status: 200, json: conflicts.filter { ($0["status"] as? String) == "open" })
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/drawings"):
+            return Reply(status: 200, json: drawingsJSON(includeCodes: true))
+        case ("PUT", "/v1/sites/\(CommandTowerDemoSite.siteID)/drawings"):
+            return putDrawings(body)
+        case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/drawings/export"):
+            return exportDXF(query: query)
+        case ("POST", "/v1/sites/\(CommandTowerDemoSite.siteID)/newpoints"):
+            return createNewPoint(body)
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/board"):
             return Reply(status: 200, json: boardJSON(now: now))
         case ("GET", "/v1/sites/\(CommandTowerDemoSite.siteID)/points"):
@@ -155,6 +192,18 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         }
         if method == "GET", path.hasPrefix("/v1/login/qr/") {
             return pollLogin()
+        }
+        if method == "POST", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/book/points/"), path.hasSuffix("/adopt") {
+            let pid = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            return adoptBook(pid: pid.removingPercentEncoding ?? pid, body: body)
+        }
+        if method == "POST", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/book/points/"), path.hasSuffix("/tombstone") {
+            let pid = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            return tombstoneBook(pid: pid.removingPercentEncoding ?? pid, body: body)
+        }
+        if method == "POST", path.hasPrefix("/v1/sites/\(CommandTowerDemoSite.siteID)/conflicts/"), path.hasSuffix("/resolve") {
+            let cid = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            return resolveConflict(cid: cid, body: body)
         }
         return Reply(status: 404, json: ["error": "no_route"])
     }
@@ -244,6 +293,25 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
 
     private func allSpotsLocked() -> [CommandTowerDemoSite.Spot] {
         CommandTowerDemoSite.spots + extraSpots.values.sorted { PointName.areInIncreasingOrder($0.name, $1.name) }
+    }
+
+    /// 目録の pid。新しい点は UUID、古い点は名前と同じ。
+    private func pidLocked(for spot: CommandTowerDemoSite.Spot) -> String {
+        if let row = manifestPoints.first(where: {
+            PointName.key(($0["name"] as? String) ?? "") == PointName.key(spot.name)
+                || PointName.key(($0["pid"] as? String) ?? "") == PointName.key(spot.name)
+        }) {
+            return (row["pid"] as? String) ?? spot.name
+        }
+        return spot.name
+    }
+
+    private func roverLocked(for spot: CommandTowerDemoSite.Spot) -> String? {
+        assignments[PointName.key(pidLocked(for: spot))] ?? assignments[PointName.key(spot.name)]
+    }
+
+    private func measuredLocked(for spot: CommandTowerDemoSite.Spot) -> MeasuredFix? {
+        measured[PointName.key(pidLocked(for: spot))] ?? measured[PointName.key(spot.name)]
     }
 
     private static func initialManifestPoints() -> [[String: Any]] {
@@ -422,11 +490,15 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         let e = (spot?.easting ?? rover.easting) + (isNew ? 1.1 : -0.008)
         if isNew {
             let geo = CommandTowerDemoSite.geo(northing: n, easting: e)
-            measured[key] = MeasuredFix(obsID: "obs-demo-\(obsSerial)", n: n, e: e, h: 91.35, hKind: "ellipsoidal",
-                                        lat: geo.latitude, lon: geo.longitude, at: iso(now))
-            if var stored = extraSpots[key] {
+            let fix = MeasuredFix(obsID: "obs-demo-\(obsSerial)", n: n, e: e, h: 91.35, hKind: "ellipsoidal",
+                                  lat: geo.latitude, lon: geo.longitude, at: iso(now))
+            measured[key] = fix
+            if let name = spot?.name { measured[PointName.key(name)] = fix }
+            if let extraKey = extraSpots.first(where: { $0.key == key || PointName.key($0.value.name) == key })?.key,
+               var stored = extraSpots[extraKey] {
                 stored.northing = n; stored.easting = e; stored.latitude = geo.latitude; stored.longitude = geo.longitude
-                extraSpots[key] = stored
+                extraSpots[extraKey] = stored
+                measured[extraKey] = fix
             }
         }
         let solution: SolutionKind = rover.fix == "FLOAT" ? .float : (rover.fix == "単独" ? .standalone : .fix)
@@ -555,11 +627,14 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
         [
             "assign_version": assignVersion,
             "points": allSpotsLocked().map { spot -> [String: Any] in
-                var row: [String: Any] = ["pid": spot.name, "name": spot.name]
-                if let rover = assignments[PointName.key(spot.name)] { row["rover_no"] = rover }
+                let pid = pidLocked(for: spot)
+                var row: [String: Any] = ["pid": pid, "name": spot.name]
+                if let rover = roverLocked(for: spot) { row["rover_no"] = rover }
                 if spot.name == "P1" { row["last_label"] = ["name": "K6", "name2": "2号機"] }
-                if donePoints.contains(PointName.key(spot.name)) { row["state"] = "passed"; row["last_verdict"] = "pass" }
-                if let fix = measured[PointName.key(spot.name)] {
+                if donePoints.contains(PointName.key(spot.name)) || donePoints.contains(PointName.key(pid)) {
+                    row["state"] = "passed"; row["last_verdict"] = "pass"
+                }
+                if let fix = measuredLocked(for: spot) {
                     var m: [String: Any] = [:]
                     if let v = fix.obsID { m["obs_id"] = v }
                     if let v = fix.n { m["n"] = v }
@@ -710,6 +785,218 @@ public final class CommandTowerDemoServer: @unchecked Sendable {
             ),
         ]
     }
+
+    private static func seedConflict() -> [String: Any] {
+        [
+            "cid": "demo-conflict-1",
+            "site_id": CommandTowerDemoSite.siteID,
+            "point_uuid": "P2",
+            "point_id": "P2",
+            "pid": "P2",
+            "name": "P2",
+            "kind": "adopt_vs_adopt",
+            "server": ["N": 48.0, "E": 36.0],
+            "incoming": ["N": 48.2, "E": 36.1],
+            "server_json": "{\"N\":48,\"E\":36}",
+            "incoming_json": "{\"N\":48.2,\"E\":36.1}",
+            "server_by": "iPad-1",
+            "incoming_by": "iPad-2",
+            "opened_at": "2026-12-29T01:00:00Z",
+            "status": "open",
+        ]
+    }
+
+    private func meJSON() -> [String: Any] {
+        [
+            "device_id": "demo-pad", "kind": "ipad", "mode": "commander",
+            "site_id": CommandTowerDemoSite.siteID, "site_no": CommandTowerDemoSite.siteNo,
+            "crs": CommandTowerDemoSite.crs,
+            "capabilities": [
+                "advance_sync": 1, "book_read": true, "pending_observations": true, "conflicts": true, "newpoint": true,
+                "drawings": true, "drawings_export": ["dxf"],
+                "symbols": TowerSketchCodes.symbolCodes,
+                "colors": TowerSketchCodes.colorCodes,
+                "line_styles": TowerSketchCodes.lineStyleCodes,
+            ],
+        ]
+    }
+
+    private func bookJSON() -> [String: Any] {
+        [
+            "site_id": CommandTowerDemoSite.siteID,
+            "version": bookVersion,
+            "full": true,
+            "crs": CommandTowerDemoSite.crs,
+            "points": allSpotsLocked().compactMap { spot -> [String: Any]? in
+                let pid = pidLocked(for: spot)
+                let key = PointName.key(pid)
+                let nameKey = PointName.key(spot.name)
+                if tombstoned.contains(key) || tombstoned.contains(nameKey) {
+                    return ["point_id": pid, "pid": pid, "point_uuid": pid, "name": spot.name, "tombstoned": true]
+                }
+                var row: [String: Any] = [
+                    "point_id": pid, "pid": pid, "point_uuid": pid,
+                    "legacy_short_id": pid == spot.name && spot.name.hasPrefix("P"),
+                    "name": spot.name, "N": spot.northing, "E": spot.easting,
+                    "lat": spot.latitude, "lon": spot.longitude, "tombstoned": false,
+                    "position_source": (adoptedBook[key] ?? adoptedBook[nameKey]) == nil ? "design" : "adopted",
+                ]
+                if extraSpots[key] != nil || extraSpots.values.contains(where: { PointName.key($0.name) == nameKey }) {
+                    row["work_class"] = "newpoint"
+                }
+                if let adopted = adoptedBook[key] ?? adoptedBook[nameKey] { row["adopted"] = adopted }
+                if let fix = measuredLocked(for: spot) {
+                    row["last_measured"] = ["obs_id": fix.obsID as Any, "N": fix.n as Any, "E": fix.e as Any, "height": fix.h as Any]
+                    if adoptedBook[key] == nil && adoptedBook[nameKey] == nil { row["position_source"] = "measured" }
+                }
+                return row
+            },
+            "pending_observations": pendingBookJSON(),
+            "open_conflicts": conflicts.filter { ($0["status"] as? String) == "open" }.count,
+        ]
+    }
+
+    private func pendingBookJSON() -> [[String: Any]] {
+        var rows: [[String: Any]] = observations.map { item in
+            [
+                "obs_id": item.candidate.obsID, "point_id": item.candidate.pointUUID, "pid": item.markName,
+                "point_name": item.markName, "rover_no": item.candidate.roverNo,
+                "N": item.northing, "E": item.easting, "fix_state": item.solution == .fix ? "fix" : "float",
+            ]
+        }
+        for (key, fix) in measured {
+            guard adoptedBook[key] == nil, let obs = fix.obsID else { continue }
+            rows.append([
+                "obs_id": obs, "point_id": key, "pid": key, "point_name": extraSpots[key]?.name ?? key,
+                "N": fix.n as Any, "E": fix.e as Any, "height": fix.h as Any, "fix_state": "fix",
+            ])
+        }
+        return rows
+    }
+
+    private func adoptBook(pid: String, body: [String: Any]?) -> Reply {
+        let key = PointName.key(pid)
+        bookVersion += 1
+        if let value = body?["value"] as? [String: Any] {
+            adoptedBook[key] = [
+                "N": (value["N"] as? NSNumber)?.doubleValue ?? 0,
+                "E": (value["E"] as? NSNumber)?.doubleValue ?? 0,
+            ]
+        } else if let obs = body?["obs_id"] as? String,
+                  let item = observations.first(where: { $0.candidate.obsID == obs }) {
+            adoptedBook[key] = ["N": item.northing, "E": item.easting]
+        } else if let fix = measured[key] {
+            adoptedBook[key] = ["N": fix.n ?? 0, "E": fix.e ?? 0]
+        }
+        adoptedPoints.insert(key)
+        donePoints.insert(key)
+        return Reply(status: 200, json: ["point_id": pid, "pid": pid, "point_uuid": pid, "version": bookVersion, "state": "passed"])
+    }
+
+    private func tombstoneBook(pid: String, body: [String: Any]?) -> Reply {
+        let key = PointName.key(pid)
+        let restore = body?["restore"] as? Bool ?? false
+        if restore { tombstoned.remove(key) } else { tombstoned.insert(key) }
+        bookVersion += 1
+        return Reply(status: 200, json: ["ok": true, "version": bookVersion, "point_id": pid])
+    }
+
+    private func resolveConflict(cid: String, body: [String: Any]?) -> Reply {
+        guard let index = conflicts.firstIndex(where: { ($0["cid"] as? String) == cid }) else {
+            return Reply(status: 404, json: ["error": "no_conflict"])
+        }
+        let reason = (body?["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty else { return Reply(status: 400, json: ["error": "reason_required"]) }
+        conflicts[index]["status"] = "resolved"
+        bookVersion += 1
+        return Reply(status: 200, json: ["version": bookVersion])
+    }
+
+    private func createNewPoint(_ body: [String: Any]?) -> Reply {
+        let name = (body?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "NP1"
+        let pid = UUID().uuidString.lowercased()
+        let n = (body?["n"] as? NSNumber)?.doubleValue ?? 0
+        let e = (body?["e"] as? NSNumber)?.doubleValue ?? 0
+        let lat = (body?["lat"] as? NSNumber)?.doubleValue
+        let lon = (body?["lon"] as? NSNumber)?.doubleValue
+        let geo = CommandTowerDemoSite.geo(northing: n, easting: e)
+        extraSpots[PointName.key(pid)] = CommandTowerDemoSite.Spot(
+            name: name, northing: n, easting: e,
+            latitude: lat ?? geo.latitude, longitude: lon ?? geo.longitude)
+        manifestPoints.append([
+            "pid": pid, "name": name, "uuid": pid, "work_class": "newpoint",
+            "n": n, "e": e, "lat": lat ?? geo.latitude, "lon": lon ?? geo.longitude,
+        ])
+        if let rover = body?["rover_no"] as? String, !rover.isEmpty {
+            assignments[PointName.key(pid)] = PointName.key(rover)
+            assignVersion += 1
+            retargetLocked()
+        }
+        bookVersion += 1
+        return Reply(status: 200, json: [
+            "pid": pid, "point_uuid": pid, "name": name, "work_class": "newpoint",
+            "rover_no": body?["rover_no"] as Any, "state": "assigned",
+            "pack_version": manifestVersion, "assign_version": assignVersion, "warnings": [],
+        ])
+    }
+
+    private func drawingsJSON(includeCodes: Bool) -> [String: Any] {
+        var json: [String: Any] = [
+            "site_id": CommandTowerDemoSite.siteID,
+            "version": drawingVersion,
+            "shapes": drawingShapes.filter { ($0["deleted"] as? Bool) != true },
+            "symbols": drawingSymbols,
+        ]
+        if includeCodes {
+            json["codes"] = [
+                "symbols": TowerSketchCodes.symbolCodes,
+                "colors": TowerSketchCodes.colorCodes,
+                "line_styles": TowerSketchCodes.lineStyleCodes,
+            ]
+        }
+        return json
+    }
+
+    private func putDrawings(_ body: [String: Any]?) -> Reply {
+        let idem = body?["idem_key"] as? String ?? ""
+        if !idem.isEmpty, let replay = drawingIdem[idem] {
+            var json = replay
+            json["replayed"] = true
+            return Reply(status: 200, json: json)
+        }
+        let base = (body?["base_version"] as? NSNumber)?.intValue ?? -1
+        guard base == drawingVersion else {
+            return Reply(status: 409, json: ["error": "version_mismatch", "current": drawingVersion])
+        }
+        for shape in body?["shapes"] as? [[String: Any]] ?? [] {
+            guard let sid = shape["shape_id"] as? String else { continue }
+            drawingShapes.removeAll { ($0["shape_id"] as? String) == sid }
+            if (shape["deleted"] as? Bool) != true { drawingShapes.append(shape) }
+        }
+        for symbol in body?["symbols"] as? [[String: Any]] ?? [] {
+            guard let pid = symbol["point_id"] as? String else { continue }
+            if symbol["symbol_code"] is NSNull || symbol["symbol_code"] == nil {
+                drawingSymbols[pid] = nil
+            } else if let code = symbol["symbol_code"] as? String {
+                drawingSymbols[pid] = code
+            }
+        }
+        drawingVersion += 1
+        let json = drawingsJSON(includeCodes: false)
+        if !idem.isEmpty { drawingIdem[idem] = json }
+        return Reply(status: 200, json: json)
+    }
+
+    private func exportDXF(query: String?) -> Reply {
+        let format = query?.split(separator: "&").compactMap { part -> String? in
+            let kv = part.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2, kv[0] == "format" else { return nil }
+            return String(kv[1])
+        }.first ?? "dxf"
+        guard format == "dxf" else { return Reply(status: 400, json: ["error": "unsupported_format"]) }
+        let text = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n"
+        return Reply(status: 200, json: [:], data: Data(text.utf8), contentType: "application/dxf")
+    }
 }
 
 #if canImport(FoundationNetworking)
@@ -744,10 +1031,10 @@ public final class CommandTowerDemoGateway: URLProtocol {
             bodyData = data
         }
         let body = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let reply = Self.server.reply(method: method, path: path, body: body)
-        let data = (try? JSONSerialization.data(withJSONObject: reply.json)) ?? Data("{}".utf8)
+        let reply = Self.server.reply(method: method, path: path, body: body, query: request.url?.query)
+        let data = reply.data ?? ((try? JSONSerialization.data(withJSONObject: reply.json)) ?? Data("{}".utf8))
         let url = request.url ?? URL(string: "https://\(CommandTowerDemoSite.host)/")!
-        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": reply.contentType])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

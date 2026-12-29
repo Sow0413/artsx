@@ -20,6 +20,8 @@ public enum DetailTarget: Equatable, Sendable {
     case snapshot
     /// 新点観測の操作（右の列）。
     case newPoint
+    /// 差異の一覧と解決。
+    case conflicts
 }
 
 /// iPad 司令塔の持ち物（画面の根）。ボードを 3 秒ごとに取り、取れない間も 1 秒ごとに灰色を進める。
@@ -39,6 +41,8 @@ public final class AdvanceStore {
     public let site: SiteLifecycleStore
     public let controls: ControlPointStore
     public let sketches: TowerSketchBook
+    public let conflicts: ConflictStore
+    public let drawings: DrawingSyncStore
 
     public private(set) var board: BoardState?
     public private(set) var boardError: String?
@@ -58,8 +62,13 @@ public final class AdvanceStore {
     public private(set) var lastSnapshotData: Data?
     public private(set) var lastSnapshotURL: URL?
     public private(set) var snapshotMessage: String?
-    /// 本番は既定で無効。デモだけ有効にする。
+    /// 本番は capabilities.newpoint があるときだけ有効。デモは最初から有効。
     public var newPointObservationEnabled = false
+    public private(set) var capabilities = AdvanceCapabilities.none
+    public private(set) var book = BookSnapshot(version: 0, points: [], pending: [], openConflicts: 0)
+    public private(set) var ingestedVersion = 0
+    public var sketchPadExpanded = false { didSet { changed() } }
+    public private(set) var bookMessage: String?
     /// 右の列で新点観測を始めたあと、地図のタップを受ける。
     public private(set) var newPointArmed = false
     public var newPointRover = "" { didSet { changed() } }
@@ -73,7 +82,8 @@ public final class AdvanceStore {
     public init(commander: Commander, surveyor: String, clock: AdvanceClock = SystemClock(),
                 plan: [PlannedPoint] = [], observations: [ObservedMark] = [], ledgerFile: URL? = nil,
                 controlPoints: [ControlPoint] = [],
-                sketchBucket: TowerSketchBucket = .live, sketchRoot: URL? = nil) {
+                sketchBucket: TowerSketchBucket = .live, sketchRoot: URL? = nil,
+                drawingQueueFile: URL? = nil) {
         self.commander = commander; self.clock = clock
         requests = RequestsStore(commander: commander)
         points = PointListStore(plan: plan, observations: observations)
@@ -84,12 +94,23 @@ public final class AdvanceStore {
         site = SiteLifecycleStore(commander: commander)
         controls = ControlPointStore()
         sketches = TowerSketchBook(store: TowerSketchStore(bucket: sketchBucket, root: sketchRoot))
+        conflicts = ConflictStore(commander: commander)
+        drawings = DrawingSyncStore(commander: commander, file: drawingQueueFile)
         assignment.setPlan(plan)
         if !controlPoints.isEmpty { controls.replace(points: controlPoints, source: "seed") }
         let f: () -> Void = { [weak self] in self?.onChange?() }
         requests.onChange = f; points.onChange = f; assignment.onChange = f; review.onChange = f
         joinQR.onChange = f; login.onChange = f; site.onChange = f; controls.onChange = f
         sketches.onChange = f
+        conflicts.onChange = f
+        drawings.onChange = f
+        sketches.onPersist = { [weak self] in
+            guard let self, self.capabilities.drawings else { return }
+            Task { await self.drawings.push(archive: self.sketches.archive) }
+        }
+        drawings.pointIDForSketch = { [weak self] raw in
+            self?.pidForSketch(raw) ?? raw
+        }
     }
 
     // MARK: 左・中の見え方（ボードから作るだけ）
@@ -175,13 +196,14 @@ public final class AdvanceStore {
     // MARK: 開く・回す
     /// 既にある現場を開き直す（/v1/me の site_id）。
     public func open(siteID: String) async {
-<<<<<<< HEAD
         do {
             try await commander.adoptSite(siteID); site.adopted(siteID); sketches.load(siteID: siteID); boardError = nil
+            await refreshCapabilities()
             await refreshPlanFromManifest(force: true)
             await assignment.load()
             _ = try? await commander.loadPack()    // 版がまだ無い現場もある（無ければ版は見ない）
             if let files = try? await commander.fetchPackFiles() { controls.loadPackFiles(files) }
+            await refreshAdvanceSync()
         }
         catch { boardError = advanceMessage(error) }
         schedule.fetchSoon(); await tick()
@@ -228,6 +250,8 @@ public final class AdvanceStore {
                 apply(b); boardError = nil; lastBoardOK = clock.now()
                 await refreshPlanFromManifest()
                 await refreshPointLabels()
+                await refreshAdvanceSync()
+                if drawings.pending { await drawings.flush() }
             } catch {
                 boardError = advanceMessage(error)
                 if let v = tracker.view(now: clock.now()) { apply(v) }   // 取れない間も灰色は進める
@@ -350,19 +374,35 @@ public final class AdvanceStore {
                 let pid = assignment.planPoints[pidKey]?.pid ?? pidKey
                 assign[r, default: []].append(pid)
             }
-            let identity = NewPointObservation.Identity(pid: pending.pid, name: pending.name, bookUUID: pending.bookUUID ?? "")
-            let sent = try await NewPointObservation.publishAndAssign(
-                commander: commander, identity: identity,
-                latitude: latLon.latitude, longitude: latLon.longitude,
-                northing: pending.provisionalNorthing ?? pending.northing ?? 0,
-                easting: pending.provisionalEasting ?? pending.easting ?? 0,
-                rover: rover, currentAssign: assign)
-            if sent.identity.pid != pending.pid {
+            let identity: NewPointObservation.Identity
+            if capabilities.newpoint {
+                let reply = try await commander.createNewPoint(
+                    idem: "np-\(pending.pid)-\(pending.name)",
+                    name: pending.name,
+                    lat: latLon.latitude, lon: latLon.longitude,
+                    n: pending.provisionalNorthing ?? pending.northing ?? 0,
+                    e: pending.provisionalEasting ?? pending.easting ?? 0,
+                    h: pending.provisionalHeight,
+                    rover: rover)
+                let pid = AdvanceJSON.text(reply["pid"]) ?? AdvanceJSON.text(reply["point_uuid"]) ?? pending.pid
+                let name = AdvanceJSON.text(reply["name"]) ?? pending.name
+                identity = NewPointObservation.Identity(pid: pid, name: name, bookUUID: AdvanceJSON.text(reply["point_uuid"]) ?? pid)
+            } else {
+                let local = NewPointObservation.Identity(pid: pending.pid, name: pending.name, bookUUID: pending.bookUUID ?? "")
+                let sent = try await NewPointObservation.publishAndAssign(
+                    commander: commander, identity: local,
+                    latitude: latLon.latitude, longitude: latLon.longitude,
+                    northing: pending.provisionalNorthing ?? pending.northing ?? 0,
+                    easting: pending.provisionalEasting ?? pending.easting ?? 0,
+                    rover: rover, currentAssign: assign)
+                identity = sent.identity
+            }
+            if identity.pid != pending.pid || identity.name != pending.name {
                 var plan = points.plan.filter { $0.id != pending.id }
                 var renamed = pending
-                renamed.pid = sent.identity.pid
-                renamed.name = sent.identity.name
-                renamed.bookUUID = sent.identity.bookUUID
+                renamed.pid = identity.pid
+                renamed.name = identity.name
+                renamed.bookUUID = identity.bookUUID
                 plan.append(renamed)
                 applyPlan(plan)
                 pendingNewPoint = renamed
@@ -370,7 +410,7 @@ public final class AdvanceStore {
             await refreshPlanFromManifest(force: true)
             await assignment.load(keepDraft: true)
             newPointArmed = false
-            newPointMessage = "\(sent.identity.name) を \(rover) へ送りました。測り終わるまで待ちます"
+            newPointMessage = "\(identity.name) を \(rover) へ送りました。測り終わるまで待ちます"
             schedule.fetchSoon()
             return true
         } catch {
@@ -467,6 +507,111 @@ public final class AdvanceStore {
         let url = folder.appendingPathComponent(name)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    public func refreshCapabilities() async {
+        do {
+            let me = try await commander.me()
+            capabilities = AdvanceCapabilities.parseMe(me)
+        } catch {
+            capabilities = .none
+        }
+        if capabilities.newpoint { newPointObservationEnabled = true }
+        review.usesBookAdopt = capabilities.bookRead || capabilities.pendingObservations
+        changed()
+    }
+
+    public func refreshAdvanceSync() async {
+        guard capabilities.present else { return }
+        if capabilities.bookRead || capabilities.pendingObservations {
+            await refreshBook()
+        }
+        if capabilities.conflicts { await conflicts.refresh() }
+        if capabilities.drawings, !drawings.pending {
+            await drawings.pull(into: sketches)
+        }
+    }
+
+    public func refreshBook() async {
+        do {
+            let snap = try await commander.fetchBook()
+            book = snap
+            ingestedVersion = snap.version
+            review.baseVersion = snap.version
+            applyBook(snap)
+            for item in snap.pending {
+                if let c = item.candidate() { _ = review.receive(c) }
+            }
+            bookMessage = nil
+        } catch {
+            bookMessage = advanceMessage(error)
+        }
+        changed()
+    }
+
+    public func tombstoneSelected(restore: Bool) async {
+        guard capabilities.bookRead, let row = points.selectedRow else { return }
+        let pid = row.point.pid.isEmpty ? row.point.name : row.point.pid
+        do {
+            let reply = try await commander.tombstoneBook(pointID: pid, restore: restore)
+            if let v = AdvanceJSON.int(reply["version"]) {
+                ingestedVersion = v
+                review.baseVersion = v
+            }
+            await refreshBook()
+            bookMessage = restore ? "\(row.point.name) を戻しました" : "\(row.point.name) を取り消しました"
+        } catch {
+            bookMessage = advanceMessage(error)
+        }
+        changed()
+    }
+
+    public func exportDXF() async {
+        guard capabilities.canExportDXF else { return }
+        _ = await drawings.exportDXF(siteLabel: (try? commander.requireSite()) ?? "site")
+        changed()
+    }
+
+    private func applyBook(_ snap: BookSnapshot) {
+        var plan = points.plan
+        var changedPlan = false
+        for point in snap.points where !point.tombstoned {
+            let key = PointName.key(point.pointID)
+            if let index = plan.firstIndex(where: { PointName.key($0.pid) == key || PointName.key($0.name) == PointName.key(point.name) }) {
+                if let n = point.northing { plan[index].northing = n }
+                if let e = point.easting { plan[index].easting = e }
+                if let h = point.height { plan[index].height = h }
+                if point.workClass == NewPointObservation.workClass || plan[index].isNewPoint {
+                    if point.positionSource == "adopted" || point.positionSource == "measured" {
+                        plan[index].newPointPhase = point.positionSource == "adopted" ? "measured" : (plan[index].newPointPhase ?? "measured")
+                    }
+                    if let pn = point.provisionalNorthing { plan[index].provisionalNorthing = pn }
+                    if let pe = point.provisionalEasting { plan[index].provisionalEasting = pe }
+                }
+                changedPlan = true
+            } else {
+                plan.append(PlannedPoint(
+                    name: point.name, northing: point.northing, easting: point.easting,
+                    pid: point.pointID, bookUUID: point.legacyShortID ? nil : point.pointID,
+                    height: point.height, workClass: point.workClass,
+                    newPointPhase: point.workClass == NewPointObservation.workClass ? (point.positionSource == "design" ? "provisional" : "measured") : nil))
+                changedPlan = true
+            }
+        }
+        let tombstoned = Set(snap.points.filter(\.tombstoned).map { PointName.key($0.pointID) })
+        if !tombstoned.isEmpty {
+            plan.removeAll { tombstoned.contains(PointName.key($0.pid)) || tombstoned.contains(PointName.key($0.name)) }
+            changedPlan = true
+        }
+        if changedPlan { applyPlan(plan) }
+    }
+
+    private func pidForSketch(_ raw: String) -> String {
+        let key = PointName.key(raw)
+        if let point = points.plan.first(where: { PointName.key($0.pid) == key || PointName.key($0.name) == key }) {
+            return point.pid.isEmpty ? point.name : point.pid
+        }
+        return raw
     }
 
     private func apply(_ b: BoardState) {

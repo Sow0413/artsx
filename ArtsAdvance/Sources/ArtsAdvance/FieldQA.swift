@@ -277,7 +277,15 @@ public struct QAVerdict: Equatable, Sendable {
 /// 判定（サーバと同じ順・同じ理由の名前）。境目ちょうどは合格。
 public enum QAJudge {
     public static func evaluate(_ o: [String: Any], workClass: String, criteria: QACriteria) -> QAVerdict {
-        guard let c = criteria.classes[workClass] else { return QAVerdict(pass: false, reasons: ["unknown_class"]) }
+        let c: QAClassCriteria
+        if let known = criteria.classes[workClass] {
+            c = known
+        } else if workClass == "newpoint" {
+            // 古い目録に newpoint が無くても落とさない。精度は杭打ち並み。合否の正はサーバー。
+            c = QAClassCriteria(hM: 0.02, vM: 0.01, solutions: ["fix"], minFixRatio: 0.95, maxPDOP: 4.0, minDurationS: 5)
+        } else {
+            return QAVerdict(pass: false, reasons: ["unknown_class"])
+        }
         var r: [String] = []
         func num(_ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
         if let s = c.solutions {
@@ -402,8 +410,9 @@ public struct PackManifest: Equatable, Sendable {
         else { throw PackManifestError.badFormat }
         func d(_ x: Any?) -> Double? { (x as? NSNumber)?.doubleValue }
         let pts = (j["points"] as? [[String: Any]] ?? []).compactMap { p -> PackPoint? in
-            guard let pid = p["pid"] as? String else { return nil }
-            return PackPoint(pid: pid, name: p["name"] as? String ?? pid, workClass: p["work_class"] as? String ?? "", n: d(p["n"]), e: d(p["e"]), lat: d(p["lat"]), lon: d(p["lon"]), h: d(p["h"]), uuid: p["uuid"] as? String)
+            guard let pid = (p["pid"] as? String) ?? (p["point_id"] as? String) ?? (p["point_uuid"] as? String) else { return nil }
+            let uuid = (p["uuid"] as? String) ?? (p["point_uuid"] as? String)
+            return PackPoint(pid: pid, name: p["name"] as? String ?? pid, workClass: p["work_class"] as? String ?? "", n: d(p["n"]) ?? d(p["N"]), e: d(p["e"]) ?? d(p["E"]), lat: d(p["lat"]), lon: d(p["lon"]), h: d(p["h"]) ?? d(p["H"]) ?? d(p["height"]), uuid: uuid)
         }
         let fs = (j["files"] as? [[String: Any]] ?? []).compactMap { f -> PackFileEntry? in
             guard let n = f["name"] as? String, let s = f["sha256"] as? String else { return nil }
@@ -602,9 +611,13 @@ public struct MeasuredFix: Equatable, Sendable {
     /// 辞書でなければ nil。欠けた欄は読める物だけ。
     public static func parse(_ raw: Any?) -> MeasuredFix? {
         guard let j = raw as? [String: Any] else { return nil }
-        func d(_ k: String) -> Double? { (j[k] as? NSNumber)?.doubleValue }
-        let fix = MeasuredFix(obsID: j["obs_id"] as? String, n: d("n"), e: d("e"), h: d("h"), hKind: j["h_kind"] as? String,
-                              lat: d("lat"), lon: d("lon"), at: j["at"] as? String)
+        func d(_ keys: String...) -> Double? {
+            for k in keys { if let v = (j[k] as? NSNumber)?.doubleValue { return v } }
+            return nil
+        }
+        let at = (j["at"] as? String) ?? (j["observed_at"] as? String)
+        let fix = MeasuredFix(obsID: j["obs_id"] as? String, n: d("n", "N"), e: d("e", "E"), h: d("h", "H", "height"), hKind: j["h_kind"] as? String,
+                              lat: d("lat"), lon: d("lon"), at: at)
         if fix.n == nil && fix.e == nil && fix.h == nil && fix.lat == nil && fix.lon == nil { return nil }
         return fix
     }
@@ -662,7 +675,7 @@ extension Commander {
     public func pointStates() async throws -> (points: [PointStateRow], rovers: [RoverHealthRow]) {
         let j = try await client.call("GET", "/v1/sites/\(siteID!)/points")
         let ps = (j["points"] as? [[String: Any]] ?? []).compactMap { p -> PointStateRow? in
-            guard let pid = p["pid"] as? String else { return nil }
+            guard let pid = (p["pid"] as? String) ?? (p["point_id"] as? String) ?? (p["point_uuid"] as? String) else { return nil }
             return PointStateRow(pid: pid, state: p["state"] as? String ?? "", rover: p["rover_no"] as? String, attempt: (p["attempt"] as? NSNumber)?.intValue ?? 0,
                                  lastVerdict: p["last_verdict"] as? String, lastReasons: p["last_reasons"] as? [String] ?? [],
                                  lastLabel: MeasuredLabel.parse(p["last_label"]),

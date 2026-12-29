@@ -56,18 +56,25 @@ public final class GatewayClient: @unchecked Sendable {
         return r
     }
 
-    /// 1回呼ぶ。JSON を辞書で返す（形の検査は呼び手の型で）。
+    /// 1回呼ぶ。JSON を辞書で返す（形の検査は呼び手の型で）。配列の返事は空の辞書にする。
     @discardableResult
     public func call(_ method: String, _ path: String, json: Any? = nil, headers: [String: String] = [:]) async throws -> [String: Any] {
+        let any = try await callAny(method, path, json: json, headers: headers)
+        return any as? [String: Any] ?? [:]
+    }
+
+    /// 辞書でも配列でも返す。差異の一覧は配列。
+    public func callAny(_ method: String, _ path: String, json: Any? = nil, headers: [String: String] = [:]) async throws -> Any {
         let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
         let data: Data, resp: URLResponse
         do { (data, resp) = try await session.data(for: makeRequest(method, path, body: body, headers: headers)) }
         catch { throw GatewayError.transport(String(describing: type(of: error))) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let parsed = try? JSONSerialization.jsonObject(with: data)
+        let obj = parsed as? [String: Any] ?? [:]
         let reason = obj["error"] as? String ?? ""
         switch code {
-        case 200..<300: return obj
+        case 200..<300: return parsed ?? [:]
         case 401: throw GatewayError.unauthorized
         case 403: throw GatewayError.forbidden(reason)
         case 404: throw GatewayError.notFound(reason)

@@ -1,4 +1,4 @@
-// 右の操作。作図、承認、割り振り、採否。後から新点観測を差し込む枠を残す。
+// 右の操作。作図、承認、割り振り、採否。新点観測は観測枠。空の枠は置かない。
 #if canImport(SwiftUI)
 import SwiftUI
 import ArtsAdvance
@@ -37,17 +37,46 @@ struct OperationsPanel: View {
         .accessibilityIdentifier("tower-assignment-ops")
     }
 
-    /// 後から新点観測の操作を入れる枠。今は入口ボタンを置かない。
-    private var observeSlot: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("観測")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+    @ViewBuilder private var observeSlot: some View {
+        let showNewPoint = store.newPointObservationEnabled
+        let showPending = store.capabilities.pendingObservations && !store.book.pending.isEmpty
+        if showNewPoint || showPending || store.detail == .newPoint {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("観測")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if showNewPoint {
+                    CommandButton(title: "新点観測", identifier: "new-point-start", prominent: store.detail == .newPoint) {
+                        store.startNewPointObservation()
+                    }
+                }
+                if store.detail == .newPoint {
+                    NewPointOperationView(store: store)
+                }
+                if showPending {
+                    ForEach(store.book.pending) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(item.pointName)  \(item.roverNo ?? "")")
+                                .font(.caption.weight(.semibold))
+                            Text(pendingLine(item))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("book-pending-\(item.obsID)")
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("tower-ops-slot")
         }
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .padding(.horizontal, 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("tower-ops-slot")
+    }
+
+    private func pendingLine(_ item: PendingBookObservation) -> String {
+        let n = item.northing.map { String(format: "N %.3f", $0) } ?? "N —"
+        let e = item.easting.map { String(format: "E %.3f", $0) } ?? "E —"
+        return "\(n)  \(e)"
     }
 }
 #endif

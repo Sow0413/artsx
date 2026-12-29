@@ -27,6 +27,7 @@ struct DetailView: View {
                 case .controlPoint: ControlPointDetailView(store: store)
                 case .snapshot: SnapshotShareView(store: store)
                 case .newPoint: NewPointOperationView(store: store)
+                case .conflicts: ConflictResolveView(store: store)
                 }
             }
         }
@@ -116,6 +117,18 @@ struct PointDetailView: View {
                     LabeledContent("仮の Y", value: String(format: "%.3f", pe))
                 }
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
+                if store.capabilities.bookRead {
+                    CommandButton(title: "この点を取り消す", identifier: "book-tombstone", role: .destructive) {
+                        Task { await store.tombstoneSelected(restore: false) }
+                    }
+                    CommandButton(title: "取り消しを戻す", identifier: "book-restore") {
+                        Task { await store.tombstoneSelected(restore: true) }
+                    }
+                    if let m = store.bookMessage {
+                        Text(m).font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("book-message")
+                    }
+                }
                 LabeledContent("観測の数", value: "\(r.observationCount)")
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
                 Text("割り振り")

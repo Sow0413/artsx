@@ -43,6 +43,7 @@ jobs:
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
           swift test --filter PlanePolygonTests
+          swift test --filter LoginApproveCopyTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
@@ -51,7 +52,6 @@ jobs:
           swift test --filter TowerSketchTests
           swift test --filter PlanAndNewPointTests
           swift test --filter CommandTowerConnectTests
-          swift test --filter LoginApproveCopyTests
           swift test --filter ChildGuideTests
           swift test --filter AdvanceSyncTests
 
@@ -74,6 +74,7 @@ jobs:
           set -euo pipefail
           cd SurveyCore
           swift test --filter PlanePolygonTests
+          swift test --filter LoginApproveCopyTests
       - name: Test ArtsAdvance
         run: |
           set -euo pipefail
@@ -81,7 +82,6 @@ jobs:
           swift test --filter TowerSketchTests
           swift test --filter PlanAndNewPointTests
           swift test --filter CommandTowerConnectTests
-          swift test --filter LoginApproveCopyTests
           swift test --filter ChildGuideTests
           swift test --filter AdvanceSyncTests
           swift build --target ArtsAdvanceUI

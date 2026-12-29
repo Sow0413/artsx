@@ -1,0 +1,88 @@
+#if canImport(SwiftUI)
+import SwiftUI
+import ArtsAdvance
+
+/// 差異の一覧。両方の値・端末・時刻を並べ、人が選んで理由を入れて解決する。
+struct ConflictResolveView: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+
+    var body: some View {
+        let _ = vm.track()
+        let conflicts = store.conflicts
+        VStack(alignment: .leading, spacing: 8) {
+            Text("差異")
+                .font(.headline)
+            if conflicts.items.isEmpty {
+                Text("開いている差異はありません")
+                    .font(.caption)
+                    .accessibilityIdentifier("conflict-empty")
+            }
+            ForEach(conflicts.items) { item in
+                Button {
+                    conflicts.select(item.cid)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name.isEmpty ? item.pointID : item.name)
+                            .font(.subheadline.weight(.semibold))
+                        Text(item.kind)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("conflict-row-\(item.cid)")
+            }
+            if let item = conflicts.selected {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("サーバー側")
+                        .font(.caption.weight(.semibold))
+                    Text(item.serverText)
+                        .accessibilityIdentifier("conflict-server-value")
+                    Text("端末 \(item.serverBy)")
+                        .font(.caption2)
+                        .accessibilityIdentifier("conflict-server-by")
+                    Text("届いた側")
+                        .font(.caption.weight(.semibold))
+                    Text(item.incomingText)
+                        .accessibilityIdentifier("conflict-incoming-value")
+                    Text("端末 \(item.incomingBy)")
+                        .font(.caption2)
+                        .accessibilityIdentifier("conflict-incoming-by")
+                    Text(item.openedAt)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("conflict-opened-at")
+                    TextField("理由", text: Binding(get: { conflicts.reasonDraft }, set: { conflicts.reasonDraft = $0 }))
+                        .accessibilityIdentifier("conflict-reason")
+                    CommandButton(title: "サーバーの値を使う", identifier: "conflict-choice-pc") {
+                        Task { await conflicts.resolve(choice: "pc") }
+                    }
+                    CommandButton(title: "届いた値を使う", identifier: "conflict-choice-ipad") {
+                        Task { await conflicts.resolve(choice: "ipad") }
+                    }
+                    TextField("手入力 N", text: Binding(get: { conflicts.manualN }, set: { conflicts.manualN = $0 }))
+                        .accessibilityIdentifier("conflict-manual-n")
+                    TextField("手入力 E", text: Binding(get: { conflicts.manualE }, set: { conflicts.manualE = $0 }))
+                        .accessibilityIdentifier("conflict-manual-e")
+                    CommandButton(title: "手入力の値を使う", identifier: "conflict-choice-manual") {
+                        Task { await conflicts.resolve(choice: "manual") }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("conflict-detail")
+            }
+            if let m = conflicts.message {
+                Text(m).font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("conflict-message")
+            }
+        }
+        .padding(8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("conflict-panel")
+        .task { await conflicts.refresh() }
+    }
+}
+#endif

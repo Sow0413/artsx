@@ -10,20 +10,36 @@ struct TowerSketchPad: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 6) {
-            toolRow
-            if store.sketches.isDrawing || store.sketches.selectedLineID != nil || store.sketches.selectedAreaID != nil {
-                colorRow
-                styleRow
+            padButton(store.sketchPadExpanded ? "作図を閉じる" : "作図", id: "tower-sketch-expand", on: store.sketchPadExpanded) {
+                store.sketchPadExpanded.toggle()
             }
-            if store.sketches.isDrawing {
-                actionRow
-                draftNote
+            if store.sketchPadExpanded || store.sketches.isDrawing || store.sketches.tool == .symbol {
+                toolRow
+                if store.sketches.isDrawing || store.sketches.selectedLineID != nil || store.sketches.selectedAreaID != nil {
+                    colorRow
+                    styleRow
+                }
+                if store.sketches.isDrawing {
+                    actionRow
+                    draftNote
+                }
+                if store.sketches.tool == .symbol {
+                    symbolBlock
+                }
+                savedList
+                measureNote
             }
-            if store.sketches.tool == .symbol {
-                symbolBlock
+            if store.capabilities.canExportDXF {
+                padButton("DXFを渡す", id: "tower-dxf-export", on: false) {
+                    Task { await store.exportDXF() }
+                }
+                if let url = store.drawings.lastDXFURL {
+                    ShareLink(item: url) {
+                        Text("共有シートで渡す").rtkControlChrome()
+                    }
+                    .accessibilityIdentifier("tower-dxf-share")
+                }
             }
-            savedList
-            measureNote
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)

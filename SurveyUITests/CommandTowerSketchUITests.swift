@@ -32,6 +32,9 @@ final class CommandTowerSketchUITests: XCTestCase {
 
         let pad = app.descendants(matching: .any)["tower-sketch-pad"]
         XCTAssertTrue(pad.waitForExistence(timeout: 8), "作図の操作が無い")
+        let expand = app.descendants(matching: .any)["tower-sketch-expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 5), "作図の折りたたみが無い")
+        expand.tap()
         let detail = app.descendants(matching: .any)["advance-detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 8), "右の欄が無い")
         XCTAssertTrue(pad.frame.intersects(detail.frame), "作図の操作が右の操作欄に無い")
@@ -56,8 +59,11 @@ final class CommandTowerSketchUITests: XCTestCase {
         tapPoint(app, "P1")
         tapPoint(app, "P2")
         tapPoint(app, "P5")
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-draft-count"].waitForExistence(timeout: 5))
+        let draft = app.descendants(matching: .any)["tower-sketch-draft-count"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5), "作図中の点の数が無い")
+        XCTAssertTrue(draft.label.contains("3"), "3点が線に入っていない: \(draft.label)")
         app.descendants(matching: .any)["tower-sketch-undo"].tap()
+        XCTAssertTrue(draft.label.contains("2"), "1つ戻したあと2点になっていない: \(draft.label)")
         app.descendants(matching: .any)["tower-sketch-color-red"].tap()
         app.descendants(matching: .any)["tower-sketch-style-dashed"].tap()
         shot(name + "-line")
@@ -81,6 +87,7 @@ final class CommandTowerSketchUITests: XCTestCase {
 
         if orientation == .landscapeLeft {
             XCTAssertTrue(app.descendants(matching: .any)["advance-sidebar"].exists, "作図のあと左の列が消えた")
+            XCTAssertTrue(app.descendants(matching: .any)["sidebar-rovers"].exists, "作図中も左の子機一覧が見える")
         }
         app.descendants(matching: .any)["tower-sketch-delete"].tap()
     }

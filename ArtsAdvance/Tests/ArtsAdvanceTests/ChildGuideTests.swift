@@ -279,6 +279,23 @@ final class ChildGuideTests: XCTestCase {
         XCTAssertTrue(store.rows.isEmpty)
     }
 
+    func testMissingAssignedPIDReloadsManifestEvenIfVersionSame() async {
+        let srv = Srv(); srv.approved = true
+        srv.items.append(["pid": "NP-NEW", "state": "assigned", "attempt": 0, "assignment_id": "A-9"])
+        let (s, _) = make(srv)
+        await s.refresh()
+        XCTAssertEqual(s.phase, .guiding)
+        let firstManifest = StubServer.count("GET", "/v1/sites/S-1/manifest")
+        XCTAssertGreaterThanOrEqual(firstManifest, 1)
+        // 版は同じまま、割り振りに手元に無い pid が来る。
+        srv.lock.lock()
+        srv.items = [["pid": "NP-NEW", "state": "assigned", "attempt": 0, "assignment_id": "A-9"]]
+        srv.lock.unlock()
+        await s.loadAssignment(site: "S-1")
+        XCTAssertGreaterThan(StubServer.count("GET", "/v1/sites/S-1/manifest"), firstManifest, "版が同じでも目録を取り直す")
+        XCTAssertEqual(s.rows.map(\.pid), ["NP-NEW"])
+    }
+
     /// 業務口は base の道（/field）の後ろにつなぐ。relativeTo だと /field が消えていた。
     func testGatewayKeepsBasePath() {
         for base in ["https://x.invalid/field", "https://x.invalid/field/"] {
