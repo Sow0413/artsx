@@ -730,6 +730,8 @@ struct MapTabView: View {
                         poleMeters: field.instrument.poleMeters,
                         poleConfirmed: field.instrument.poleHeightConfirmed,
                         onPole: { field.confirmPoleHeight($0) },
+                        r10TiltLine: field.r10TiltLine,
+                        onR10Tilt: field.r10Tilt?.state == .off ? nil : { field.showsR10Tilt = true },
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
