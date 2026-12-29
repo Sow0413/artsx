@@ -84,6 +84,19 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     private var rawBase: URL?
     private var nmea = NMEAParser()
     private var running = false
+    /// R10 だけが使う。命令は書かず、機器情報を読んでから通知を始める。
+    private var r10Stream = R10Stream()
+    private var r10Tilt = R10TiltWatch()
+    private var identityGate: R10IdentityGate?
+    private var identityReady = false
+    private var makerChar: CBCharacteristic?
+    private var modelChar: CBCharacteristic?
+    private var r10Gap = R10ReconnectGap()
+    private var refusedR10: Set<UUID> = []
+    private var reconnectWork: DispatchWorkItem?
+    private var identityTimeout: DispatchWorkItem?
+    private var r10Notified = false
+    private var isR10: Bool { profile.isR10 }
 
     // 補正の出どころ（NTRIPClient が設定。帳票の「補正元」に出す）
     public var correctionSource: String?
@@ -119,6 +132,9 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             self.lastRTCMAt = nil
             self.nmea = NMEAParser(strict: next.profile.handshake == .streaming)
             self.recovery = ViDocRecovery()
+            self.identityReady = false
+            self.identityGate = nil
+            self.r10Notified = false
             self.recovery.health.receiverName = next.name
             self.outbound = ViDocOutbound()
             self.resetLink()
@@ -146,6 +162,16 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         loadDriver()
         plan = ViDocCommandPlan()
         stream = ViDocStreamParser()
+        r10Stream = R10Stream { [weak self] status in
+            self?.r10Tilt.heard(status, at: ProcessInfo.processInfo.systemUptime)
+        }
+        identityGate = nil
+        identityReady = !isR10
+        makerChar = nil
+        modelChar = nil
+        r10Notified = false
+        identityTimeout?.cancel()
+        identityTimeout = nil
         sawDeviceAngle = false
         awaitingWrite = false
         // 手順は作り直すが、消灯の命令を書いていないなら画面を消灯にしない。
@@ -264,6 +290,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             guard self.profile.sendsCorrections else { return }
             // 書ける口の無い機器の分はためない。つながったときに古い補正を送らない。
             if self.profile.searchesPort, self.writeChar == nil { return }
+            // R10 は機器情報で確かめるまで補正も送らない。
+            if self.isR10, !self.identityReady { return }
             self.outbound.corrections.append(data, at: Date().timeIntervalSinceReferenceDate)
             self.drainRTCM()
         }
@@ -281,6 +309,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
 
     private func drainRTCM() {
         guard let peripheral, let writeChar else { return }
+        if isR10, !identityReady { return }
         let type: CBCharacteristicWriteType =
             writeChar.properties.contains(.writeWithoutResponse) || !writeChar.properties.contains(.write)
             ? .withoutResponse : .withResponse
@@ -295,6 +324,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         }
         let writingCommand = !outbound.commands.isEmpty
         guard let chunk = outbound.nextWrite(maximumChunkBytes: size) else { return }
+        if isR10, !R10WritePolicy.permits(chunk) { return }
         awaitingWrite = type == .withResponse
         if writingCommand { laserWatch.noteWritten(chunk) }
         peripheral.writeValue(chunk, for: writeChar, type: type)
@@ -348,6 +378,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let overflow = (advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID])?.map(\.uuidString) ?? []
         let serviceData = (advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data])?.keys.map(\.uuidString) ?? []
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        if !isR10, ViDocDiscovery.companyID(manufacturer) == ViDocDiscovery.r10CompanyID { return }
+        if refusedR10.contains(peripheral.identifier) { return }
         if profile.searchesPort {
             noteNearby(peripheral, name: name)
             if self.peripheral == nil, peripheral.identifier == chosenID { connect(peripheral, name: name) }
@@ -361,6 +393,8 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             manufacturerData: manufacturer
         ) else { return }
         if let wanted = peripheralID, peripheral.identifier != wanted { return }
+        if isR10, let saved = UserDefaults.standard.string(forKey: Self.r10PeripheralKey),
+           peripheral.identifier.uuidString != saved { return }
         connect(peripheral, name: name)
     }
 
@@ -379,6 +413,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         deviceName = name.isEmpty ? deviceName : name
         peripheralID = peripheral.identifier
         recovery.remember(peripheral.identifier.uuidString)
+        if isR10 { UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Self.r10PeripheralKey) }
         recovery.watch(at: Date().timeIntervalSinceReferenceDate)
         armNotifyWatch()
         if profile.searchesPort {
@@ -388,7 +423,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             reportState("接続しました（\(deviceName)）")
             ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
         }
-        peripheral.discoverServices(serviceUUID.map { [$0] })
+        if isR10 {
+            peripheral.discoverServices([serviceUUID, CBUUID(string: "180A")].compactMap { $0 })
+        } else {
+            peripheral.discoverServices(serviceUUID.map { [$0] })
+        }
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -406,6 +445,9 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         abandonRawCapture()
         writeChar = nil
         notifyChar = nil
+        if isR10 { r10Gap.closed(at: Date().timeIntervalSinceReferenceDate, notified: r10Notified) }
+        identityReady = !isR10
+        identityGate = nil
         stage = .iphone
         continuation.yield(PositionReading(position: nil, availability: .waiting))
         guard running else {
@@ -437,6 +479,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         for s in peripheral.services ?? [] where s.uuid == serviceUUID {
             peripheral.discoverCharacteristics([notifyUUID, writeUUID].compactMap { $0 }, for: s)
         }
+        if isR10 {
+            for s in peripheral.services ?? [] where s.uuid == CBUUID(string: "180A") {
+                peripheral.discoverCharacteristics([CBUUID(string: "2A29"), CBUUID(string: "2A24")], for: s)
+            }
+        }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -454,7 +501,19 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             if c.uuid == notifyUUID { notify = c }
             if c.uuid == writeUUID { writeChar = c }
         }
+        if service.uuid == CBUUID(string: "180A") {
+            for c in service.characteristics ?? [] {
+                if c.uuid == CBUUID(string: "2A29") { makerChar = c }
+                if c.uuid == CBUUID(string: "2A24") { modelChar = c }
+            }
+            startIdentityIfReady()
+            return
+        }
         notifyChar = notify
+        if isR10 {
+            startIdentityIfReady()
+            return
+        }
         if let notify {
             peripheral.setNotifyValue(true, for: notify)
         }
@@ -464,6 +523,7 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == notifyUUID, error == nil else { return }
         notifyChar = characteristic
+        if isR10 { r10Notified = true }
         beginBoot()
     }
 
@@ -472,7 +532,9 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     private func beginBoot() {
         if profile.handshake == .streaming {
             guard notifyChar?.isNotifying == true, writeChar != nil else { return }
+            if isR10, !identityReady { return }
             recovery.linkUp(at: Date().timeIntervalSinceReferenceDate)
+            if isR10 { r10Tilt.linked(at: ProcessInfo.processInfo.systemUptime) }
             reportState("接続しました（\(deviceName)）")
             ReceiverCommLog.shared.log(.link, "接続 \(deviceName)")
             drainRTCM()
@@ -510,7 +572,14 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard peripheral === self.peripheral, let data = characteristic.value else { return }
+        guard peripheral === self.peripheral else { return }
+        if isR10, characteristic.uuid == CBUUID(string: "2A29") || characteristic.uuid == CBUUID(string: "2A24") {
+            let field: R10IdentityGate.Field = characteristic.uuid == CBUUID(string: "2A29") ? .maker : .model
+            let text = characteristic.value.flatMap { $0.isEmpty ? nil : String(data: $0, encoding: .utf8) }
+            identityGate?.got(field, error == nil ? text : nil)
+            return
+        }
+        guard let data = characteristic.value else { return }
         if profile.searchesPort, notifyChar == nil {
             let key = "\(characteristic.service?.uuid.uuidString ?? "")/\(characteristic.uuid.uuidString)"
             if finder.feed(data, port: key) { settle(on: characteristic) }
@@ -518,6 +587,12 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         }
         guard characteristic.uuid == notifyUUID else { return }
         recovery.notify(at: Date().timeIntervalSinceReferenceDate)
+        if isR10 {
+            for line in r10Stream.feed(data) where ViDocLink.isNMEA(line) {
+                handleNMEA(line)
+            }
+            return
+        }
         let now = Date().timeIntervalSinceReferenceDate
         stream.expect = plan.expect
         stream.onUBX = { [weak self] frame, klass, message in
@@ -836,7 +911,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             courseDegrees: nil,
             headingDegrees: nil
         )
-        continuation.yield(PositionReading(position: position, availability: .available))
+        continuation.yield(PositionReading(
+            position: position,
+            availability: .available,
+            r10Tilt: isR10 ? r10Tilt.position(at: ProcessInfo.processInfo.systemUptime) : nil
+        ))
     }
 
     private func beginRecovery(_ reason: String) {
@@ -858,14 +937,28 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let found = peripheralID.flatMap { central?.retrievePeripherals(withIdentifiers: [$0]).first }
         _ = recovery.recover(reason: reason, at: now, retrieved: found != nil)
         reportState("")
-        if let found {
-            peripheral = found
-            found.delegate = self
-            central?.connect(found, options: nil)
-        } else {
-            peripheral = nil
-            startScan()
+        let resume = { [weak self] in
+            guard let self else { return }
+            if let found {
+                self.peripheral = found
+                found.delegate = self
+                self.central?.connect(found, options: nil)
+            } else {
+                self.peripheral = nil
+                self.startScan()
+            }
         }
+        if isR10 {
+            let wait = r10Gap.delay(at: Date().timeIntervalSinceReferenceDate)
+            if wait > 0 {
+                let work = DispatchWorkItem(block: resume)
+                reconnectWork?.cancel()
+                reconnectWork = work
+                queue.asyncAfter(deadline: .now() + wait, execute: work)
+                return
+            }
+        }
+        resume()
     }
 
     private func armNotifyWatch() {
@@ -902,6 +995,68 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
         let callback = onLink
         DispatchQueue.main.async { callback?(line) }
     }
+
+    /// FFF0 の口がそろったら、機器情報を読んでから通知を始める。読むだけで、何も書かない。
+    private func startIdentityIfReady() {
+        guard isR10, identityGate == nil, notifyChar != nil, writeChar != nil else { return }
+        let gate = R10IdentityGate(
+            later: { [weak self] seconds, work in
+                let item = DispatchWorkItem(block: work)
+                self?.identityTimeout = item
+                self?.queue.asyncAfter(deadline: .now() + seconds, execute: item)
+            },
+            read: { [weak self] field in
+                guard let self, let peripheral = self.peripheral else { return false }
+                let characteristic = field == .maker ? self.makerChar : self.modelChar
+                guard let characteristic else { return false }
+                peripheral.readValue(for: characteristic)
+                return true
+            },
+            proceed: { [weak self] in
+                guard let self, let peripheral = self.peripheral, let notify = self.notifyChar else { return }
+                self.identityReady = true
+                peripheral.setNotifyValue(true, for: notify)
+                self.beginBoot()
+            },
+            refuse: { [weak self] name in
+                self?.refuseR10(name)
+            }
+        )
+        identityGate = gate
+        if makerChar != nil || modelChar != nil {
+            gate.start()
+        } else {
+            queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.identityGate === gate else { return }
+                gate.start()
+            }
+        }
+    }
+
+    /// 選んだ機種ではない受信機だった。何も書かずに切り、覚えず、この起動のあいだは選ばない。
+    /// 機器情報が読めないだけなら、締め出さずにつなぎ直す。
+    private func refuseR10(_ name: String) {
+        identityTimeout?.cancel()
+        identityTimeout = nil
+        identityGate = nil
+        identityReady = false
+        guard let peripheral else { return }
+        if name == R10IdentityGate.unreadable {
+            reportState("R10の機器情報が読めないので、つなぎ直しています")
+            pendingDrop = name
+            central?.cancelPeripheralConnection(peripheral)
+            return
+        }
+        refusedR10.insert(peripheral.identifier)
+        if UserDefaults.standard.string(forKey: Self.r10PeripheralKey) == peripheral.identifier.uuidString {
+            UserDefaults.standard.removeObject(forKey: Self.r10PeripheralKey)
+        }
+        running = false
+        reportState("R10ではない受信機です（\(name)）")
+        central?.cancelPeripheralConnection(peripheral)
+    }
+
+    private static let r10PeripheralKey = "survey.receiver.r10.peripheral"
 
     private static func qualityLabel(_ quality: FixQuality) -> String {
         switch quality {

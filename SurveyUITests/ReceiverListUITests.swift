@@ -1,0 +1,53 @@
+import XCTest
+
+/// 受信機の一覧。おすすめと R10 が出て、Drogger RWS.DC03 の名前は変わらない。
+final class ReceiverListUITests: XCTestCase {
+    func testRecommendedReceiversAndR10() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launch()
+        allowPrompts(app)
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 10), "地図タブが出ない")
+        let rtk = app.buttons["rtk-entry"]
+        XCTAssertTrue(rtk.waitForExistence(timeout: 8), "RTK のボタンが無い")
+        rtk.tap()
+        XCTAssertTrue(app.navigationBars["RTK"].waitForExistence(timeout: 6), "RTK のシートが開かない")
+        let receiver = app.buttons["receiver-model"]
+        XCTAssertTrue(receiver.waitForExistence(timeout: 6), "受信機の行が無い")
+        receiver.tap()
+        XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 6), "受信機の一覧が開かない")
+        XCTAssertTrue(app.staticTexts["おすすめの受信機"].waitForExistence(timeout: 5), "おすすめの欄が無い")
+        XCTAssertTrue(app.buttons["receiver-pick-vidoc"].waitForExistence(timeout: 5), "おすすめに ViDoc が無い")
+        XCTAssertTrue(app.buttons["receiver-pick-allynav-r10"].waitForExistence(timeout: 5), "おすすめに R10 が無い")
+        XCTAssertTrue(app.buttons["receiver-allynav-r10"].waitForExistence(timeout: 5), "つなげる機種に R10 が無い")
+        let dc03 = app.buttons["receiver-drogger-rws-dc03"]
+        XCTAssertTrue(dc03.waitForExistence(timeout: 5), "RWS.DC03 が一覧に無い")
+        XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
+        shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "receivers-ipad" : "receivers-iphone")
+        app.buttons["receiver-pick-allynav-r10"].tap()
+        XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["receiver-model"].label.contains("R10"), "R10 を選べない")
+    }
+
+    private func allowPrompts(_ app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for title in ["Allow While Using App", "Allow", "OK", "許可", "Appの使用中は許可"] {
+            let button = springboard.buttons[title]
+            if button.waitForExistence(timeout: 1) { button.tap() }
+        }
+        if app.buttons["あとで"].waitForExistence(timeout: 2) { app.buttons["あとで"].tap() }
+        if app.buttons["閉じる"].waitForExistence(timeout: 1) { app.buttons["閉じる"].tap() }
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("survey-ui-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? screenshot.pngRepresentation.write(to: directory.appendingPathComponent("\(name).png"))
+    }
+}

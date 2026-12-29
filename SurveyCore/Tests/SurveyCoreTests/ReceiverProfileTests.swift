@@ -33,7 +33,7 @@ final class ReceiverProfileTests: XCTestCase {
     func testOnlyKnownPortsAreConnectable() {
         XCTAssertEqual(
             Set(ReceiverCatalog.connectable.map(\.name)),
-            ["ViDoc", "その他（標準NMEA）", "RWS", "RWS.DC03", "DG-PRO1RWS", "RZS.D"]
+            ["ViDoc", "その他（標準NMEA）", "RWS", "RWS.DC03", "DG-PRO1RWS", "RZS.D", "R10"]
         )
     }
 
@@ -61,6 +61,41 @@ final class ReceiverProfileTests: XCTestCase {
         let rzs = try XCTUnwrap(ReceiverCatalog.search("RZS.D").first)
         XCTAssertTrue(ReceiverSelection(defaults: store).select(rzs))
         XCTAssertEqual(ReceiverSelection(defaults: store).current, rzs)
+    }
+
+    func testR10IsConnectableOverBLEAndGetsNoCommands() {
+        let profile = ReceiverProfile.allyNavR10
+        XCTAssertEqual(ReceiverCatalog.r10.profile, profile)
+        XCTAssertTrue(profile.connectable)
+        XCTAssertTrue(profile.sendsCorrections)
+        XCTAssertEqual(profile.handshake, .streaming)
+        XCTAssertTrue(profile.capabilities.isEmpty)
+        XCTAssertEqual(profile.gatt, ReceiverGATT(service: "FFF0", notify: "FFF1", write: "FFF2"))
+        XCTAssertTrue(profile.matches(
+            localName: "1443007651",
+            serviceUUIDs: ["FFF0"],
+            manufacturerData: Data([0xB9, 0x05, 0x01])
+        ))
+        XCTAssertFalse(profile.matches(localName: "R10", serviceUUIDs: ["FFF0"]))
+        XCTAssertFalse(ReceiverProfile.viDoc.matches(
+            localName: "",
+            serviceUUIDs: ["FFF0"],
+            manufacturerData: Data([0xB9, 0x05, 0x01])
+        ))
+        XCTAssertEqual(profile.correctionLine(), "送れる")
+        XCTAssertFalse(ReceiverProfile.droggerBLE.sendsCorrections)
+        XCTAssertEqual(ReceiverCatalog.bundledModels.first { $0.id == "drogger-rws-dc03" }?.name, "RWS.DC03")
+    }
+
+    func testRecommendedPicksAreConnectableOnThisDevice() {
+        let picks = ReceiverMakers.picks(models: ReceiverCatalog.bundledModels)
+        XCTAssertEqual(picks.map(\.title), ["ViDoc", "Drogger", "R10"])
+        XCTAssertTrue(picks.allSatisfy { pick in
+            switch pick {
+            case .one(let model): return model.profile.connectable
+            case .maker(let maker): return !maker.ready.isEmpty && maker.ready.allSatisfy(\.profile.connectable)
+            }
+        })
     }
 
     func testPendingModelCannotBeSelected() throws {

@@ -22,6 +22,7 @@ final class ReceiverLibraryTests: XCTestCase {
     func testServerModelBecomesConnectableAndViDocStays() throws {
         let database = try ReceiverDatabase(serverJSON: json())
         XCTAssertEqual(database.models.first, ReceiverCatalog.viDoc)
+        XCTAssertEqual(database.models.first { $0.id == "allynav-r10" }, ReceiverCatalog.r10)
         let added = try XCTUnwrap(database.models.last)
         XCTAssertEqual(added.name, "XR-1")
         XCTAssertTrue(added.profile.matches(localName: "XR-0001"))
@@ -31,6 +32,12 @@ final class ReceiverLibraryTests: XCTestCase {
         let row = #"{"id":"vidoc","maker":"X","name":"偽","registrations":[],"profiles":["x-ble"]},{"id":"y","maker":"Y","name":"Y","profiles":[]}"#
         let database = try ReceiverDatabase(serverJSON: json(model: row))
         XCTAssertEqual(database.models.filter { $0.id == "vidoc" }, [ReceiverCatalog.viDoc])
+    }
+
+    func testServerCannotReplaceR10() throws {
+        let row = #"{"id":"allynav-r10","maker":"X","name":"偽","registrations":[],"profiles":["x-ble"]},{"id":"y","maker":"Y","name":"Y","profiles":[]}"#
+        let database = try ReceiverDatabase(serverJSON: json(model: row))
+        XCTAssertEqual(database.models.filter { $0.id == "allynav-r10" }, [ReceiverCatalog.r10])
     }
 
     func testViDocCommandsNeverReachServerModels() throws {

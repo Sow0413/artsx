@@ -366,6 +366,25 @@ final class FieldModel: ObservableObject {
         return ReceiverCatalog.viDoc
         #endif
     }
+    /// 「R10の傾き補正を使っていますか」の板。
+    @Published var showsR10Tilt = false
+    /// 答えた時の見立てと、使っているか。つなぎ直すか見立てが変わると使わない。端末には残さない。
+    private var tiltAnswer: (R10Tilt, Bool)?
+    private var lastR10Tilt: R10Tilt?
+    private var tiltBroke = false
+    private var r10Waiting: (() -> Void)?
+
+    /// 今の位置に添えてある見立て。R10 でなければ nil。
+    var r10Tilt: R10Tilt? {
+        guard reading.position?.receiver == .rtk else { return nil }
+        return reading.r10Tilt
+    }
+    /// 傾き補正を使っているか。効いていないと読める時は聞かずに false。まだ答えていなければ nil。
+    var r10TiltUsed: Bool? {
+        r10Tilt.map { now in now.state == .off ? false : tiltAnswer.flatMap { $0.0 == now ? $0.1 : nil } }
+    }
+    private var r10TiltOpen: Bool { r10Tilt != nil && r10TiltUsed == nil }
+    var r10TiltLine: String? { R10Height.line(tilt: r10Tilt, used: r10TiltUsed) }
     private var camera: MapCameraFollow
     private var readTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
@@ -1421,6 +1440,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func captureObservation() -> Bool {
+        if asksR10Tilt({ self.captureObservation() }) { return false }
         guard basicProjectReady() else { return false }
         guard StageGate.allowsRecording(workID: workCatalog.selected.id, stage: stageTransition.stage) else {
             captureMessage = Self.stageDroppedRecording
@@ -1484,6 +1504,7 @@ final class FieldModel: ObservableObject {
     }
 
     private func stageCurrentPoint(asGCP: Bool) -> Bool {
+        if asksR10Tilt({ self.stageCurrentPoint(asGCP: asGCP) }) { return false }
         rtkSession?.setObserving(true)
         measureStartedAt = Date().timeIntervalSinceReferenceDate
         defer { rtkSession?.setObserving(false) }
@@ -1541,6 +1562,7 @@ final class FieldModel: ObservableObject {
     /// ベーシックは、今の位置を GCP として残す。RTK が無いときは、その解のまま書く。
     @discardableResult
     private func recordBasicGCP() -> Bool {
+        if asksR10Tilt({ self.recordBasicGCP() }) { return false }
         guard let position = reading.position, position.isPlottable, position.hasValidHorizontalAccuracy else {
             captureMessage = "位置が無いので残せません。"
             return false
@@ -1571,6 +1593,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func recordControlPoint() -> Bool {
+        if asksR10Tilt({ self.recordControlPoint() }) { return false }
         guard basicProjectReady() else { return false }
         if SurveyBuild.basicMode {
             return recordBasicGCP()
@@ -1669,6 +1692,7 @@ final class FieldModel: ObservableObject {
     /// 決めた高さを種別「丁張」で残す。身長補正は掛けない。iPhone なら段階0。
     @discardableResult
     func registerBatter(measuredHeight: Double, note: String? = nil) -> Bool {
+        if asksR10Tilt({ _ = self.registerBatter(measuredHeight: measuredHeight, note: note) }) { return false }
         guard var position = workingReading.position, position.isPlottable else {
             captureMessage = "位置が無いので、残せません。"
             return false
@@ -4943,6 +4967,17 @@ final class FieldModel: ObservableObject {
     }
 
     var poleHeightLine: String {
+        if receiverModel.id == ReceiverCatalog.r10.id {
+            if r10TiltUsed == true { return "傾き補正を使っているので、ポール高は引きません" }
+            if instrument.poleHeightConfirmed {
+                let drop = R10Height.dropMeters(
+                    poleMeters: instrument.poleMeters,
+                    poleConfirmed: true,
+                    tiltUsed: r10TiltUsed
+                ) ?? instrument.poleMeters
+                return String(format: "ポール高 %.3f m ＋ アンテナ高 %.3f m", instrument.poleMeters, drop - instrument.poleMeters)
+            }
+        }
         switch antennaHeightState {
         case .unset:
             return "ポール高が入っていません"
@@ -4994,7 +5029,15 @@ final class FieldModel: ObservableObject {
     }
 
     var deliverySetup: SiteDeliverySetup {
-        SiteDeliverySetup.make(instrument: instrument, localization: siteLocalization, zone: drawing.zone)
+        var setup = SiteDeliverySetup.make(instrument: instrument, localization: siteLocalization, zone: drawing.zone)
+        if receiverModel.id == ReceiverCatalog.r10.id {
+            setup.antennaHeightMeters = R10Height.dropMeters(
+                poleMeters: instrument.poleMeters,
+                poleConfirmed: instrument.poleHeightConfirmed,
+                tiltUsed: r10TiltUsed
+            )
+        }
+        return setup
     }
 
     func bookEntry(from observation: FieldObservation, kind: String) -> CoordinateBookEntry {
@@ -5192,6 +5235,53 @@ final class FieldModel: ObservableObject {
         #endif
     }
 
+    /// 記録の前に、答えがまだなら板を開いて true。
+    private func asksR10Tilt(_ record: @escaping () -> Void) -> Bool {
+        if tiltBroke {
+            tiltBroke = false
+            captureMessage = R10Height.tiltBroke
+            return true
+        }
+        guard r10TiltOpen else { return false }
+        r10Waiting = record
+        captureMessage = R10Height.tiltFirst
+        showsR10Tilt = true
+        return true
+    }
+
+    func answerR10Tilt(_ uses: Bool) {
+        let now = r10Tilt
+        let record = r10Waiting
+        r10Waiting = nil
+        showsR10Tilt = false
+        guard let now, now.state != .off else {
+            if record != nil { captureMessage = "受信機の知らせが変わりました。まだ記録していません。もう一度「記録」を押してください。" }
+            return
+        }
+        tiltAnswer = (now, uses)
+        if captureMessage == R10Height.tiltFirst { captureMessage = nil }
+        record?()
+    }
+
+    func closeR10Tilt() {
+        if r10Waiting != nil { captureMessage = "まだ記録していません。もう一度「記録」を押してください。" }
+        r10Waiting = nil
+        showsR10Tilt = false
+    }
+
+    /// 見立てが変わったら答えを取り消し、測っている途中の点を捨てる。
+    private func noteR10Tilt(_ reading: PositionReading) {
+        guard let now = reading.r10Tilt else { return }
+        let before = lastR10Tilt
+        lastR10Tilt = now
+        guard let before, now.differs(from: before) else { return }
+        tiltAnswer = nil
+        if controlFix.canRecord {
+            tiltBroke = true
+            captureMessage = R10Height.tiltBroke
+        }
+    }
+
     private func annotate(_ condition: inout ObservationCondition, position: GeodeticPosition) {
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
         if rtkSession?.mode == .rtk { condition.receiverModel = rtkSession?.receiverRecordName }
@@ -5201,8 +5291,19 @@ final class FieldModel: ObservableObject {
         #endif
         condition.antennaMethod = instrument.antennaMethodLabel
         if let height = position.ellipsoidalHeightMeters {
-            condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
-            condition.groundHeightConfirmed = condition.groundHeightMeters == nil ? nil : true
+            if receiverModel.id == ReceiverCatalog.r10.id {
+                if let drop = R10Height.dropMeters(
+                    poleMeters: instrument.poleMeters,
+                    poleConfirmed: instrument.poleHeightConfirmed,
+                    tiltUsed: r10TiltUsed
+                ) {
+                    condition.groundHeightMeters = height - drop
+                    condition.groundHeightConfirmed = true
+                }
+            } else {
+                condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
+                condition.groundHeightConfirmed = condition.groundHeightMeters == nil ? nil : true
+            }
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop
@@ -5484,6 +5585,7 @@ final class FieldModel: ObservableObject {
     /// 画面へ出す位置は秒10回まで。方位のたびに全体を描き直すと、タップが届かなくなる。
     private func commit(_ reading: PositionReading) {
         self.reading = reading
+        noteR10Tilt(reading)
         if let position = reading.position { suggestCountry(at: position) }
         if stakeoutCamera || cadStaking { followCad() }
         refreshPrecisionGate()
