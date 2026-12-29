@@ -416,6 +416,7 @@ struct BasicDesk: View {
                 }
             }
         }
+        .modifier(ZumenDeskCovers(field: field, session: zumenSend, align: zumenAlign, child: zumenChild, kui: kui))
     }
 
     private var exportPage: some View {

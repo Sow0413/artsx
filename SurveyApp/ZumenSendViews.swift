@@ -74,51 +74,6 @@ struct ZumenLedgerSection: View {
             child.attach(field: field, account: account.account, businessSiteID: businessSiteID)
             kui.attach(field: field)
         }
-        .background {
-            // 送信・位置合わせ・子機・杭合わせは、それぞれ別の下地から出す。
-            Color.clear
-                .sheet(isPresented: Binding(
-                    get: { session.phase != .idle },
-                    set: { presented in
-                        if !presented { session.close() }
-                    }
-                )) {
-                    ZumenSendSheet(session: session, field: field, align: align)
-                }
-        }
-        .background {
-            Color.clear
-                .fullScreenCover(isPresented: Binding(
-                    get: { align.isOpen },
-                    set: { presented in
-                        if !presented { align.close() }
-                    }
-                )) {
-                    ZumenAlignCover(session: align, field: field)
-                }
-        }
-        .background {
-            Color.clear
-                .fullScreenCover(isPresented: Binding(
-                    get: { child.open },
-                    set: { presented in
-                        if !presented { child.close() }
-                    }
-                )) {
-                    ZumenChildCover(session: child)
-                }
-        }
-        .background {
-            Color.clear
-                .fullScreenCover(isPresented: Binding(
-                    get: { kui.isOpen },
-                    set: { presented in
-                        if !presented { kui.close() }
-                    }
-                )) {
-                    KuiCover(session: kui, field: field)
-                }
-        }
     }
 
     private var sentOnlyList: some View {
@@ -173,6 +128,63 @@ struct ZumenLedgerSection: View {
         #else
         nil
         #endif
+    }
+}
+
+/// データ管理の画面そのものから、送信・位置合わせ・子機・杭合わせを出す。
+struct ZumenDeskCovers: ViewModifier {
+    @ObservedObject var field: FieldModel
+    @ObservedObject var session: ZumenSendSession
+    @ObservedObject var align: ZumenAlignSession
+    @ObservedObject var child: ZumenChildSession
+    @ObservedObject var kui: KuiSession
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                Color.clear
+                    .fullScreenCover(isPresented: Binding(
+                        get: { session.phase != .idle },
+                        set: { presented in
+                            if !presented { session.close() }
+                        }
+                    )) {
+                        ZumenSendSheet(session: session, field: field, align: align)
+                    }
+            }
+            .background {
+                Color.clear
+                    .fullScreenCover(isPresented: Binding(
+                        get: { align.isOpen },
+                        set: { presented in
+                            if !presented { align.close() }
+                        }
+                    )) {
+                        ZumenAlignCover(session: align, field: field)
+                    }
+            }
+            .background {
+                Color.clear
+                    .fullScreenCover(isPresented: Binding(
+                        get: { child.open },
+                        set: { presented in
+                            if !presented { child.close() }
+                        }
+                    )) {
+                        ZumenChildCover(session: child)
+                    }
+            }
+            .background {
+                Color.clear
+                    .fullScreenCover(isPresented: Binding(
+                        get: { kui.isOpen },
+                        set: { presented in
+                            if !presented { kui.close() }
+                        }
+                    )) {
+                        KuiCover(session: kui, field: field)
+                    }
+            }
     }
 }
 
