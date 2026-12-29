@@ -29,12 +29,9 @@ final class CommandTowerDemoUITests: XCTestCase {
         setOrientation(orientation, app: app)
         XCTAssertTrue(app.descendants(matching: .any)["demo-banner"].waitForExistence(timeout: 8), "デモの表示が無い")
         XCTAssertTrue(app.descendants(matching: .any)["demo-reset"].waitForExistence(timeout: 5), "やり直すボタンが無い")
-        let site = app.descendants(matching: .any)["tower-site-name"]
-        if site.waitForExistence(timeout: 5) {
-            XCTAssertTrue(site.label.contains("みどり野公園"), "現場名が \(site.label)")
-        } else {
-            XCTAssertTrue(app.staticTexts["みどり野公園"].waitForExistence(timeout: 5), "架空の現場名が出ない")
-        }
+        let site = app.descendants(matching: .any)["tower-site-name"].firstMatch
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "架空の現場名が出ない")
+        XCTAssertTrue(site.label.contains("みどり野公園"), "現場名が \(site.label)")
         XCTAssertTrue(app.descendants(matching: .any)["gsi-attribution"].waitForExistence(timeout: 8), "出典が出ない")
         XCTAssertTrue(app.descendants(matching: .any)["map-fit-all"].waitForExistence(timeout: 5), "全体表示が無い")
         XCTAssertTrue(app.descendants(matching: .any)["point-mark-P1"].waitForExistence(timeout: 8), "点の印が出ない")

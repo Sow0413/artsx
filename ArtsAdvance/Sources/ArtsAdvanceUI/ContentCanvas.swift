@@ -118,6 +118,14 @@ public struct MarksPreviewCanvas: View {
                 Spacer(minLength: 8)
                 RTKEntryButton { rtkNote = true }
             }
+            Text(store.header.titleText)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .accessibilityIdentifier("tower-site-name")
             HStack(spacing: 6) {
                 modeButton(.map)
                 modeButton(.drawing)
