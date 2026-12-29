@@ -3,7 +3,7 @@ import XCTest
 
 final class HeightRegressionTests: XCTestCase {
     func testUnconfirmedDefaultPoleIsNotSubtracted() {
-        let instrument = SiteInstrument(poleMeters: 2, heightConfirmed: false)
+        let instrument = SiteInstrument(poleMeters: 2, poleHeightConfirmed: false)
         XCTAssertNil(instrument.antennaToGroundMeters)
         XCTAssertNil(instrument.groundMarkMeters(ellipsoidal: 40))
 
@@ -14,9 +14,9 @@ final class HeightRegressionTests: XCTestCase {
     }
 
     func testConfirmedTwoMeterPoleIsSubtracted() {
-        var instrument = SiteInstrument(poleMeters: 2, heightConfirmed: false)
+        var instrument = SiteInstrument(poleMeters: 2, poleHeightConfirmed: false)
         instrument.confirmEnteredPole(2)
-        XCTAssertTrue(instrument.heightConfirmed)
+        XCTAssertTrue(instrument.poleHeightConfirmed)
         XCTAssertEqual(instrument.antennaToGroundMeters ?? 0, 2, accuracy: 1e-12)
 
         let setup = SiteDeliverySetup.make(instrument: instrument, localization: nil, zone: 9)
@@ -26,15 +26,15 @@ final class HeightRegressionTests: XCTestCase {
     }
 
     func testSavingOtherInstrumentFieldsDoesNotConfirmPoleHeight() {
-        var instrument = SiteInstrument(poleMeters: 2, heightConfirmed: false)
+        var instrument = SiteInstrument(poleMeters: 2, poleHeightConfirmed: false)
         instrument.kbmSource = "BM1"
         instrument.cameraKind = "custom"
         instrument.complianceEnabled = true
-        XCTAssertFalse(instrument.heightConfirmed)
+        XCTAssertFalse(instrument.poleHeightConfirmed)
         XCTAssertNil(instrument.antennaToGroundMeters)
 
         instrument.confirmEnteredPole(1.8)
-        XCTAssertTrue(instrument.heightConfirmed)
+        XCTAssertTrue(instrument.poleHeightConfirmed)
         XCTAssertEqual(instrument.poleMeters, 1.8, accuracy: 1e-12)
     }
 
@@ -145,7 +145,7 @@ final class HeightRegressionTests: XCTestCase {
     }
 
     func testUnconfirmedPoleHidesStakeoutCutAndFill() {
-        let instrument = SiteInstrument(poleMeters: 2, heightConfirmed: false)
+        let instrument = SiteInstrument(poleMeters: 2, poleHeightConfirmed: false)
         XCTAssertNil(instrument.antennaToGroundMeters)
         let difference = CoordinateText.stakeoutDifference(
             currentEllipsoidal: 40,
@@ -157,7 +157,7 @@ final class HeightRegressionTests: XCTestCase {
         )
         XCTAssertNil(difference)
 
-        var laser = SiteInstrument(antennaMethod: "laser", laserMeters: 1.5, heightConfirmed: false)
+        var laser = SiteInstrument(antennaMethod: "laser", laserMeters: 1.5, poleHeightConfirmed: false)
         XCTAssertEqual(laser.antennaToGroundMeters ?? 0, 0.1877 + 1.5, accuracy: 1e-9)
         let laserDifference = CoordinateText.stakeoutDifference(
             currentEllipsoidal: 38.3,
@@ -211,18 +211,98 @@ final class HeightRegressionTests: XCTestCase {
             )
         )
         let unconfirmed = SiteDeliverySetup.make(
-            instrument: SiteInstrument(poleMeters: 2, heightConfirmed: false),
+            instrument: SiteInstrument(poleMeters: 2, poleHeightConfirmed: false),
             localization: nil,
             zone: 6
         )
         XCTAssertEqual(CoordinateBookIndex.entry(from: observation, setup: unconfirmed).poleHeightApplied, false)
 
-        var confirmed = SiteInstrument(poleMeters: 2, heightConfirmed: false)
+        var confirmed = SiteInstrument(poleMeters: 2, poleHeightConfirmed: false)
         confirmed.confirmEnteredPole(2)
         let setup = SiteDeliverySetup.make(instrument: confirmed, localization: nil, zone: 6)
         let entry = CoordinateBookIndex.entry(from: observation, setup: setup)
         XCTAssertEqual(entry.poleHeightApplied, true)
         XCTAssertEqual(entry.ellipsoidalHeightMeters ?? 0, 38, accuracy: 1e-9)
+    }
+
+    func testPreviousHeightConfirmedFlagIsNotRead() throws {
+        let json = #"{"poleMeters":2,"heightConfirmed":true,"antennaMethod":"pole"}"#
+        let instrument = try JSONDecoder().decode(SiteInstrument.self, from: Data(json.utf8))
+        XCTAssertFalse(instrument.poleHeightConfirmed)
+        XCTAssertNil(instrument.antennaToGroundMeters)
+        XCTAssertEqual(instrument.poleMeters, 2, accuracy: 1e-12)
+
+        var confirmed = instrument
+        confirmed.confirmEnteredPole(2)
+        let saved = try JSONEncoder().encode(confirmed)
+        let text = String(decoding: saved, as: UTF8.self)
+        XCTAssertTrue(text.contains("poleHeightConfirmed"))
+        XCTAssertFalse(text.contains("\"heightConfirmed\""))
+        let again = try JSONDecoder().decode(SiteInstrument.self, from: saved)
+        XCTAssertTrue(again.poleHeightConfirmed)
+    }
+
+    func testLegacyGroundHeightTwoMetersKeepsAntennaHeight() {
+        let entry = legacyEntry(antenna: 40, ground: 38)
+        XCTAssertEqual(entry.ellipsoidalHeightMeters ?? 0, 40, accuracy: 1e-9)
+        XCTAssertNil(entry.poleHeightApplied)
+        let guide = BasicStakeout.guide(
+            from: position(height: 40),
+            to: entry,
+            zone: 6,
+            currentGroundReady: true
+        )
+        XCTAssertNil(guide?.heightMeters)
+        XCTAssertTrue(guide?.line.contains("高さは未確認") == true)
+    }
+
+    func testLegacyGroundHeightOtherThanTwoMetersIsKept() {
+        let entry = legacyEntry(antenna: 40, ground: 38.4)
+        XCTAssertEqual(entry.ellipsoidalHeightMeters ?? 0, 38.4, accuracy: 1e-9)
+        XCTAssertEqual(entry.poleHeightApplied, true)
+    }
+
+    func testConfirmedGroundHeightMarkUsesTheStoredGround() {
+        var condition = ObservationCondition.snapshot(
+            position: position(height: 40),
+            stage: .rtk,
+            durationSeconds: 10,
+            epochCount: 10
+        )
+        condition.groundHeightMeters = 38
+        condition.groundHeightConfirmed = true
+        let observation = FieldObservation(
+            name: "NEW",
+            workID: "boundary",
+            captured: position(height: 40),
+            condition: condition
+        )
+        let setup = SiteDeliverySetup(antennaHeightMeters: 1.5, zone: 6)
+        let entry = CoordinateBookIndex.entry(from: observation, setup: setup)
+        XCTAssertEqual(entry.ellipsoidalHeightMeters ?? 0, 38, accuracy: 1e-9)
+        XCTAssertEqual(entry.poleHeightApplied, true)
+    }
+
+    private func legacyEntry(antenna: Double, ground: Double) -> CoordinateBookEntry {
+        var condition = ObservationCondition.snapshot(
+            position: position(height: antenna),
+            stage: .rtk,
+            durationSeconds: 10,
+            epochCount: 10
+        )
+        condition.groundHeightMeters = ground
+        let observation = FieldObservation(
+            name: "OLD",
+            workID: "boundary",
+            captured: position(height: antenna),
+            condition: condition
+        )
+        let setup = SiteDeliverySetup.make(
+            instrument: SiteInstrument(poleMeters: 2, poleHeightConfirmed: false),
+            localization: nil,
+            zone: 6
+        )
+        return CoordinateBookIndex.entry(from: observation, setup: setup)
     }
 
     private func position(height: Double) -> GeodeticPosition {

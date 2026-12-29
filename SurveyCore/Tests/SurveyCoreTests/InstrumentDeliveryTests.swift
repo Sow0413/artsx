@@ -42,6 +42,7 @@ final class InstrumentDeliveryTests: XCTestCase {
             epochCount: 10
         )
         condition.groundHeightMeters = 38
+        condition.groundHeightConfirmed = true
         condition.antennaMethod = "ポール高"
         let observation = FieldObservation(
             name: "T1",
@@ -57,7 +58,7 @@ final class InstrumentDeliveryTests: XCTestCase {
     func testKBMAppliesOnlyWhenAcceptedAndCanBeCleared() {
         let first = Date(timeIntervalSince1970: 10)
         let second = Date(timeIntervalSince1970: 40)
-        var instrument = SiteInstrument(poleMeters: 2, heightConfirmed: true)
+        var instrument = SiteInstrument(poleMeters: 2, poleHeightConfirmed: true)
         instrument.kbmFirstN = 0.40
         instrument.kbmFirstAt = first
         instrument.kbmSecondN = 0.42
@@ -126,6 +127,7 @@ final class InstrumentDeliveryTests: XCTestCase {
             epochCount: 12
         )
         condition.groundHeightMeters = 48
+        condition.groundHeightConfirmed = true
         let observation = FieldObservation(
             name: "T8",
             workID: "boundary",

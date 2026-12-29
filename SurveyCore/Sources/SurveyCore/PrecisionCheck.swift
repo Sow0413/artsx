@@ -18,8 +18,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
     public var kbmFirstAt: Date?
     public var kbmSecondN: Double?
     public var kbmSecondAt: Date?
-    /// ポール高を人が入れたか。古い記録で欄が無いときは、入れていないものとする。
-    public var heightConfirmed: Bool
+    /// ポール高を人が入れたか。前の欄 `heightConfirmed` は読まない。欄が無いときは入れていない。
+    public var poleHeightConfirmed: Bool
 
     public init(
         complianceEnabled: Bool = false,
@@ -38,7 +38,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         kbmFirstAt: Date? = nil,
         kbmSecondN: Double? = nil,
         kbmSecondAt: Date? = nil,
-        heightConfirmed: Bool = false
+        poleHeightConfirmed: Bool = false
     ) {
         self.complianceEnabled = complianceEnabled
         self.cameraKind = cameraKind
@@ -56,7 +56,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         self.kbmFirstAt = kbmFirstAt
         self.kbmSecondN = kbmSecondN
         self.kbmSecondAt = kbmSecondAt
-        self.heightConfirmed = heightConfirmed
+        self.poleHeightConfirmed = poleHeightConfirmed
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,7 +77,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         kbmFirstAt = try container.decodeIfPresent(Date.self, forKey: .kbmFirstAt)
         kbmSecondN = try container.decodeIfPresent(Double.self, forKey: .kbmSecondN)
         kbmSecondAt = try container.decodeIfPresent(Date.self, forKey: .kbmSecondAt)
-        heightConfirmed = try container.decodeIfPresent(Bool.self, forKey: .heightConfirmed) ?? false
+        // 前の版は、触っていない 2 m にも heightConfirmed を付けた。その印は使わない。
+        poleHeightConfirmed = try container.decodeIfPresent(Bool.self, forKey: .poleHeightConfirmed) ?? false
     }
 
     /// ポール高を人が入れたときだけ、確認印を立てる。他の項目の保存では呼ばない。
@@ -85,7 +86,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         guard meters.isFinite, meters > 0, meters <= 10 else { return }
         poleMeters = meters
         antennaMethod = "pole"
-        heightConfirmed = true
+        poleHeightConfirmed = true
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -93,7 +94,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         case antennaMethod, poleMeters, laserMeters
         case kbmSource, kbmVersion, kbmDate, kbmH
         case kbmFirstN, kbmFirstAt, kbmSecondN, kbmSecondAt
-        case heightConfirmed
+        case poleHeightConfirmed
     }
 
     public var antennaToGroundMeters: Double? {
@@ -102,7 +103,7 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
             return AntennaHeight.lowerLaserHousingMeters + laserMeters
         }
         // 初期値の 2 m は、人が入れるまで引かない。
-        guard heightConfirmed, poleMeters.isFinite, poleMeters > 0 else { return nil }
+        guard poleHeightConfirmed, poleMeters.isFinite, poleMeters > 0 else { return nil }
         return poleMeters
     }
 

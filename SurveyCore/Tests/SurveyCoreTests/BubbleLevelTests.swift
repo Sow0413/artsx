@@ -67,7 +67,7 @@ final class BubbleLevelTests: XCTestCase {
     func testOldInstrumentWithoutConfirmFlagDoesNotTreatPoleAsEntered() throws {
         let json = #"{"complianceEnabled":false,"cameraKind":"spcPlus","cameraX":0.022,"cameraY":0.056,"cameraZ":0.017,"antennaMethod":"pole","poleMeters":2,"kbmSource":"","kbmVersion":"","kbmDate":""}"#
         let instrument = try JSONDecoder().decode(SiteInstrument.self, from: Data(json.utf8))
-        XCTAssertFalse(instrument.heightConfirmed)
+        XCTAssertFalse(instrument.poleHeightConfirmed)
         XCTAssertEqual(instrument.poleMeters, 2, accuracy: 1e-12)
         XCTAssertNil(instrument.antennaToGroundMeters)
     }

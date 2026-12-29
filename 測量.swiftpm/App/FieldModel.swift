@@ -4883,14 +4883,14 @@ final class FieldModel: ObservableObject {
         AntennaHeightGuide.state(
             modelID: receiverModel.id,
             poleMeters: instrument.poleMeters,
-            heightConfirmed: instrument.heightConfirmed,
+            heightConfirmed: instrument.poleHeightConfirmed,
             catalogMeters: AntennaHeightGuide.catalogMeters(modelID: receiverModel.id)
         )
     }
 
     func confirmPoleHeight(_ meters: Double) {
         instrument.confirmEnteredPole(meters)
-        guard instrument.heightConfirmed, instrument.poleMeters == meters else { return }
+        guard instrument.poleHeightConfirmed, instrument.poleMeters == meters else { return }
         if let name = drawing.project?.name {
             try? ProjectStore.saveInstrument(instrument, projectName: name, at: drawing.projectsRoot)
         }
@@ -4899,12 +4899,12 @@ final class FieldModel: ObservableObject {
     func applyReceiverAntennaHeight() {
         receiverPitchDegrees = nil
         receiverRollDegrees = nil
-        if receiverModel.id == "vidoc", !instrument.heightConfirmed {
+        if receiverModel.id == "vidoc", !instrument.poleHeightConfirmed {
             return
         }
         if let catalog = AntennaHeightGuide.catalogMeters(modelID: receiverModel.id) {
             instrument.poleMeters = catalog
-            instrument.heightConfirmed = true
+            instrument.poleHeightConfirmed = true
         }
     }
 
@@ -5128,6 +5128,7 @@ final class FieldModel: ObservableObject {
         condition.antennaMethod = instrument.antennaMethodLabel
         if let height = position.ellipsoidalHeightMeters {
             condition.groundHeightMeters = instrument.groundMarkMeters(ellipsoidal: height)
+            condition.groundHeightConfirmed = condition.groundHeightMeters == nil ? nil : true
         }
         condition.hdop = position.hdop
         condition.vdop = position.vdop

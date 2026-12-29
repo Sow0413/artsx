@@ -28,6 +28,8 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
     public var antennaMethod: String?
     /// 楕円体高からアンテナ高を引いた、地上標識の高さ。
     public var groundHeightMeters: Double?
+    /// 本人が確定したポール高で地上高にしたか。前の記録は nil。
+    public var groundHeightConfirmed: Bool?
     /// 外れ値を除いた区間の傾き。門は中央値。
     public var tiltMedianDegrees: Double?
     public var tiltMeanDegrees: Double?
@@ -58,6 +60,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         firmware: String? = nil,
         antennaMethod: String? = nil,
         groundHeightMeters: Double? = nil,
+        groundHeightConfirmed: Bool? = nil,
         hdop: Double? = nil,
         vdop: Double? = nil,
         tiltMedianDegrees: Double? = nil,
@@ -85,6 +88,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         self.firmware = firmware
         self.antennaMethod = antennaMethod
         self.groundHeightMeters = groundHeightMeters
+        self.groundHeightConfirmed = groundHeightConfirmed
         self.hdop = hdop
         self.vdop = vdop
         self.tiltMedianDegrees = tiltMedianDegrees
@@ -116,6 +120,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         firmware = try container.decodeIfPresent(String.self, forKey: .firmware)
         antennaMethod = try container.decodeIfPresent(String.self, forKey: .antennaMethod)
         groundHeightMeters = try container.decodeIfPresent(Double.self, forKey: .groundHeightMeters)
+        groundHeightConfirmed = try container.decodeIfPresent(Bool.self, forKey: .groundHeightConfirmed)
         hdop = try container.decodeIfPresent(Double.self, forKey: .hdop)
         vdop = try container.decodeIfPresent(Double.self, forKey: .vdop)
         tiltMedianDegrees = try container.decodeIfPresent(Double.self, forKey: .tiltMedianDegrees)
@@ -147,6 +152,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         try container.encodeIfPresent(firmware, forKey: .firmware)
         try container.encodeIfPresent(antennaMethod, forKey: .antennaMethod)
         try container.encodeIfPresent(groundHeightMeters, forKey: .groundHeightMeters)
+        try container.encodeIfPresent(groundHeightConfirmed, forKey: .groundHeightConfirmed)
         try container.encodeIfPresent(hdop, forKey: .hdop)
         try container.encodeIfPresent(vdop, forKey: .vdop)
         try container.encodeIfPresent(tiltMedianDegrees, forKey: .tiltMedianDegrees)
@@ -161,7 +167,7 @@ public struct ObservationCondition: Codable, Sendable, Equatable {
         case solution, solutionLabel, satellites, satelliteCount, pdop
         case horizontalAccuracyMeters, verticalAccuracyMeters, correctionAgeSeconds, correctionSource
         case observedAt, durationSeconds, epochCount, receiver, stage, stature
-        case receiverModel, firmware, antennaMethod, groundHeightMeters, hdop, vdop
+        case receiverModel, firmware, antennaMethod, groundHeightMeters, groundHeightConfirmed, hdop, vdop
         case tiltMedianDegrees, tiltMeanDegrees, tiltMaxDegrees, calibrationUsedAt
         case rawFileName, rawRestoreNote
     }

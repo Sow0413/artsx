@@ -105,13 +105,17 @@ public enum CoordinateBookIndex {
         setup: SiteDeliverySetup? = nil
     ) -> CoordinateBookEntry {
         let condition = observation.condition
+        let recorded = usableRecordedGround(
+            condition: condition,
+            antennaHeightMeters: observation.captured.ellipsoidalHeightMeters
+        )
         let delivered: DeliveredCoordinate
         if let setup {
             delivered = InstrumentDelivery.apply(
                 latitudeDegrees: observation.captured.latitudeDegrees,
                 longitudeDegrees: observation.captured.longitudeDegrees,
                 ellipsoidalHeightMeters: observation.captured.ellipsoidalHeightMeters,
-                recordedGroundHeightMeters: condition?.groundHeightMeters,
+                recordedGroundHeightMeters: recorded.height,
                 statureGroundHeightMeters: condition?.stature?.groundHeightMeters,
                 setup: setup
             )
@@ -119,7 +123,9 @@ public enum CoordinateBookIndex {
             delivered = DeliveredCoordinate(
                 latitudeDegrees: observation.captured.latitudeDegrees,
                 longitudeDegrees: observation.captured.longitudeDegrees,
-                ellipsoidalHeightMeters: condition?.stature?.groundHeightMeters ?? observation.captured.ellipsoidalHeightMeters,
+                ellipsoidalHeightMeters: condition?.stature?.groundHeightMeters
+                    ?? recorded.height
+                    ?? observation.captured.ellipsoidalHeightMeters,
                 orthometricHeightMeters: nil
             )
         }
@@ -145,14 +151,31 @@ public enum CoordinateBookIndex {
             receiverLabel: (condition?.receiver ?? observation.captured.receiver).label,
             satelliteNote: condition?.satelliteNote,
             name2: observation.name2,
-            poleHeightApplied: groundHeightApplied(condition: condition, setup: setup)
+            poleHeightApplied: groundHeightApplied(condition: condition, setup: setup, recorded: recorded)
         )
     }
 
+    /// 印のある地上高だけを使う。印の無い前の記録は、差が 2.000 m ならアンテナ高のままにする。
+    static func usableRecordedGround(
+        condition: ObservationCondition?,
+        antennaHeightMeters: Double?
+    ) -> (height: Double?, applied: Bool?) {
+        guard let ground = condition?.groundHeightMeters, ground.isFinite else { return (nil, nil) }
+        if condition?.groundHeightConfirmed == true { return (ground, true) }
+        guard let antenna = antennaHeightMeters, antenna.isFinite else { return (nil, nil) }
+        if abs((antenna - ground) - 2) < 0.0005 { return (antenna, nil) }
+        return (ground, true)
+    }
+
     /// 記録時の地上高、身長補正の地盤高、または今回引いたアンテナ高があるときだけ印を付ける。
-    static func groundHeightApplied(condition: ObservationCondition?, setup: SiteDeliverySetup?) -> Bool {
+    static func groundHeightApplied(
+        condition: ObservationCondition?,
+        setup: SiteDeliverySetup?,
+        recorded: (height: Double?, applied: Bool?)
+    ) -> Bool? {
         if let stature = condition?.stature?.groundHeightMeters, stature.isFinite { return true }
-        if let recorded = condition?.groundHeightMeters, recorded.isFinite { return true }
+        if let applied = recorded.applied { return applied }
+        if recorded.height != nil { return nil }
         return setup?.antennaDropMeters != nil
     }
 }
