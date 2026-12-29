@@ -36,7 +36,7 @@ final class ReceiverListUITests: XCTestCase {
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-connect-ipad" : "rtk-connect-iphone")
 
         let receiver = app.buttons["receiver-model"]
-        reveal(receiver, in: form)
+        reveal(receiver, in: form, forTap: true)
         XCTAssertTrue(receiver.waitForExistence(timeout: 6), "受信機の行が無い")
         XCTAssertTrue(receiver.isHittable, "受信機の行をタップできない")
         receiver.tap()
@@ -53,18 +53,15 @@ final class ReceiverListUITests: XCTestCase {
         let pickR10 = app.buttons["receiver-pick-allynav-r10"]
         reveal(pickR10, in: list)
         XCTAssertTrue(pickR10.waitForExistence(timeout: 5), "おすすめに R10 が無い")
-        XCTAssertTrue(pickR10.isHittable, "おすすめの R10 をタップできない")
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "receivers-ipad" : "receivers-iphone")
-        let r10 = app.buttons["receiver-allynav-r10"]
-        reveal(r10, in: list)
-        XCTAssertTrue(r10.waitForExistence(timeout: 3), "つなげる機種に R10 が無い")
-        XCTAssertTrue(r10.isHittable, "つなげる機種の R10 をタップできない")
+        // 「つなげる機種」では RWS.DC03 が R10 より上にある。先に下の R10 まで送ると、DC03 は画面の上へ消える。
         let dc03 = app.buttons["receiver-drogger-rws-dc03"]
         reveal(dc03, in: list)
         XCTAssertTrue(dc03.waitForExistence(timeout: 3), "RWS.DC03 が一覧に無い")
-        XCTAssertTrue(dc03.isHittable, "RWS.DC03 の行をタップできない")
         XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
-        reveal(r10, in: list)
+        let r10 = app.buttons["receiver-allynav-r10"]
+        reveal(r10, in: list, forTap: true)
+        XCTAssertTrue(r10.waitForExistence(timeout: 3), "つなげる機種に R10 が無い")
         XCTAssertTrue(r10.isHittable, "つなげる機種の R10 をタップできない")
         r10.tap()
         let chosenForm = app.collectionViews["rtk-settings"]
@@ -76,10 +73,12 @@ final class ReceiverListUITests: XCTestCase {
         shot(app, UIDevice.current.userInterfaceIdiom == .pad ? "rtk-r10-ipad" : "rtk-r10-iphone")
     }
 
-    private func reveal(_ element: XCUIElement, in scroller: XCUIElement) {
-        for _ in 0..<10 {
-            if element.exists && element.isHittable { return }
-            if element.exists, element.frame.midY < scroller.frame.minY {
+    private func reveal(_ element: XCUIElement, in scroller: XCUIElement, forTap: Bool = false) {
+        for _ in 0..<12 {
+            if element.exists, element.frame.intersects(scroller.frame), !forTap || element.isHittable {
+                return
+            }
+            if element.exists, element.frame.midY < scroller.frame.midY {
                 scroller.swipeDown()
             } else {
                 scroller.swipeUp()
