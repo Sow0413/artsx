@@ -14,10 +14,10 @@ enum KeyboardDismiss {
         #endif
     }
 
-    /// 「入れる」の目印。操作は受けない。
-    static func registerApplyMarker(_ view: UIView) {
+    /// 「入れる」の目印。操作は受けない。範囲内のタップは、閉じる前に確定する。
+    static func registerApplyMarker(_ view: UIView, commit: @escaping () -> Void) {
         #if canImport(UIKit)
-        KeyboardDismissTap.shared.registerApplyMarker(view)
+        KeyboardDismissTap.shared.registerApplyMarker(view, commit: commit)
         #endif
     }
 }
@@ -58,9 +58,12 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     static let shared = KeyboardDismissTap()
     private weak var installedWindow: UIWindow?
     private weak var applyMarker: UIView?
+    private var applyCommit: (() -> Void)?
+    private var pendingApply = false
 
-    func registerApplyMarker(_ view: UIView) {
+    func registerApplyMarker(_ view: UIView, commit: @escaping () -> Void) {
         applyMarker = view
+        applyCommit = commit
     }
 
     func install(from view: UIView) {
@@ -74,11 +77,17 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
+        if pendingApply {
+            pendingApply = false
+            applyCommit?()
+            return
+        }
         KeyboardDismiss.resign()
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if touchIsOnApplyMarker(touch) { return false }
+        pendingApply = touchIsOnApplyMarker(touch)
+        if pendingApply { return true }
         var current = touch.view
         while let view = current {
             if view is UITextField || view is UITextView || view is UIControl { return false }
