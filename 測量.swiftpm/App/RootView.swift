@@ -225,6 +225,9 @@ struct RootView: View {
             ARStakeoutSheet(field: field)
         }
         #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
+        .sheet(isPresented: $field.showsR10Tilt, onDismiss: { field.closeR10Tilt() }) {
+            R10TiltSheet(field: field)
+        }
         .sheet(isPresented: $field.showsRTK) {
             if let session = field.rtkSession {
                 RTKSettingsView(

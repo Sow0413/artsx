@@ -399,6 +399,12 @@ public struct ViDocOutbound: Sendable {
         if !commands.isEmpty { return commands.removeFirst() }
         return corrections.nextChunk(maximumBytes: maximumChunkBytes)
     }
+
+    /// R10 へは命令を書かない。補正の続きのチャンクは、先頭が 0xD3 でなくてもそのまま出す。
+    public mutating func nextR10Write(maximumChunkBytes: Int) -> Data? {
+        clearCommands()
+        return corrections.nextChunk(maximumBytes: maximumChunkBytes)
+    }
 }
 
 /// 連続書きを避け、次のチャンクを出してよいかを時刻と送信口の空きで決める。
@@ -516,6 +522,13 @@ public enum ViDocDiscovery {
     public static let serviceUUID = "FFF0"
     public static let advertisementServiceDataUUID = "FFE1"
     public static let minewCompanyID: UInt16 = 0x0639
+    /// AllyNav R10 の広告にある会社番号。
+    public static let r10CompanyID: UInt16 = 0x05B9
+
+    /// AllyNav R10 か。名前は製造番号なので使わない。確かめるのは、つないだ後の機器情報で。
+    public static func matchesR10(serviceUUIDs: [String], manufacturerData: Data?) -> Bool {
+        companyID(manufacturerData) == r10CompanyID && serviceUUIDs.contains { normalize($0) == serviceUUID }
+    }
 
     public static func matches(
         localName: String,
@@ -524,6 +537,7 @@ public enum ViDocDiscovery {
         serviceDataUUIDs: [String] = [],
         manufacturerData: Data? = nil
     ) -> Bool {
+        if companyID(manufacturerData) == r10CompanyID { return false }
         if companyID(manufacturerData) == minewCompanyID { return true }
         let advertised = (serviceUUIDs + overflowServiceUUIDs + serviceDataUUIDs).map(normalize)
         if advertised.contains(advertisementServiceDataUUID) || advertised.contains(serviceUUID) { return true }

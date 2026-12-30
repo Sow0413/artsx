@@ -26,7 +26,7 @@ public struct ReceiverDatabase: Equatable, Sendable {
         for item in wire.profiles where item.platforms.contains(platform) {
             if let profile = item.usable { profiles[item.id] = profile }
         }
-        let builtIn = [ReceiverCatalog.viDoc, ReceiverCatalog.generic]
+        let builtIn = [ReceiverCatalog.viDoc, ReceiverCatalog.generic, ReceiverCatalog.r10]
         var seen = Set(builtIn.map(\.id))
         var models = builtIn
         for item in wire.models where !item.id.isEmpty && !item.name.isEmpty && seen.insert(item.id).inserted {

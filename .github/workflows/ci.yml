@@ -42,9 +42,13 @@ jobs:
           set -euo pipefail
           . "$HOME/.local/share/swiftly/env.sh"
           cd SurveyCore
-          swift test --filter ZumenSendTests
-          swift test --filter StakeFitTests
-          swift test --filter BasicExchangeTests
+          swift test
+      - name: Test ArtsAdvance
+        run: |
+          set -euo pipefail
+          . "$HOME/.local/share/swiftly/env.sh"
+          cd ArtsAdvance
+          swift test
 
   ios-build:
     name: Unsigned iOS build (macOS)
@@ -64,9 +68,13 @@ jobs:
         run: |
           set -euo pipefail
           cd SurveyCore
-          swift test --filter ZumenSendTests
-          swift test --filter StakeFitTests
-          swift test --filter BasicExchangeTests
+          swift test
+      - name: Test ArtsAdvance
+        run: |
+          set -euo pipefail
+          cd ArtsAdvance
+          swift test
+          swift build --target ArtsAdvanceUI
       - name: Generate the Xcode project
         run: |
           set -euo pipefail
@@ -86,7 +94,6 @@ jobs:
 
   ios-ui:
     name: iOS UI (simulator)
-    # この枝では図面・座標の送信画面だけを見る。
     if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
@@ -108,7 +115,7 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          python3 - <<'PY2' > /tmp/sim.txt
+          python3 - <<'PY' > /tmp/sim.txt
           import json, subprocess, sys
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
           data = json.loads(raw)
@@ -134,7 +141,7 @@ jobs:
           print("iPhone 16/17 on iOS 26 was not found", file=sys.stderr)
           subprocess.run(["xcrun", "simctl", "list", "devices", "available"])
           sys.exit(1)
-          PY2
+          PY
           udid="$(sed -n '1p' /tmp/sim.txt)"
           name="$(sed -n '2p' /tmp/sim.txt)"
           echo "simulator ${name} ${udid}"
@@ -155,20 +162,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Screenshot drawing send
-        run: |
-          set -euo pipefail
-          udid="${{ steps.sim.outputs.udid }}"
-          app="$(find "$PWD/build/ui" -path '*iphonesimulator*' -name 'Survey.app' -type d | head -1)"
-          test -n "$app"
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          echo "bundle ${bundle}"
-          mkdir -p "$PWD/build/ui-screenshots"
-          xcrun simctl install "$udid" "$app"
-          xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -zumenSendFixture -zumenSendMock -zumenSharedSitePreview
-          sleep 8
-          xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/zumen-send-launch.png"
-          xcrun simctl terminate "$udid" "$bundle" || true
       - name: Run the UI test
         run: |
           set -euo pipefail
@@ -179,7 +172,7 @@ jobs:
             -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
-            -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/ReceiverListUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -191,7 +184,7 @@ jobs:
           set -euo pipefail
           udid="${{ steps.sim.outputs.udid }}"
           dest="$PWD/build/ui-screenshots/steps"
-          mkdir -p "$dest"
+          mkdir -p "$PWD/build/ui-screenshots" "$dest"
           device="$HOME/Library/Developer/CoreSimulator/Devices/$udid"
           find "$device/data" -path '*/survey-ui-shots/*.png' -exec cp {} "$dest/" \; || true
           ls -l "$PWD/build/ui-screenshots" "$dest" || true
@@ -207,7 +200,7 @@ jobs:
 
   ipad-ui:
     name: iPad UI (simulator)
-    if: false
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     timeout-minutes: 100
     steps:
@@ -258,28 +251,18 @@ jobs:
               lambda n: "13-inch" in n and "iPad" in n,
               lambda n: "12.9-inch" in n and "iPad" in n,
           ])
-          small = best([
-              lambda n: "iPad Air 11-inch" in n or "iPad Air (11-inch)" in n,
-              lambda n: "iPad Pro 11-inch" in n or "iPad Pro (11-inch)" in n,
-              lambda n: "iPad (10th generation)" in n,
-              lambda n: "11-inch" in n and "iPad" in n,
-          ])
-          if not large or not small:
-              print("No matching iPad simulators.", file=sys.stderr)
+          if not large:
+              print("No matching large iPad simulator.", file=sys.stderr)
               for ver, name, udid in rows:
                   if "iPad" in name:
                       print(f"{name}  {ver}  {udid}", file=sys.stderr)
               sys.exit(1)
           print(f"large_name={large[1]}")
           print(f"large_id={large[2]}")
-          print(f"small_name={small[1]}")
-          print(f"small_id={small[2]}")
           PY
           {
             echo "large_name=$(grep '^large_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
             echo "large_id=$(grep '^large_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
-            echo "small_name=$(grep '^small_name=' /tmp/ipad-sims.txt | cut -d= -f2-)"
-            echo "small_id=$(grep '^small_id=' /tmp/ipad-sims.txt | cut -d= -f2-)"
           } >> "$GITHUB_OUTPUT"
       - name: Build for the iPad simulator
         run: |
@@ -294,31 +277,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Screenshot field and command tower
-        run: |
-          set -euo pipefail
-          app="$(find "$PWD/build/ipad" -path '*iphonesimulator*' -name 'Survey.app' -type d | head -1)"
-          test -n "$app"
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          mkdir -p "$PWD/build/ipad-screenshots"
-          capture() {
-            local label="$1" udid="$2"
-            xcrun simctl boot "$udid" || true
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl install "$udid" "$app"
-            xcrun simctl privacy "$udid" grant location "$bundle" || true
-            xcrun simctl location "$udid" set 35.1156,136.9021
-            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk
-            sleep 8
-            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-map-status-row.png"
-            xcrun simctl terminate "$udid" "$bundle" || true
-            xcrun simctl launch "$udid" "$bundle" -surveyUITest -skipStatureAsk -commandTowerDemo
-            sleep 12
-            xcrun simctl io "$udid" screenshot "$PWD/build/ipad-screenshots/${label}-demo-portrait.png"
-            xcrun simctl terminate "$udid" "$bundle" || true
-          }
-          capture large "${{ steps.sims.outputs.large_id }}"
-      - name: Command tower layout tests
+      - name: Receiver list UI test
         id: uitest
         run: |
           set -uo pipefail
@@ -335,12 +294,7 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/CommandTowerSketchUITests \
-              -only-testing:SurveyUITests/CommandTowerLabelUITests \
-              -only-testing:SurveyUITests/CommandTowerDemoUITests \
-              -only-testing:SurveyUITests/CommandTowerNewPointUITests \
-              -only-testing:SurveyUITests/CommandTowerConnectUITests \
-              -only-testing:SurveyUITests/CommandTowerConflictUITests \
+              -only-testing:SurveyUITests/ReceiverListUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -361,7 +315,6 @@ jobs:
             echo "Retrying UI tests on ${label}"
             run_one "$label" "$udid"
           }
-          # この枝では図面の画面試験を先に回し、iPad は大きい方だけにする。
           run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
           exit "$status"
       - name: Export screenshots
@@ -388,7 +341,7 @@ jobs:
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Sketch shots are \`sketch-portrait-*\` and \`sketch-landscape-*\`. New-point shots are \`new-point-*\`. Conflict shots are \`conflict-*\`."
+            echo "Download the \`ipad-ui\` artifact. Receiver list shots are \`rtk-connect-ipad\`, \`receivers-ipad\`, and \`rtk-r10-ipad\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()

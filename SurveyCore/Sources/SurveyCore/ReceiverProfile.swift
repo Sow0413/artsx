@@ -69,7 +69,7 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
     public var connectable: Bool { gatt != nil || searchesPort }
 
     /// 補正の送り方が確認できている機種だけ送る。口を探す機種は、見つけた口に従う。
-    public var sendsCorrections: Bool { searchesPort || handshake == .viDoc }
+    public var sendsCorrections: Bool { searchesPort || handshake == .viDoc || id == Self.allyNavR10.id }
 
     /// 補正を受信機へ送れるか。`port` は、つないだあとに分かった結果。
     public func correctionLine(port: Bool? = nil) -> String {
@@ -81,6 +81,7 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
             }
         }
         guard gatt != nil else { return "不明" }
+        if id == Self.allyNavR10.id { return "送れる" }
         return sendsCorrections ? "送れる" : "このアプリからは送れない（送り方が未確認）"
     }
 
@@ -92,7 +93,11 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
 
     /// NMEA の高さがアンテナのどこを指すかは、NMEA だけでは分からない。
     public var antennaLine: String? {
-        handshake == .viDoc ? nil : "高さの基準は不明。受信機の説明書で確かめ、ポール高に含めて入れてください。"
+        if handshake == .viDoc { return nil }
+        if id == Self.allyNavR10.id {
+            return "ポール高と、機種の表のアンテナ高を引く。傾き補正を使う時は引かない（傾き補正は実機で未確認）"
+        }
+        return "高さの基準は不明。受信機の説明書で確かめ、ポール高に含めて入れてください。"
     }
 
     public static let viDoc = ReceiverProfile(
@@ -123,7 +128,18 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
         searchesPort: true
     )
 
+    /// AllyNav R10。口は ViDoc と同じ番号だが、命令は1つも無い。位置の文は初めから流れている。
+    public static let allyNavR10 = ReceiverProfile(
+        id: "allynav-r10-ble",
+        gatt: ReceiverGATT(service: "FFF0", notify: "FFF1", write: "FFF2"),
+        handshake: .streaming,
+        fieldVerified: false,
+        note: "Androidの実機で接続・補正・FIXを確認済み。iPhoneでは未確認です。傾き補正は未確認です。受信機の設定は変えません"
+    )
+
     public static let pending = ReceiverProfile(id: "pending", gatt: nil, note: "接続は準備中")
+
+    public var isR10: Bool { id == Self.allyNavR10.id }
 
     public func matches(
         localName: String,
@@ -142,6 +158,12 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
                 manufacturerData: manufacturerData
             )
         case .streaming:
+            if isR10 {
+                return ViDocDiscovery.matchesR10(
+                    serviceUUIDs: serviceUUIDs + overflowServiceUUIDs,
+                    manufacturerData: manufacturerData
+                )
+            }
             guard let gatt else { return false }
             let advertised = (serviceUUIDs + overflowServiceUUIDs).map { $0.uppercased() }
             if advertised.contains(gatt.service.uppercased()) { return true }
@@ -180,13 +202,17 @@ public enum ReceiverCatalog {
         id: "generic-nmea", maker: "一覧に無い機種", name: "その他（標準NMEA）", registrations: [], profile: .genericNMEA
     )
 
+    public static let r10 = ReceiverModel(
+        id: "allynav-r10", maker: "AllyNav", name: "R10", registrations: [], profile: .allyNavR10
+    )
+
     private static let unregistered: [ReceiverModel] = [
         viDoc,
         generic,
         ReceiverModel(id: "drogger-rws", maker: drogger, name: "RWS", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "drogger-rws-dc03", maker: drogger, name: "RWS.DC03", registrations: [], profile: .droggerBLE),
         ReceiverModel(id: "drogger-dg-pro1rws", maker: drogger, name: "DG-PRO1RWS", registrations: [], profile: .droggerBLE),
-        ReceiverModel(id: "allynav-r10", maker: "AllyNav", name: "R10", registrations: [], profile: .pending)
+        r10
     ]
 
     private static let drogger = "ビズステーション（Drogger）"

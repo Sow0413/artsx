@@ -79,6 +79,8 @@ final class GenericReceiverTests: XCTestCase {
         XCTAssertTrue(ReceiverProfile.viDoc.sendsCorrections)
         XCTAssertFalse(ReceiverProfile.droggerBLE.sendsCorrections)
         XCTAssertEqual(ReceiverProfile.droggerBLE.correctionLine(), "このアプリからは送れない（送り方が未確認）")
+        XCTAssertTrue(ReceiverProfile.allyNavR10.sendsCorrections)
+        XCTAssertEqual(ReceiverProfile.allyNavR10.correctionLine(), "送れる")
         XCTAssertTrue(ReceiverProfile.viDoc.rawLine.hasPrefix("残せる"))
         XCTAssertNil(ReceiverProfile.viDoc.antennaLine)
         XCTAssertEqual(ReceiverProfile.genericNMEA.correctionLine(), "つなぐと分かる")
