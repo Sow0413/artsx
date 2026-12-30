@@ -133,8 +133,8 @@ public struct ReceiverProfile: Identifiable, Equatable, Sendable {
         id: "allynav-r10-ble",
         gatt: ReceiverGATT(service: "FFF0", notify: "FFF1", write: "FFF2"),
         handshake: .streaming,
-        fieldVerified: true,
-        note: "接続・補正・FIXは実機で確認済み。傾き補正は未確認です。受信機の設定は変えません"
+        fieldVerified: false,
+        note: "Androidの実機で接続・補正・FIXを確認済み。iPhoneでは未確認です。傾き補正は未確認です。受信機の設定は変えません"
     )
 
     public static let pending = ReceiverProfile(id: "pending", gatt: nil, note: "接続は準備中")
