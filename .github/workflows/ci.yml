@@ -162,6 +162,14 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
+      - name: Show the software keyboard
+        run: |
+          set -euo pipefail
+          # 数字キーボードの「完了」と「入れる」を画面試験で押せるように、ハードウェアキーボード接続を切る。
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          killall Simulator 2>/dev/null || true
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
       - name: Run the UI test
         run: |
           set -euo pipefail
@@ -173,6 +181,10 @@ jobs:
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
             -only-testing:SurveyUITests/ReceiverListUITests \
+            -only-testing:SurveyUITests/StakeoutCardUITests \
+            -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/MapResponsivenessTests/testPoleHeightKeyboardDismisses \
+            -only-testing:SurveyUITests/MapResponsivenessTests/testHeightRecordAndStakeoutDifference \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -277,7 +289,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             build-for-testing
-      - name: Receiver list UI test
+      - name: Stakeout card and receiver list UI tests
         id: uitest
         run: |
           set -uo pipefail
@@ -294,6 +306,7 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
+              -only-testing:SurveyUITests/StakeoutCardUITests \
               -only-testing:SurveyUITests/ReceiverListUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
@@ -341,7 +354,7 @@ jobs:
             echo ""
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Receiver list shots are \`rtk-connect-ipad\`, \`receivers-ipad\`, and \`rtk-r10-ipad\`."
+            echo "Download the \`ipad-ui\` artifact. Stakeout card shots are \`stakeout-card-expanded-ipad\`, \`stakeout-card-pole-confirmed-ipad\`, and \`stakeout-card-folded-ipad\`. Receiver list shots are \`rtk-connect-ipad\`, \`receivers-ipad\`, and \`rtk-r10-ipad\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()
