@@ -14,6 +14,9 @@ struct CadPick: Equatable {
     var eastingMeters: Double?
     var northingMeters: Double?
     var zone: Int?
+    /// 図面から拾った点。座標簿の点や自由点は false。
+    var fromSheet = false
+    var inBook = false
 
     init(
         name: String,
@@ -22,7 +25,9 @@ struct CadPick: Equatable {
         snapKind: String? = nil,
         eastingMeters: Double? = nil,
         northingMeters: Double? = nil,
-        zone: Int? = nil
+        zone: Int? = nil,
+        fromSheet: Bool = false,
+        inBook: Bool = false
     ) {
         self.name = name
         self.latitude = latitude
@@ -31,7 +36,14 @@ struct CadPick: Equatable {
         self.eastingMeters = eastingMeters
         self.northingMeters = northingMeters
         self.zone = zone
+        self.fromSheet = fromSheet
+        self.inBook = inBook
     }
+}
+
+/// 図面の点を座標簿へ足すときの出どころ。測った点とは分ける。
+enum DrawingBookOrigin {
+    static let label = "図面から出した位置"
 }
 
 struct StakePlane: Equatable {
@@ -3293,8 +3305,93 @@ final class FieldModel: ObservableObject {
             snapKind: hit.kind.label,
             eastingMeters: plane.easting,
             northingMeters: plane.northing,
-            zone: zone
+            zone: zone,
+            fromSheet: true,
+            inBook: bookContains(latitude: geo.latitudeDegrees, longitude: geo.longitudeDegrees)
         )
+    }
+
+    /// 同じ所の座標簿の点。測った点も含め、近い点があれば重ねて足さない。
+    private func bookContains(latitude: Double, longitude: Double) -> Bool {
+        basicPoints().contains {
+            abs($0.latitudeDegrees - latitude) < 1e-8 && abs($0.longitudeDegrees - longitude) < 1e-8
+        }
+    }
+
+    /// 押した図面の点を「図面から出した位置」として座標簿に足す。同じ所にあれば増やさず、測った点は変えない。
+    func addCadToBook() {
+        guard var pick = cadPick, pick.fromSheet, !pick.inBook else { return }
+        guard basicProjectReady(), let project = drawing.project else { return }
+        let book = basicPoints()
+        if let existing = book.first(where: {
+            abs($0.latitudeDegrees - pick.latitude) < 1e-8 && abs($0.longitudeDegrees - pick.longitude) < 1e-8
+        }) {
+            pick.name = existing.name
+            pick.inBook = true
+            cadPick = pick
+            captureMessage = "\(existing.name) はもう座標簿にあります。"
+            return
+        }
+        let taken = Set(book.map(\.name))
+        let named = pick.name == "図面の点" ? nil : pick.name
+        let name: String
+        if let named, !taken.contains(named) {
+            name = named
+        } else {
+            let base = named.map { "図面\($0)-" } ?? "図面"
+            var index = 1
+            var candidate = "\(base)\(index)"
+            while taken.contains(candidate) {
+                index += 1
+                candidate = "\(base)\(index)"
+            }
+            name = candidate
+        }
+        let entry = CoordinateBookEntry(
+            name: name,
+            latitudeDegrees: pick.latitude,
+            longitudeDegrees: pick.longitude,
+            ellipsoidalHeightMeters: nil,
+            horizontalAccuracyMeters: 0,
+            verticalAccuracyMeters: nil,
+            satelliteCount: nil,
+            fixDurationSeconds: 0,
+            recordedAt: Date(),
+            kind: "設計",
+            source: DrawingBookOrigin.label
+        )
+        do {
+            try ProjectStore.saveCoordinate(entry, projectName: project.name, at: drawing.projectsRoot)
+        } catch {
+            captureMessage = "座標簿に書けませんでした。空き容量を確かめてください。"
+            return
+        }
+        rememberAddedBookPoint(entry)
+        pick.name = name
+        pick.inBook = true
+        cadPick = pick
+        captureMessage = "\(name) を座標簿に足しました（\(DrawingBookOrigin.label)）。高さはありません。"
+    }
+
+    /// 図面から足した点が、いまの拾い位置に残っている。
+    var cadPickShowsAddedNote: Bool {
+        guard let pick = cadPick, pick.fromSheet, pick.inBook else { return false }
+        return basicPoints().contains {
+            abs($0.latitudeDegrees - pick.latitude) < 1e-8
+                && abs($0.longitudeDegrees - pick.longitude) < 1e-8
+                && $0.source == DrawingBookOrigin.label
+        }
+    }
+
+    private func rememberAddedBookPoint(_ entry: CoordinateBookEntry) {
+        if let project = drawing.project?.name {
+            journal.bookProject = project
+            sequenceStore.note(project: project, prefix: pointPrefix, names: [entry.name])
+            try? sequenceStore.save(to: siteDirectory)
+        }
+        try? journal.upsertBook(entry)
+        if SurveyBuild.basicMode { basicRevision += 1 }
+        reloadProjectMarks()
     }
 
     private func snapControlPoint(latitude: Double, longitude: Double, ground: Double, zone: Int) -> Bool {

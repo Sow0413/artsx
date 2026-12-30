@@ -13,6 +13,13 @@ enum KeyboardDismiss {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
+
+    /// 「入れる」の目印。操作は受けない。範囲内のタップは、閉じる前に確定する。
+    static func registerApplyMarker(_ view: UIView, commit: @escaping () -> Void) {
+        #if canImport(UIKit)
+        KeyboardDismissTap.shared.registerApplyMarker(view, commit: commit)
+        #endif
+    }
 }
 
 extension View {
@@ -50,6 +57,14 @@ private struct KeyboardDismissInstaller: UIViewRepresentable {
 private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     static let shared = KeyboardDismissTap()
     private weak var installedWindow: UIWindow?
+    private weak var applyMarker: UIView?
+    private var applyCommit: (() -> Void)?
+    private var pendingApply = false
+
+    func registerApplyMarker(_ view: UIView, commit: @escaping () -> Void) {
+        applyMarker = view
+        applyCommit = commit
+    }
 
     func install(from view: UIView) {
         guard let window = view.window ?? keyWindow() else { return }
@@ -62,16 +77,30 @@ private final class KeyboardDismissTap: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
+        if pendingApply {
+            pendingApply = false
+            applyCommit?()
+            return
+        }
         KeyboardDismiss.resign()
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        pendingApply = touchIsOnApplyMarker(touch)
+        if pendingApply { return true }
         var current = touch.view
         while let view = current {
             if view is UITextField || view is UITextView || view is UIControl { return false }
             current = view.superview
         }
         return true
+    }
+
+    private func touchIsOnApplyMarker(_ touch: UITouch) -> Bool {
+        guard let marker = applyMarker, let window = marker.window else { return false }
+        let point = touch.location(in: window)
+        let frame = marker.convert(marker.bounds, to: window)
+        return frame.contains(point)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
