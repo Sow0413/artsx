@@ -58,6 +58,10 @@ final class StakeoutCardUITests: XCTestCase {
             || app.staticTexts["stakeout-cutfill"].label.contains("±"),
             "ポール高のあとの高さが \(app.staticTexts["stakeout-cutfill"].label)")
         XCTAssertFalse(app.textFields["pole-height-inline"].exists, "確定後もポール高の欄が開いている")
+        let keyboardGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [keyboardGone], timeout: 5), .completed, "入れるのあとキーボードが残っている")
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("1.500"), "確定後のポール高が \(app.staticTexts["pole-height-state"].label)")
+        shot(deviceShot("stakeout-card-pole-confirmed"))
         app.staticTexts["pole-height-state"].tap()
         XCTAssertTrue(app.textFields["pole-height-inline"].waitForExistence(timeout: 5), "一行を押してもポール高の欄が開かない")
         app.buttons["pole-height-apply"].tap()
