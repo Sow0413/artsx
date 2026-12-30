@@ -68,6 +68,7 @@ struct ReceiverModelPicker: View {
                 Text("見つかりません").font(SurveyType(16, .heavy))
             }
         }
+        .accessibilityIdentifier("receiver-list")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "メーカー・機種名")
         .navigationTitle("受信機を選ぶ")
         .navigationBarTitleDisplayMode(.inline)

@@ -398,7 +398,10 @@ final class FieldModel: ObservableObject {
     }
     /// 傾き補正を使っているか。効いていないと読める時は聞かずに false。まだ答えていなければ nil。
     var r10TiltUsed: Bool? {
-        r10Tilt.map { now in now.state == .off ? false : tiltAnswer.flatMap { $0.0 == now ? $0.1 : nil } }
+        guard let now = r10Tilt else { return nil }
+        if now.state == .off { return false }
+        guard let answer = tiltAnswer, answer.0 == now else { return nil }
+        return answer.1
     }
     private var r10TiltOpen: Bool { r10Tilt != nil && r10TiltUsed == nil }
     var r10TiltLine: String? { R10Height.line(tilt: r10Tilt, used: r10TiltUsed) }
@@ -1465,7 +1468,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func captureObservation() -> Bool {
-        if asksR10Tilt({ self.captureObservation() }) { return false }
+        if asksR10Tilt({ _ = self.captureObservation() }) { return false }
         guard basicProjectReady() else { return false }
         guard StageGate.allowsRecording(workID: workCatalog.selected.id, stage: stageTransition.stage) else {
             captureMessage = Self.stageDroppedRecording
@@ -1529,7 +1532,7 @@ final class FieldModel: ObservableObject {
     }
 
     private func stageCurrentPoint(asGCP: Bool) -> Bool {
-        if asksR10Tilt({ self.stageCurrentPoint(asGCP: asGCP) }) { return false }
+        if asksR10Tilt({ _ = self.stageCurrentPoint(asGCP: asGCP) }) { return false }
         rtkSession?.setObserving(true)
         measureStartedAt = Date().timeIntervalSinceReferenceDate
         defer { rtkSession?.setObserving(false) }
@@ -1587,7 +1590,7 @@ final class FieldModel: ObservableObject {
     /// ベーシックは、今の位置を GCP として残す。RTK が無いときは、その解のまま書く。
     @discardableResult
     private func recordBasicGCP() -> Bool {
-        if asksR10Tilt({ self.recordBasicGCP() }) { return false }
+        if asksR10Tilt({ _ = self.recordBasicGCP() }) { return false }
         guard let position = reading.position, position.isPlottable, position.hasValidHorizontalAccuracy else {
             captureMessage = "位置が無いので残せません。"
             return false
@@ -1618,7 +1621,7 @@ final class FieldModel: ObservableObject {
 
     @discardableResult
     func recordControlPoint() -> Bool {
-        if asksR10Tilt({ self.recordControlPoint() }) { return false }
+        if asksR10Tilt({ _ = self.recordControlPoint() }) { return false }
         guard basicProjectReady() else { return false }
         if SurveyBuild.basicMode {
             return recordBasicGCP()
@@ -2836,6 +2839,7 @@ final class FieldModel: ObservableObject {
             return
         }
         applyZumenOverlay(ZumenAlignStore.overlayPaths(projectName: project.name, at: drawing.projectsRoot))
+        applyKuiOverlay([])
         if ZumenLaunch.childPreview || UserDefaults.standard.bool(forKey: "arts.child.joined") {
             // 子機の重ねは受け取り側が入れる。現場を替えただけでは消さない。
         } else {

@@ -121,6 +121,16 @@ final class ZumenSendTests: XCTestCase {
             ),
             .send(site: "device-1", includeSurveyor: false)
         )
+        XCTAssertEqual(
+            ZumenSite.decide(
+                me: .success(commander),
+                surveyorToken: "sv-1",
+                deviceSiteID: "device-1",
+                sharedSiteConnected: true,
+                allowDeviceOnly: true
+            ),
+            .send(site: "device-1", includeSurveyor: false)
+        )
         let commanderWithoutSite = ZumenMe(mode: "commander", siteID: nil)
         XCTAssertEqual(
             ZumenSite.decide(me: .success(commanderWithoutSite), surveyorToken: "sv-1", deviceSiteID: "device-1"),
@@ -151,12 +161,32 @@ final class ZumenSendTests: XCTestCase {
             ZumenSite.decide(me: .success(commander), surveyorToken: "  ", deviceSiteID: "device-1"),
             .stop(reason: ZumenCopy.missingSurveyor, offline: false)
         )
+        XCTAssertEqual(
+            ZumenSite.decide(
+                me: .success(commander),
+                surveyorToken: nil,
+                deviceSiteID: "device-1",
+                sharedSiteConnected: true,
+                allowDeviceOnly: true
+            ),
+            .stop(reason: ZumenCopy.missingSurveyor, offline: false)
+        )
     }
 
     func testDecideTreatsChildAsChild() {
         let child = ZumenMe(mode: "child", siteID: "S-0123456789ab")
         XCTAssertEqual(
             ZumenSite.decide(me: .success(child), surveyorToken: nil, deviceSiteID: "device-1"),
+            .child
+        )
+        XCTAssertEqual(
+            ZumenSite.decide(
+                me: .success(child),
+                surveyorToken: "sv-1",
+                deviceSiteID: "device-1",
+                sharedSiteConnected: true,
+                allowDeviceOnly: true
+            ),
             .child
         )
     }
@@ -533,6 +563,111 @@ final class ZumenSendTests: XCTestCase {
         let userDirectory = try ProjectStore.projectDirectory(userProject.name, at: userRoot)
         let kept = try String(contentsOf: userDirectory.appendingPathComponent("座標簿/座標一覧.csv"), encoding: .utf8)
         XCTAssertEqual(kept, "利用者が入れた")
+
+        try ZumenSiteFiles.saveCoordinateOriginal(
+            data: Data("利用者が上書き".utf8),
+            fileName: "座標一覧.csv",
+            projectName: project.name,
+            at: root
+        )
+        XCTAssertFalse(ZumenSiteFiles.isGeneratedCoordinate(fileName: "座標一覧.csv", projectName: project.name, at: root))
+        XCTAssertFalse(try ZumenSiteFiles.refreshGeneratedCoordinates(points: [second], zone: 8, projectName: project.name, at: root))
+        let overwritten = try String(contentsOf: generated, encoding: .utf8)
+        XCTAssertEqual(overwritten, "利用者が上書き")
+    }
+
+    func testDrawingSendMemoryOnlyKeepsExplicitDeviceOnlyForSameSharedSite() throws {
+        XCTAssertEqual(
+            ZumenDrawingSendMemory.afterSend(
+                sentDrawings: true,
+                succeeded: true,
+                explicitDeviceOnly: false,
+                sharedSiteID: nil
+            ),
+            .clear
+        )
+        XCTAssertEqual(
+            ZumenDrawingSendMemory.afterSend(
+                sentDrawings: true,
+                succeeded: true,
+                explicitDeviceOnly: true,
+                sharedSiteID: "S-0123456789ab"
+            ),
+            .deviceOnly(sharedSiteID: "S-0123456789ab")
+        )
+        XCTAssertEqual(
+            ZumenDrawingSendMemory.afterSend(
+                sentDrawings: false,
+                succeeded: true,
+                explicitDeviceOnly: true,
+                sharedSiteID: "S-0123456789ab"
+            ),
+            .unchanged
+        )
+        XCTAssertTrue(
+            ZumenDrawingSendMemory.allowDeviceOnly(
+                rememberedSharedSiteID: "S-0123456789ab",
+                currentSharedSiteID: "S-0123456789ab"
+            )
+        )
+        XCTAssertFalse(
+            ZumenDrawingSendMemory.allowDeviceOnly(
+                rememberedSharedSiteID: "S-0123456789ab",
+                currentSharedSiteID: "S-ffffffffffff"
+            )
+        )
+        XCTAssertFalse(
+            ZumenDrawingSendMemory.allowDeviceOnly(
+                rememberedSharedSiteID: "S-0123456789ab",
+                currentSharedSiteID: nil
+            )
+        )
+        XCTAssertFalse(
+            ZumenDrawingSendMemory.allowDeviceOnly(
+                rememberedSharedSiteID: nil,
+                currentSharedSiteID: "S-0123456789ab"
+            )
+        )
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zumen-dest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProjectStore.create(name: "置き場", at: root)
+        XCTAssertNil(ZumenSentStore.loadDeviceOnlySharedSite(projectName: project.name, at: root))
+        try ZumenSentStore.saveDeviceOnly(sharedSiteID: "S-0123456789ab", projectName: project.name, at: root)
+        XCTAssertEqual(ZumenSentStore.loadDeviceOnlySharedSite(projectName: project.name, at: root), "S-0123456789ab")
+        try ZumenSentStore.clearDeviceOnly(projectName: project.name, at: root)
+        XCTAssertNil(ZumenSentStore.loadDeviceOnlySharedSite(projectName: project.name, at: root))
+    }
+
+    func testConfirmReturnsWhenPreviewWasDeviceOnlyButSendIsShared() {
+        XCTAssertTrue(
+            ZumenSite.shouldRedisplaySharedConfirm(
+                previewShared: false,
+                allowDeviceOnly: false,
+                resolvedSite: "S-0123456789ab"
+            )
+        )
+        XCTAssertFalse(
+            ZumenSite.shouldRedisplaySharedConfirm(
+                previewShared: true,
+                allowDeviceOnly: false,
+                resolvedSite: "S-0123456789ab"
+            )
+        )
+        XCTAssertFalse(
+            ZumenSite.shouldRedisplaySharedConfirm(
+                previewShared: false,
+                allowDeviceOnly: true,
+                resolvedSite: "device-1"
+            )
+        )
+        XCTAssertFalse(
+            ZumenSite.shouldRedisplaySharedConfirm(
+                previewShared: false,
+                allowDeviceOnly: false,
+                resolvedSite: "device-1"
+            )
+        )
     }
 
     func testFetchRejectsCountThatDoesNotMatchKazu() async {

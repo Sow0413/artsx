@@ -213,7 +213,7 @@ jobs:
       - name: Show the software keyboard
         run: |
           set -euo pipefail
-          # 数字キーボードの「完了」を画面試験で押せるように、ハードウェアキーボード接続を切る。
+          # 数字キーボードの「完了」と「入れる」を画面試験で押せるように、ハードウェアキーボード接続を切る。
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           killall Simulator 2>/dev/null || true
           xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
@@ -237,6 +237,13 @@ jobs:
             -only-testing:SurveyUITests/ReceiverListUITests \
             -only-testing:SurveyUITests/BookIdentityUITests \
             -only-testing:SurveyUITests/HelpUITests \
+            -only-testing:SurveyUITests/LoginApproveUITests \
+            -only-testing:SurveyUITests/CommandTowerConnectUITests \
+            -only-testing:SurveyUITests/CommandTowerDemoUITests \
+            -only-testing:SurveyUITests/MapStatusRowUITests \
+            -only-testing:SurveyUITests/CommandTowerConflictUITests \
+            -only-testing:SurveyUITests/CommandTowerNewPointUITests \
+            -only-testing:SurveyUITests/CommandTowerSketchUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -406,6 +413,13 @@ jobs:
               -only-testing:SurveyUITests/ReceiverListUITests \
               -only-testing:SurveyUITests/BookIdentityUITests \
               -only-testing:SurveyUITests/HelpUITests \
+              -only-testing:SurveyUITests/LoginApproveUITests \
+              -only-testing:SurveyUITests/CommandTowerConnectUITests \
+              -only-testing:SurveyUITests/CommandTowerDemoUITests \
+              -only-testing:SurveyUITests/MapStatusRowUITests \
+              -only-testing:SurveyUITests/CommandTowerConflictUITests \
+              -only-testing:SurveyUITests/CommandTowerNewPointUITests \
+              -only-testing:SurveyUITests/CommandTowerSketchUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \

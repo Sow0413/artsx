@@ -12,15 +12,15 @@ struct DeviceOverviewView: View {
         let overview = store.deviceOverview
         List {
             if let dirty = overview.dirtyText {
-                Text(dirty).font(.caption).foregroundStyle(.orange)
+                Text(dirty).font(.caption).foregroundStyle(CommandTowerTheme.warn)
                     .accessibilityIdentifier("devices-dirty")
             }
             if let behind = overview.behindText {
-                Text(behind).font(.caption).foregroundStyle(.orange)
+                Text(behind).font(.caption).foregroundStyle(CommandTowerTheme.warn)
                     .accessibilityIdentifier("devices-behind")
             }
             CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
-            Text(overview.summaryText).font(.caption).foregroundStyle(.secondary)
+            Text(overview.summaryText).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
             Picker("絞り込み", selection: Binding(
                 get: { store.deviceOverviewFilter },
                 set: { store.deviceOverviewFilter = $0 }
@@ -32,7 +32,7 @@ struct DeviceOverviewView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("devices-filter")
             if let empty = overview.emptyText {
-                Text(empty).font(.subheadline).foregroundStyle(.secondary)
+                Text(empty).font(.subheadline).foregroundStyle(CommandTowerTheme.secondary)
             }
             ForEach(overview.visibleRows) { row in
                 DeviceOverviewRowView(row: row, store: store)
@@ -63,7 +63,7 @@ struct DeviceOverviewRowView: View {
                         .padding(.vertical, 1)
                         .background(row.tone.color.opacity(0.28), in: Capsule())
                     if let h = row.healthText {
-                        Text(h).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(h).font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -71,13 +71,13 @@ struct DeviceOverviewRowView: View {
             .contentShape(Rectangle())
             .onTapGesture { openRow() }
             if row.kind == .rover {
-                Text(row.deviceID ?? "—").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(row.deviceID ?? "—").font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1)
                 Text(row.correctionText).font(.caption2).lineLimit(1)
                 Text(row.progressText).font(.caption2).lineLimit(1)
-                if let s = row.silentText { Text(s).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                if let b = row.batteryText { Text(b).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                if let idle = row.idleText { Text(idle).font(.caption2).foregroundStyle(.secondary) }
-                if let m = row.mismatchText { Text(m).font(.caption2).foregroundStyle(.orange) }
+                if let s = row.silentText { Text(s).font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1) }
+                if let b = row.batteryText { Text(b).font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1) }
+                if let idle = row.idleText { Text(idle).font(.caption2).foregroundStyle(CommandTowerTheme.secondary) }
+                if let m = row.mismatchText { Text(m).font(.caption2).foregroundStyle(CommandTowerTheme.warn) }
             } else {
                 Text(row.progressText).font(.caption2).lineLimit(1)
             }

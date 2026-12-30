@@ -125,7 +125,7 @@ public enum DeviceOverview {
             case .remaining: return row.hasRemaining
             }
         }
-        let unassignedNames = plan.map(\.name).filter { draft[PointName.key($0)] == nil }
+        let unassignedNames = plan.filter { draft[$0.id] == nil }.map(\.name)
             .sorted { PointName.areInIncreasingOrder($0, $1) }
         let orphanedPairs = draft.filter { !known.contains($0.value) }
         let orphanedNames = orphanedPairs.map { pointNames[$0.key] ?? $0.key }

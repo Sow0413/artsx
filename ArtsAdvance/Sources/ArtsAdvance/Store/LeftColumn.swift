@@ -6,7 +6,13 @@ import SurveyCore
 /// 現場の頭。
 public struct SiteHeaderModel: Equatable, Sendable {
     public var siteNo: String?
+    public var siteName: String?
     public var crs: String?
+    /// 画面の見出し。名前があれば名前、無ければ番号。
+    public var titleText: String {
+        if let siteName, !siteName.isEmpty { return siteName }
+        return siteNo.map { "現場 \($0)" } ?? "現場なし"
+    }
     /// 例「全体 30 点のうち 4 点済み」。計画点が読めていれば点の列（PointProgress）の数、無ければボードの数。
     public var summaryText: String
     public var grayCount: Int
@@ -22,7 +28,7 @@ public struct SiteHeaderModel: Equatable, Sendable {
             if let lastOK { conn = "ボードが取れません（\(Int(now.timeIntervalSince(lastOK)))秒）: \(boardError)" }
             else { conn = "ボードが取れません: \(boardError)" }
         }
-        return SiteHeaderModel(siteNo: board?.siteNo, crs: board?.crs, summaryText: summary, grayCount: board?.grayCount ?? 0, connectionText: conn)
+        return SiteHeaderModel(siteNo: board?.siteNo, siteName: board?.siteName, crs: board?.crs, summaryText: summary, grayCount: board?.grayCount ?? 0, connectionText: conn)
     }
 }
 
@@ -132,10 +138,12 @@ public enum MapMarks {
             )
         }
     }
-    public static func plan(_ p: PointProgress?, assignment: [String: String]) -> [PlanMark] {
-        (p?.rows ?? []).map { r in
+    public static func plan(_ p: PointProgress?, assignment: [String: String], observations: [ObservedMark] = []) -> [PlanMark] {
+        let fixes = TowerSketchGeometry.fixes(plan: p?.rows.map(\.point) ?? [], observations: observations)
+        return (p?.rows ?? []).map { r in
             let rv = assignment[r.id]
-            return PlanMark(name: r.point.name, northing: r.point.northing, easting: r.point.easting,
+            let fix = fixes[r.id]
+            return PlanMark(name: r.point.name, northing: fix?.northing ?? r.point.northing, easting: fix?.easting ?? r.point.easting,
                             shape: r.isDone ? .doneDot : .remainingDiamond, roverNo: rv, colorIndex: rv.map(colorIndex))
         }
     }

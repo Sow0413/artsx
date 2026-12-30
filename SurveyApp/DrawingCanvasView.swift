@@ -12,6 +12,7 @@ struct DrawingCanvasView: View {
     let reachRadius: Double?
     let reachRanges: [ReachRange]
     var crew: [CrewGlyph] = []
+    var liftsDarkInk: Bool = false
     var onTap: (PlanarPoint, Double) -> Void
     var onFit: (CGSize) -> Void
 
@@ -106,6 +107,15 @@ struct DrawingCanvasView: View {
         .buttonStyle(.plain)
     }
 
+    private func canvasInk(red: Double, green: Double, blue: Double, outdoor: Bool) -> ContrastColor {
+        if outdoor { return OutdoorContrast.ink(red: red, green: green, blue: blue) }
+        let color = ContrastColor(red: red, green: green, blue: blue)
+        guard liftsDarkInk else { return color }
+        let dark = ContrastColor(red: 11 / 255, green: 13 / 255, blue: 16 / 255)
+        if OutdoorContrast.ratio(color, dark) >= OutdoorContrast.largeRatio { return color }
+        return ContrastColor(red: 0.95, green: 0.96, blue: 0.98)
+    }
+
     private func draw(in context: inout GraphicsContext, size: CGSize, outdoor: Bool) {
         guard let document else { return }
         let query = visibleBounds(size: size, document: document)
@@ -117,24 +127,18 @@ struct DrawingCanvasView: View {
             for point in stroke.points.dropFirst() {
                 path.addLine(to: screen(point, size: size))
             }
-            let ink = outdoor
-                ? OutdoorContrast.ink(red: stroke.red, green: stroke.green, blue: stroke.blue)
-                : ContrastColor(red: stroke.red, green: stroke.green, blue: stroke.blue)
+            let ink = canvasInk(red: stroke.red, green: stroke.green, blue: stroke.blue, outdoor: outdoor)
             let color = Color(red: ink.red, green: ink.green, blue: ink.blue)
             context.stroke(path, with: .color(color), lineWidth: SurveyColor.stroke)
         }
         for mark in batch.points {
             let origin = screen(mark.point, size: size)
             let rect = CGRect(x: origin.x - 3, y: origin.y - 3, width: 6, height: 6)
-            let ink = outdoor
-                ? OutdoorContrast.ink(red: mark.red, green: mark.green, blue: mark.blue)
-                : ContrastColor(red: mark.red, green: mark.green, blue: mark.blue)
+            let ink = canvasInk(red: mark.red, green: mark.green, blue: mark.blue, outdoor: outdoor)
             context.fill(Path(rect), with: .color(Color(red: ink.red, green: ink.green, blue: ink.blue)))
         }
         for label in batch.labels where label.height * camera.pointsPerUnit >= 8 {
-            let ink = outdoor
-                ? OutdoorContrast.ink(red: label.red, green: label.green, blue: label.blue)
-                : ContrastColor(red: label.red, green: label.green, blue: label.blue)
+            let ink = canvasInk(red: label.red, green: label.green, blue: label.blue, outdoor: outdoor)
             let color = Color(red: ink.red, green: ink.green, blue: ink.blue)
             context.draw(
                 Text(label.text).font(SurveyType(12, .semibold)).foregroundStyle(color),

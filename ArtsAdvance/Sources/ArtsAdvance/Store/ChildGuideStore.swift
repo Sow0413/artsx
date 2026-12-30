@@ -200,10 +200,19 @@ public final class ChildGuideStore {
             rows = next
             if let p = selectedPID, !rows.contains(where: { $0.pid == p }) { selectedPID = nil }
             message = nil
-            if child.needsManifestRefresh(site: site) {
-                // 新しい版が出た。誘導を止めて取り直す。
+            let missing = r.items.contains { manifest?.point($0.pid) == nil }
+            if child.needsManifestRefresh(site: site) || missing {
+                // 版が上がったときと、割り振りに手元の目録に無い pid があるとき。版が同じでも取り直す。
                 phase = .loadingPack; changed()
-                if (try? await child.fetchPackVerified(site: site)) != nil { phase = .guiding }
+                if (try? await child.fetchPackVerified(site: site)) != nil {
+                    phase = .guiding
+                    let refreshed = r.items.map { it -> Row in
+                        let p = manifest?.point(it.pid)
+                        return Row(pid: it.pid, name: p?.name ?? it.pid, state: it.state, attempt: it.attempt,
+                                   n: p?.n, e: p?.e, lat: p?.lat, lon: p?.lon, workClass: p?.workClass ?? "")
+                    }
+                    rows = refreshed
+                }
             }
         } catch { message = "割り振りを取れません" }
     }

@@ -26,6 +26,21 @@ final class ZumenSendUITests: XCTestCase {
         app.buttons["zumen-cancel"].tap()
     }
 
+    func testSharedSiteCanChooseDeviceOnly() {
+        launchApp(extra: ["-zumenSharedSitePreview"])
+        openPreparedLedger()
+        app.buttons["zumen-send"].tap()
+        XCTAssertTrue(app.staticTexts["zumen-confirm-text"].waitForExistence(timeout: 8), "送る前の確認が無い")
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "共有の現場へ送ります。")
+        XCTAssertTrue(app.buttons["zumen-device-only"].waitForExistence(timeout: 5), "端末専用の選択が無い")
+        shotBoth("zumen-shared-destination")
+        app.buttons["zumen-device-only"].tap()
+        XCTAssertEqual(app.staticTexts["zumen-destination"].label, "サーバーの、この端末専用の置き場に送ります。")
+        XCTAssertFalse(app.buttons["zumen-device-only"].exists, "選んだあとも端末専用のボタンが残っている")
+        shotBoth("zumen-device-only-destination")
+        app.buttons["zumen-cancel"].tap()
+    }
+
     func testSendingScreen() {
         launchApp(extra: ["-zumenSendMockSlow"])
         openPreparedLedger()
@@ -52,6 +67,7 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["zumen-returned-height"].waitForExistence(timeout: 5), "高さの種類が無い")
         XCTAssertTrue(app.buttons["zumen-import-book"].waitForExistence(timeout: 5), "座標簿に入れるが無い")
         XCTAssertTrue(app.buttons["zumen-close"].waitForExistence(timeout: 5), "閉じるが無い")
+        scrollUntilHittable(app.buttons["zumen-close"])
         XCTAssertTrue(app.buttons["zumen-close"].isHittable, "閉じるが押せない")
         XCTAssertTrue(app.buttons["zumen-align-after-send"].waitForExistence(timeout: 5), "図面の位置を合わせるが無い")
         shotBoth("zumen-done")
@@ -73,6 +89,7 @@ final class ZumenSendUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [importGone], timeout: 5), .completed, "同じ一覧を二重に入れられる")
         XCTAssertTrue(app.buttons["zumen-see-map"].waitForExistence(timeout: 5), "地図で見るが無い")
         XCTAssertTrue(app.buttons["zumen-close"].waitForExistence(timeout: 5), "取り込んだあと閉じるが無い")
+        scrollUntilHittable(app.buttons["zumen-close"])
         XCTAssertTrue(app.buttons["zumen-close"].isHittable, "取り込んだあと閉じるが押せない")
         shotBoth("zumen-imported")
         app.buttons["zumen-close"].tap()
@@ -204,6 +221,14 @@ final class ZumenSendUITests: XCTestCase {
         } else {
             if sending { assertSendingStillVisible() }
             shot("\(stem)-iphone")
+        }
+    }
+
+    private func scrollUntilHittable(_ element: XCUIElement) {
+        var tries = 0
+        while element.exists && !element.isHittable && tries < 6 {
+            app.swipeUp()
+            tries += 1
         }
     }
 

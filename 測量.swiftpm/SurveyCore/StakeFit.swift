@@ -117,7 +117,7 @@ public enum StakeFit {
     public static func pointSheet(_ points: [(name: String, north: Double, east: Double)]) -> DrawingDocument {
         var entities: [DrawingEntity] = []
         var id = 0
-        let color = DrawingColor(red: 0.1, green: 0.1, blue: 0.1)
+        let color = ZumenAlignDraw.canvasInk
         for point in points {
             let at = PlanarPoint(x: point.east, y: point.north)
             entities.append(DrawingEntity(id: id, layer: "点", color: color, primitive: .point(at), bounds: DrawingBounds(enclosing: [at])))
@@ -142,16 +142,47 @@ public enum StakeFit {
 
     public static func overlayPaths(document: DrawingDocument, transform: Similarity2D, zone: Int) -> [GeographicPath] {
         let color = DrawingColor(red: 0.12, green: 0.12, blue: 0.12)
-        return document.entities.compactMap { entity in
+        var paths: [GeographicPath] = []
+        for entity in document.entities {
+            if case let .point(point) = entity.primitive {
+                paths.append(contentsOf: pointCross(point, transform: transform, zone: zone, color: color))
+                continue
+            }
             let stroke = entity.stroke
-            guard stroke.count >= 2 else { return nil }
-            let coords: [GeoCoord] = stroke.compactMap { point in
-                let placed = transform.apply(point)
-                guard let geo = PlaneRectangular.inverse(northingMeters: placed.y, eastingMeters: placed.x, zone: zone) else { return nil }
+            guard stroke.count >= 2 else { continue }
+            let coords = geoCoords(stroke, transform: transform, zone: zone)
+            guard coords.count >= 2 else { continue }
+            paths.append(GeographicPath(coordinates: coords, color: color))
+        }
+        return paths
+    }
+
+    private static func pointCross(_ point: PlanarPoint, transform: Similarity2D, zone: Int, color: DrawingColor) -> [GeographicPath] {
+        let placed = transform.apply(point)
+        let arm = 0.4
+        let horizontal = [
+            PlanarPoint(x: placed.x - arm, y: placed.y),
+            PlanarPoint(x: placed.x + arm, y: placed.y),
+        ]
+        let vertical = [
+            PlanarPoint(x: placed.x, y: placed.y - arm),
+            PlanarPoint(x: placed.x, y: placed.y + arm),
+        ]
+        return [horizontal, vertical].compactMap { stroke in
+            let coords = stroke.compactMap { item -> GeoCoord? in
+                guard let geo = PlaneRectangular.inverse(northingMeters: item.y, eastingMeters: item.x, zone: zone) else { return nil }
                 return GeoCoord(latitudeDegrees: geo.latitudeDegrees, longitudeDegrees: geo.longitudeDegrees)
             }
             guard coords.count >= 2 else { return nil }
             return GeographicPath(coordinates: coords, color: color)
+        }
+    }
+
+    private static func geoCoords(_ stroke: [PlanarPoint], transform: Similarity2D, zone: Int) -> [GeoCoord] {
+        stroke.compactMap { point in
+            let placed = transform.apply(point)
+            guard let geo = PlaneRectangular.inverse(northingMeters: placed.y, eastingMeters: placed.x, zone: zone) else { return nil }
+            return GeoCoord(latitudeDegrees: geo.latitudeDegrees, longitudeDegrees: geo.longitudeDegrees)
         }
     }
 
@@ -242,5 +273,26 @@ public enum ZumenSentStore {
               let data = try? Data(contentsOf: url),
               let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names
+    }
+
+    /// 図面を端末専用へ送った時の共有現場。位置合わせは同じ共有現場のあいだだけ使う。
+    public static func saveDeviceOnly(sharedSiteID: String, projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        try JSONEncoder().encode(sharedSiteID).write(to: url, options: .atomic)
+    }
+
+    public static func clearDeviceOnly(projectName: String, at root: URL) throws {
+        let url = try ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json")
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    public static func loadDeviceOnlySharedSite(projectName: String, at root: URL) -> String? {
+        guard let url = try? ZumenAlignStore.folder(projectName: projectName, at: root).appendingPathComponent("device-only.json"),
+              let data = try? Data(contentsOf: url),
+              let site = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+        let trimmed = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

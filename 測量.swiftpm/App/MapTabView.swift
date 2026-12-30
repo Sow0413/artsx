@@ -26,9 +26,24 @@ struct MapTabView: View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 if field.tab == .map {
-                    AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        HStack(alignment: .center, spacing: 8) {
+                            AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                                .frame(maxWidth: .infinity)
+                            if SurveyBuild.basicMode {
+                                siteStatusChip
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
                         .padding(.horizontal, 8)
                         .padding(.top, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("map-status-row")
+                    } else {
+                        AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+                    }
                     if SurveyBuild.basicMode, let message = field.coordinateMessage {
                         Text(message)
                             .font(SurveyType(13, .heavy))
@@ -338,18 +353,19 @@ struct MapTabView: View {
             PaywallView()
         }
         .sheet(isPresented: Binding(
-            get: { field.mapTargetVisible && !stakeoutFolded },
+            get: { field.tab == .map && field.mapTargetVisible && !stakeoutFolded },
             set: { presented in
-                if !presented && !stakeoutFolded { field.dismissMapTarget() }
+                if !presented && !stakeoutFolded && field.tab == .map { field.dismissMapTarget() }
             }
         )) {
             mapTargetCard
                 .presentationDetents([.height(stakeoutCardHeight)])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(stakeoutCardHeight)))
+                .modifier(StakeoutKeyboardPin())
         }
         .overlay(alignment: .bottom) {
-            if field.mapTargetVisible && stakeoutFolded {
+            if field.tab == .map && field.mapTargetVisible && stakeoutFolded {
                 stakeoutFoldStrip
             }
         }
@@ -616,6 +632,7 @@ struct MapTabView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .defaultScrollAnchor(.top)
             if stakeoutActive {
                 if stakeKeepPressed, let message = field.captureMessage {
                     Text(message)
@@ -652,6 +669,7 @@ struct MapTabView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SurveyColor.background)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("map-target-card")
         .onAppear {
             if bigDistance == "到達" {
@@ -809,7 +827,7 @@ struct MapTabView: View {
             }
             // 現場の一行と、気泡・現在地は下部カードのすぐ上の同じ帯に置く（2026-12-26 captain）。
             HStack(alignment: .center, spacing: 6) {
-                if SurveyBuild.basicMode {
+                if SurveyBuild.basicMode, UIDevice.current.userInterfaceIdiom != .pad {
                     siteStatusChip
                 }
                 Spacer(minLength: 4)
@@ -1180,5 +1198,16 @@ private struct PrecisionDial: View {
         let radians = bearing * .pi / 180
         let radius = max(ring * pixels * 0.88, 26)
         return CGSize(width: sin(radians) * radius, height: -cos(radians) * radius)
+    }
+}
+
+/// iPad の測設シートは、キーボードを閉じても位置を大きく動かさない。
+private struct StakeoutKeyboardPin: ViewModifier {
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.ignoresSafeArea(.keyboard)
+        } else {
+            content
+        }
     }
 }

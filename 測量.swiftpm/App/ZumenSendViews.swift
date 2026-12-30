@@ -9,11 +9,11 @@ struct ZumenLedgerSection: View {
     @ObservedObject var child: ZumenChildSession
     @ObservedObject var kui: KuiSession
     @EnvironmentObject private var account: ArtsAccountModel
+    @State private var alignAfterSend = false
 
     var body: some View {
         let plan: ZumenPlan = session.plan
-        let child: Bool = session.isChild
-        let showingSheet: Bool = session.phase != .idle
+        let isChildDevice: Bool = session.isChild
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 Text("図面・座標")
@@ -29,7 +29,7 @@ struct ZumenLedgerSection: View {
             } else {
                 fileList(plan)
                 sentOnlyList
-                if child {
+                if isChildDevice {
                     HStack(alignment: .center, spacing: 8) {
                         Text(ZumenCopy.childNotice)
                             .font(SurveyType(18, .heavy))
@@ -84,12 +84,25 @@ struct ZumenLedgerSection: View {
             kui.attach(field: field)
         }
         .sheet(isPresented: Binding(
-            get: { showingSheet },
+            get: { session.phase != .idle },
             set: { presented in
                 if !presented { session.close() }
             }
-        )) {
-            ZumenSendSheet(session: session, field: field, align: align)
+        ), onDismiss: {
+            guard alignAfterSend else { return }
+            alignAfterSend = false
+            align.attach(
+                field: field,
+                account: account.account,
+                businessSiteID: businessSiteID,
+                commanderHint: commanderHint
+            )
+            align.open()
+        }) {
+            ZumenSendSheet(session: session, field: field) {
+                alignAfterSend = true
+                session.close()
+            }
         }
         .fullScreenCover(isPresented: Binding(
             get: { align.isOpen },
@@ -163,6 +176,7 @@ struct ZumenLedgerSection: View {
     }
 
     private var businessSiteID: String? {
+        if ZumenLaunch.sharedSitePreview { return "S-0123456789ab" }
         #if canImport(ArtsAdvance) && !SURVEY_PLAYGROUND
         let site = CommandTowerConnection.siteID
         return site.isEmpty ? nil : site
@@ -203,7 +217,7 @@ struct ZumenGuideButton: View {
 struct ZumenSendSheet: View {
     @ObservedObject var session: ZumenSendSession
     @ObservedObject var field: FieldModel
-    @ObservedObject var align: ZumenAlignSession
+    var onAlign: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -223,6 +237,7 @@ struct ZumenSendSheet: View {
                     HelpQuestionButton(anchor: .serverSend)
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zumen-send-sheet")
         }
     }
@@ -353,10 +368,7 @@ struct ZumenSendSheet: View {
             }
             if (session.outcome?.drawingsSent ?? 0) > 0 {
                 ZumenGuideButton(title: ZumenCopy.align, systemImage: "map", identifier: "zumen-align-after-send", prominent: true) {
-                    session.close()
-                    DispatchQueue.main.async {
-                        align.open()
-                    }
+                    onAlign()
                 }
             }
             ZumenGuideButton(title: ZumenCopy.close, systemImage: "checkmark", identifier: "zumen-close", prominent: list == nil || imported || !showsImport) {

@@ -147,9 +147,10 @@ public final class Commander: @unchecked Sendable {
         let j = try await client.call("GET", "/v1/sites/\(siteID!)/board")
         let rs = (j["rovers"] as? [[String: Any]] ?? []).map { r -> Rover in
             let st = r["status"] as? [String: Any]; let cor = st?["correction"] as? [String: Any]
-            return Rover(roverNo: r["rover_no"] as! String, fix: st?["fix"] as? String, correctionSource: cor?["source"] as? String,
-                         correctionAge: cor?["age_s"] as? Double, stale: r["stale"] as? Bool ?? true,
-                         assigned: r["assigned"] as? Int ?? 0, done: r["done"] as? Int ?? 0, adopted: r["adopted"] as? Int ?? 0)
+            return Rover(roverNo: r["rover_no"] as? String ?? "", fix: st?["fix"] as? String, correctionSource: cor?["source"] as? String,
+                         correctionAge: (cor?["age_s"] as? NSNumber)?.doubleValue, stale: r["stale"] as? Bool ?? true,
+                         assigned: (r["assigned"] as? NSNumber)?.intValue ?? 0, done: (r["done"] as? NSNumber)?.intValue ?? 0,
+                         adopted: (r["adopted"] as? NSNumber)?.intValue ?? 0)
         }
         if let c = j["crs"] as? String { crs = c }
         return Board(assignVersion: j["assign_version"] as? Int ?? 0, crs: j["crs"] as? String, rovers: rs)
@@ -219,7 +220,7 @@ public final class Child: @unchecked Sendable {
     public func assignment(site: String) async throws -> (rover: String, points: [String]) {
         let j = try await client.call("GET", "/v1/sites/\(site)/assignment")
         if let c = j["crs"] as? String { crsBySite[site] = c }
-        return (j["rover_no"] as! String, j["points"] as? [String] ?? [])
+        return (j["rover_no"] as? String ?? "", j["points"] as? [String] ?? [])
     }
     /// 現場パックを全部取って sha256 を確かめる（合わない物は捨てる＝download が投げる）。
     public func fetchPack(site: String) async throws -> [String: Data] {

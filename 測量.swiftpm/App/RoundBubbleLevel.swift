@@ -1,5 +1,8 @@
 import SwiftUI
 import SurveyCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 丸い気泡。受信機の pitch / roll だけを見る。音も、合わせ方の文も出さない。
 struct RoundBubbleLevel: View {
@@ -91,12 +94,26 @@ struct PoleHeightRow: View {
                     .accessibilityIdentifier("pole-height-inline")
                     .accessibilityLabel("ポール高")
                     .onSubmit(commit)
-                Button("入れる", action: commit)
+                Button(action: commit) {
+                    Text("入れる")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
                     .font(SurveyType(12, .heavy))
                     .accessibilityIdentifier("pole-height-apply")
+                    .background(PoleApplyMarker(commit: commit))
             }
         }
         .frame(minHeight: 32)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focused {
+                    Spacer()
+                    Button("入れる") { commit() }
+                        .accessibilityIdentifier("pole-height-apply-keyboard")
+                }
+            }
+        }
         .onAppear { syncField() }
         .onChange(of: meters) { _, _ in syncField() }
         .onChange(of: confirmed) { _, _ in syncField() }
@@ -111,11 +128,33 @@ struct PoleHeightRow: View {
     }
 
     private func commit() {
-        focused = false
-        KeyboardDismiss.resign()
-        guard let value = Double(text) else { return }
+        // 入れると Return だけ。確定してからキーボードを閉じる。
+        guard let value = Double(text) else {
+            focused = false
+            KeyboardDismiss.resign()
+            return
+        }
         onCommit?(value)
         text = String(format: "%.3f", value)
+        focused = false
+        KeyboardDismiss.resign()
+    }
+}
+
+/// 「入れる」の範囲。操作は受けず、キーボードを閉じる判定だけに使う。
+private struct PoleApplyMarker: UIViewRepresentable {
+    var commit: () -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        KeyboardDismiss.registerApplyMarker(view, commit: commit)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        KeyboardDismiss.registerApplyMarker(uiView, commit: commit)
     }
 }
 
@@ -139,7 +178,6 @@ struct StakeoutPoleHeight: View {
                     .contentShape(Rectangle())
                     .onTapGesture { editing = true }
                     .accessibilityIdentifier("pole-height-state")
-                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint("ポール高を直す")
             } else {
                 PoleHeightRow(

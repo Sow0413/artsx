@@ -33,28 +33,11 @@ struct ZumenAlignCover: View {
                     HelpQuestionButton(anchor: .align)
                 }
             }
-            .accessibilityIdentifier("zumen-align-\(pageTag)")
         }
         .fileImporter(isPresented: $pickingPoints, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             if case let .success(urls) = result, let url = urls.first {
                 session.addPoints(url: url)
             }
-        }
-    }
-
-    private var pageTag: String {
-        switch session.page {
-        case .idle: return "idle"
-        case .place: return "place"
-        case .reading: return "reading"
-        case .list: return "list"
-        case .points: return "points"
-        case .confirm: return "confirm"
-        case .layers: return "layers"
-        case .measure: return "measure"
-        case .check: return "check"
-        case .field: return "field"
-        case .done: return "done"
         }
     }
 
@@ -130,6 +113,7 @@ struct ZumenAlignCover: View {
                 }
             }
             .listStyle(.plain)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zumen-towns")
         }
         .padding(.top, 12)
@@ -176,6 +160,7 @@ struct ZumenAlignCover: View {
             }
             .padding(20)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zumen-align-list")
     }
 
@@ -205,6 +190,11 @@ struct ZumenAlignCover: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("zumen-frame-\(frame.na)")
+                        if frame.kakutei {
+                            ZumenGuideButton(title: "現地に入る前の確認を見る", systemImage: "checkmark.seal", identifier: "zumen-look-\(frame.na)", prominent: false) {
+                                session.look(frame)
+                            }
+                        }
                     }
                 }
             }
@@ -247,6 +237,7 @@ struct ZumenAlignCover: View {
             ZumenOverlayMap(lines: session.lines)
                 .frame(maxWidth: .infinity)
                 .frame(height: 240)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("zumen-align-map")
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -324,6 +315,11 @@ struct ZumenAlignCover: View {
                     }
                     .disabled(session.holdReason != nil || session.lines == nil || session.busy)
                     .opacity(session.holdReason != nil || session.lines == nil ? 0.5 : 1)
+                }
+                if session.current?.kakutei == true {
+                    ZumenGuideButton(title: "現地に入る前の確認を見る", systemImage: "checkmark.seal", identifier: "zumen-look", prominent: false) {
+                        if let frame = session.current { session.look(frame) }
+                    }
                 }
                 ZumenGuideButton(title: session.current?.kakutei == true ? "合わせ直す" : ZumenAlignCopy.notMatching, systemImage: "xmark", identifier: "zumen-wrong", prominent: false) {
                     session.wrong()
@@ -420,31 +416,42 @@ struct ZumenAlignCover: View {
     }
 
     private var drawingCanvas: some View {
-        DrawingCanvasView(
-            document: session.sheet,
-            camera: $session.camera,
-            user: nil,
-            tone: .green,
-            accuracyText: "",
-            highlight: session.spot,
-            reachCenter: nil,
-            reachRadius: nil,
-            reachRanges: [],
-            onTap: { point, tolerance in session.touch(point, tolerance: tolerance) },
-            onFit: { size in
-                if session.camera.fittedID == nil, let sheet = session.sheet {
-                    let span = max(max(sheet.bounds.width, sheet.bounds.height), 1e-6)
-                    session.camera = DrawingCamera(
-                        centerX: sheet.bounds.midX,
-                        centerY: sheet.bounds.midY,
-                        pointsPerUnit: min(size.width, size.height) * 0.82 / span,
-                        rotationDegrees: 0,
-                        fittedID: "fit"
-                    )
-                }
+        Group {
+            if let sheet = session.sheet {
+                DrawingCanvasView(
+                    document: sheet,
+                    camera: $session.camera,
+                    user: nil,
+                    tone: .green,
+                    accuracyText: "",
+                    highlight: session.spot,
+                    reachCenter: nil,
+                    reachRadius: nil,
+                    reachRanges: [],
+                    liftsDarkInk: true,
+                    onTap: { point, tolerance in session.touch(point, tolerance: tolerance) },
+                    onFit: { size in
+                        if session.camera.fittedID == nil {
+                            let span = max(max(sheet.bounds.width, sheet.bounds.height), 1e-6)
+                            let usable = CGSize(width: max(size.width - 76, 1), height: size.height)
+                            let pointsPerUnit = min(usable.width, usable.height) * 0.82 / span
+                            session.camera = DrawingCamera(
+                                centerX: sheet.bounds.midX + 38 / max(pointsPerUnit, 1e-9),
+                                centerY: sheet.bounds.midY,
+                                pointsPerUnit: pointsPerUnit,
+                                rotationDegrees: 0,
+                                fittedID: "fit-\(session.sheetRevision)"
+                            )
+                        }
+                    }
+                )
+                .id(session.sheetRevision)
+            } else {
+                SurveyColor.background
             }
-        )
+        }
         .frame(height: 240)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zumen-sheet")
     }
 
@@ -516,6 +523,16 @@ struct ZumenAlignCover: View {
                     Text("図面の上で、現地でも分かる点を押してください。")
                         .font(SurveyType(16, .heavy))
                         .accessibilityIdentifier("zumen-goal")
+                    if session.goalEast != nil {
+                        Text("測る点: \(session.goalName ?? "図面で選んだ場所")")
+                            .font(SurveyType(16, .heavy))
+                            .accessibilityIdentifier("zumen-goal-name")
+                        if let meters = session.goalDistanceMeters {
+                            Text(String(format: "この点まで %.1fm", meters))
+                                .font(SurveyType(15, .semibold))
+                                .accessibilityIdentifier("zumen-goal-distance")
+                        }
+                    }
                     Text(ZumenAlignCopy.fieldUnchanged)
                         .font(SurveyType(14, .semibold))
                         .foregroundStyle(SurveyColor.muted)
@@ -524,11 +541,11 @@ struct ZumenAlignCover: View {
                             .foregroundStyle(SurveyColor.amber)
                             .accessibilityIdentifier("zumen-no-fix")
                     }
-                    ForEach(session.lines?.ten ?? [], id: \.name) { point in
-                        Button("\(point.name) を選ぶ") {
-                            session.touch(PlanarPoint(x: point.x, y: point.y), tolerance: 1)
+                    ForEach(Array(session.aims.enumerated()), id: \.offset) { _, aim in
+                        Button("\(aim.ten ?? "図面のこの場所") を選ぶ") {
+                            session.chooseAim(aim)
                         }
-                        .accessibilityIdentifier("zumen-field-pick-\(point.name)")
+                        .accessibilityIdentifier("zumen-field-pick-\(aim.ten ?? "図面のこの場所")")
                     }
                     if let verdict = session.verdict {
                         Text(verdict.bun)
@@ -541,6 +558,7 @@ struct ZumenAlignCover: View {
             ZumenGuideButton(title: "ここを測る", systemImage: "scope", identifier: "zumen-try", prominent: true) {
                 session.takeFieldMeasure()
             }
+            .disabled(!session.canMeasureField)
             .padding(12)
         }
     }
@@ -588,10 +606,13 @@ extension ZumenEvidence: Identifiable {
 private struct ZumenOverlayMap: UIViewRepresentable {
     var lines: ZumenLines?
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView(frame: .zero)
         map.isRotateEnabled = false
         map.pointOfInterestFilter = .excludingAll
+        map.delegate = context.coordinator
         return map
     }
 
@@ -608,12 +629,28 @@ private struct ZumenOverlayMap: UIViewRepresentable {
             coords.append(contentsOf: pair)
             map.addOverlay(MKPolyline(coordinates: &pair, count: pair.count))
         }
+        for row in lines.en where row.count >= 3 {
+            let circle = MKCircle(center: CLLocationCoordinate2D(latitude: row[1], longitude: row[0]), radius: row[2])
+            map.addOverlay(circle)
+            coords.append(circle.coordinate)
+        }
         for point in lines.ten {
             let pin = MKPointAnnotation()
             pin.coordinate = CLLocationCoordinate2D(latitude: point.y, longitude: point.x)
             pin.title = point.name
             map.addAnnotation(pin)
             coords.append(pin.coordinate)
+            let arm = 0.00002
+            var cross = [
+                CLLocationCoordinate2D(latitude: point.y, longitude: point.x - arm),
+                CLLocationCoordinate2D(latitude: point.y, longitude: point.x + arm),
+            ]
+            map.addOverlay(MKPolyline(coordinates: &cross, count: cross.count))
+            var upright = [
+                CLLocationCoordinate2D(latitude: point.y - arm, longitude: point.x),
+                CLLocationCoordinate2D(latitude: point.y + arm, longitude: point.x),
+            ]
+            map.addOverlay(MKPolyline(coordinates: &upright, count: upright.count))
         }
         if let first = coords.first {
             var rect = MKMapRect(origin: MKMapPoint(first), size: MKMapSize(width: 1, height: 1))
@@ -622,6 +659,23 @@ private struct ZumenOverlayMap: UIViewRepresentable {
                 rect = rect.union(MKMapRect(origin: point, size: MKMapSize(width: 1, height: 1)))
             }
             map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 24, left: 24, bottom: 24, right: 24), animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let circle = overlay as? MKCircle {
+                let renderer = MKCircleRenderer(circle: circle)
+                renderer.strokeColor = UIColor(red: 1, green: 0.72, blue: 0.12, alpha: 1)
+                renderer.fillColor = UIColor(red: 1, green: 0.72, blue: 0.12, alpha: 0.18)
+                renderer.lineWidth = 3
+                return renderer
+            }
+            guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = UIColor(red: 1, green: 0.72, blue: 0.12, alpha: 1)
+            renderer.lineWidth = 4
+            return renderer
         }
     }
 }

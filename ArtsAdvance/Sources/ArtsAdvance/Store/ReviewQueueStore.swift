@@ -33,6 +33,8 @@ public final class ReviewQueueStore {
     /// 決めた測量士（ログインで入る）。空なら決められない。
     public var surveyor: String
     public var baseVersion: Int = 0
+    /// capabilities があるサーバーでは、座標簿の採用口を使う。
+    public var usesBookAdopt = false
 
     /// 採用を送っている最中の観測（この間は決め直させない・二重に送らない。箱166-3）。
     public private(set) var sending: Set<String> = []
@@ -108,7 +110,11 @@ public final class ReviewQueueStore {
         guard ledger.current(obsID)?.decision == .adopt else { clearUnsent(obsID); return }
         sending.insert(obsID); changed(); defer { sending.remove(obsID); changed() }
         do {
-            _ = try await commander.adoptReviewed(c, ledger: ledger, baseVersion: baseVersion)
+            if usesBookAdopt {
+                _ = try await commander.adoptBook(pointID: c.pointUUID, obsID: c.obsID, value: nil, idem: ReviewPolicy.adoptIdemKey(obsID: c.obsID))
+            } else {
+                _ = try await commander.adoptReviewed(c, ledger: ledger, baseVersion: baseVersion)
+            }
             clearUnsent(obsID)
             // 送った後にも確かめる（ここで採用でなければ、サーバは採用・帳面は違う＝人が見る）。
             message = ledger.current(obsID)?.decision == .adopt ? nil : "\(c.pointName) は採用を送った後に決定が変わりました（サーバでは採用です）"

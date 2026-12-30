@@ -22,6 +22,7 @@ struct KuiCover: View {
                     }
                 }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("kui-cover")
     }
 
@@ -53,7 +54,19 @@ struct KuiCover: View {
 
     private var pickPage: some View {
         VStack(spacing: 0) {
-            if session.document == nil {
+            if session.needsUnit {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("この図面の単位が書いてありません。1を何メートルとして読むか選んでください。")
+                        .font(SurveyType(16, .semibold))
+                    ZumenGuideButton(title: session.unitChoiceTitle("メートル", metersPerUnit: 1), systemImage: "ruler", identifier: "kui-unit-m", prominent: true) {
+                        session.chooseUnit(1)
+                    }
+                    ZumenGuideButton(title: session.unitChoiceTitle("ミリ", metersPerUnit: 0.001), systemImage: "ruler", identifier: "kui-unit-mm", prominent: false) {
+                        session.chooseUnit(0.001)
+                    }
+                }
+                .padding(20)
+            } else if session.document == nil {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("端末で読める DXF、SFC、点の一覧（CSV）を選んでください。")
@@ -82,14 +95,17 @@ struct KuiCover: View {
                     reachCenter: nil,
                     reachRadius: nil,
                     reachRanges: [],
+                    liftsDarkInk: true,
                     onTap: { point, tolerance in session.touch(point, tolerance: tolerance) },
                     onFit: { size in
                         if session.camera.fittedID == nil, let document = session.document {
                             let span = max(max(document.bounds.width, document.bounds.height), 1e-6)
+                            let usable = CGSize(width: max(size.width - 76, 1), height: size.height)
+                            let pointsPerUnit = min(usable.width, usable.height) * 0.82 / span
                             session.camera = DrawingCamera(
-                                centerX: document.bounds.midX,
+                                centerX: document.bounds.midX + 38 / max(pointsPerUnit, 1e-9),
                                 centerY: document.bounds.midY,
-                                pointsPerUnit: min(size.width, size.height) * 0.82 / span,
+                                pointsPerUnit: pointsPerUnit,
                                 rotationDegrees: 0,
                                 fittedID: "fit"
                             )
@@ -97,6 +113,7 @@ struct KuiCover: View {
                     }
                 )
                 .frame(height: 240)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("kui-sheet")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -106,9 +123,9 @@ struct KuiCover: View {
                         Text(session.pairs.count < 3 ? "図面の点を押し、同じ番号の杭を座標簿から選びます。3点から合わせられます。" : "3点そろいました。距離を見比べてください。")
                             .font(SurveyType(16, .heavy))
                             .accessibilityIdentifier("kui-guide")
-                        ForEach(namedPoints, id: \.self) { name in
+                        ForEach(session.namedPoints, id: \.self) { name in
                             Button("\(name) を選ぶ") {
-                                if let point = point(named: name) { session.touch(point, tolerance: 1) }
+                                session.selectNamed(name)
                             }
                             .accessibilityIdentifier("kui-pick-\(name)")
                         }
@@ -190,7 +207,7 @@ struct KuiCover: View {
             Text("図面を杭に合わせました。")
                 .font(SurveyType(20, .heavy))
                 .accessibilityIdentifier("kui-done")
-            Text("図面にしか無い点は、地図で押して測設できます。座標簿へ残す時は「図面から出した位置」と付きます。")
+            Text("合わせた図面を、地図に重ねて出します。")
                 .font(SurveyType(16, .semibold))
             ZumenGuideButton(title: "地図で見る", systemImage: "map", identifier: "kui-map", prominent: true) {
                 session.seeMap()
@@ -198,21 +215,6 @@ struct KuiCover: View {
             Spacer()
         }
         .padding(20)
-    }
-
-    private var namedPoints: [String] {
-        session.document?.entities.compactMap { entity in
-            if case let .text(_, string, _, _) = entity.primitive { return string }
-            return nil
-        } ?? []
-    }
-
-    private func point(named name: String) -> PlanarPoint? {
-        session.document?.entities.compactMap { entity -> PlanarPoint? in
-            if case let .text(origin, string, _, _) = entity.primitive, string == name { return origin }
-            if case let .point(point) = entity.primitive { return nil }
-            return nil
-        }.first
     }
 }
 
