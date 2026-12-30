@@ -82,6 +82,13 @@ public enum CoordinateBookIdentity {
         return parts.joined(separator: "  ")
     }
 
+    /// 画面に出す出典。内部の符丁はそのまま出さない。
+    public static func visibleSource(_ source: String?) -> String {
+        let trimmed = source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed == "zumen" { return "図面" }
+        return trimmed
+    }
+
     private static func heightsMatch(_ left: Double?, _ right: Double?) -> Bool {
         switch (left, right) {
         case (nil, nil):

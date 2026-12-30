@@ -2074,6 +2074,9 @@ final class FieldModel: ObservableObject {
         loadUITestDrawingIfRequested()
         loadVIPackIfRequested()
         loadSceneIfRequested()
+        #if DEBUG
+        deselectSiteIfUITestRequested()
+        #endif
         if !SurveyBuild.basicMode,
            stature.statureMeters == nil,
            !ProcessInfo.processInfo.arguments.contains("-skipStatureAsk") {
@@ -3625,7 +3628,7 @@ final class FieldModel: ObservableObject {
             aimBasic(entry)
         } else {
             aimBasic(
-                name: bookDisplayLabel(target),
+                name: target.mapLabel,
                 latitude: String(target.latitudeDegrees),
                 longitude: String(target.longitudeDegrees),
                 height: ""
@@ -4869,6 +4872,14 @@ final class FieldModel: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// 画面試験だけ。前の試験が選んだ現場を外し、次の試験を未選択から始める。
+    private func deselectSiteIfUITestRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-uitestDeselectSite") else { return }
+        drawing.deselect()
+    }
+    #endif
+
     private func loadSceneIfRequested() {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-uitestScene"), args.indices.contains(index + 1) else { return }
@@ -5062,7 +5073,7 @@ final class FieldModel: ObservableObject {
             fixDurationSeconds: 0,
             recordedAt: Date(timeIntervalSince1970: 1_700_086_400),
             kind: "図面座標",
-            source: "zumen",
+            source: "図面",
             name2: "2号機",
             recordID: "dup-t1-b"
         )

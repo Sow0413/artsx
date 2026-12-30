@@ -231,4 +231,10 @@ final class CoordinateBookIdentityTests: XCTestCase {
         """
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
     }
+
+    func testVisibleSourceHidesInternalDrawingLabel() {
+        XCTAssertEqual(CoordinateBookIdentity.visibleSource("zumen"), "図面")
+        XCTAssertEqual(CoordinateBookIdentity.visibleSource("観測"), "観測")
+        XCTAssertEqual(CoordinateBookIdentity.visibleSource(nil), "")
+    }
 }

@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 
 /// 同じ名前の座標簿の行を、日時と名前2で見分けられることを画面で見る。
-final class BookIdentityUITests: XCTestCase {
+final class ZzBookIdentityUITests: XCTestCase {
     private var app = XCUIApplication()
 
     override func setUpWithError() throws {
@@ -20,6 +20,46 @@ final class BookIdentityUITests: XCTestCase {
         app.launch()
         allowSystemPrompts()
         setOrientation(.portrait)
+    }
+
+    override func tearDownWithError() throws {
+        // 測設の板がタブバーを覆う。やめてから地図へ戻し、次の試験がデータ画面を引き継がないようにする。
+        if app.state == .runningForeground || app.state == .runningBackground {
+            if app.buttons["stakeout-stop"].waitForExistence(timeout: 2) {
+                app.buttons["stakeout-stop"].tap()
+            }
+            if app.buttons["data-back"].exists {
+                app.buttons["data-back"].tap()
+            }
+            let map = app.buttons["tab-map"]
+            if map.waitForExistence(timeout: 3) {
+                map.tap()
+            }
+        }
+        setOrientation(.portrait)
+        app.terminate()
+        // 画面の現場選びは「選ぶ」でも外れない。試験用の起動で現場を外し、次の試験が未選択から始まるようにする。
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestDeselectSite"]
+        app.launch()
+        allowSystemPrompts()
+        assertSiteCleared("現場の解除が保存されない")
+        app.terminate()
+        // 解除の旗なしで起動し直し、外した現場が戻らないことを見る。
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk"]
+        app.launch()
+        allowSystemPrompts()
+        assertSiteCleared("起動し直すと外した現場が戻る")
+        app.terminate()
+    }
+
+    private func assertSiteCleared(_ message: String) {
+        let map = app.buttons["tab-map"]
+        if map.waitForExistence(timeout: 8), !map.isSelected {
+            map.tap()
+        }
+        let site = app.staticTexts["site-name"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), message)
+        XCTAssertEqual(site.label, "現場なし", "\(message): \(site.label)")
     }
 
     func testDuplicateNamesShowDateName2OnListMapAndStakeout() {

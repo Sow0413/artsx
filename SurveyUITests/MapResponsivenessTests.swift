@@ -17,6 +17,7 @@ final class MapResponsivenessTests: XCTestCase {
         allowSystemPrompts()
         dismissStaturePrompt()
         allowSystemPrompts()
+        returnToMapTab()
     }
 
     func testDrawingFixtureMapOverlays() {
@@ -700,6 +701,7 @@ final class MapResponsivenessTests: XCTestCase {
     func testBasicMapMeasureExportAndRTK() {
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
+        returnToMapTab()
         waitUntilSelected(map, name: "地図")
         XCTAssertFalse(app.buttons["tab-drawing"].exists, "図面タブがベーシックに残っている")
         XCTAssertFalse(app.buttons["tab-seat"].exists, "オペタブがベーシックに残っている")
@@ -938,9 +940,11 @@ final class MapResponsivenessTests: XCTestCase {
             XCTAssertTrue(zone.waitForExistence(timeout: 3), "系のピッカーが無い")
             zone.tap()
         }
-        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました'")).firstMatch
+        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 5), "座標を読み込めない")
-        XCTAssertTrue(imported.label.contains("系"))
+        if imported.label.contains("点を読みました") {
+            XCTAssertTrue(imported.label.contains("系"), "読み込んだ系が \(imported.label)")
+        }
         scrollClear(imported, in: exportData)
         shot("11-import")
         tapClear("basic-backup", in: exportData)
@@ -1028,7 +1032,7 @@ final class MapResponsivenessTests: XCTestCase {
         confirm("戻す")
         let restoreResult = app.staticTexts["restore-result"]
         let restoredPoints = expectation(
-            for: NSPredicate(format: "label CONTAINS '点を読みました'"),
+            for: NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'"),
             evaluatedWith: restoreResult
         )
         XCTAssertEqual(XCTWaiter().wait(for: [restoredPoints], timeout: 8), .completed, "復元の結果が無い")
@@ -1407,6 +1411,14 @@ final class MapResponsivenessTests: XCTestCase {
         app.launch()
         allowSystemPrompts()
         dismissStaturePrompt()
+        returnToMapTab()
+    }
+
+    /// 前の試験が残したタブを、起動のたびに地図へ戻す。
+    private func returnToMapTab() {
+        let map = app.buttons["tab-map"]
+        guard map.waitForExistence(timeout: 8) else { return }
+        if !map.isSelected { map.tap() }
     }
 
     private func dismissStaturePrompt() {

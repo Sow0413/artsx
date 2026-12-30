@@ -347,7 +347,8 @@ public enum CoordinateDelivery {
             let plane = projected(entry, zone: zone)
             lines.append("")
             lines.append(entry.name)
-            lines.append("種類 \(entry.kind ?? "—")　出典 \(entry.source ?? "—")")
+            let source = CoordinateBookIdentity.visibleSource(entry.source)
+            lines.append("種類 \(entry.kind ?? "—")　出典 \(source.isEmpty ? "—" : source)")
             if let plane {
                 lines.append(String(format: "北 %.3f m　東 %.3f m", plane.northing, plane.easting))
             }

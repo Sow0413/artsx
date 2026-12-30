@@ -72,7 +72,7 @@ public struct ZumenReturnedList: Equatable, Sendable {
                 fixDurationSeconds: 0,
                 recordedAt: recordedAt,
                 kind: "図面座標",
-                source: "zumen",
+                source: "図面",
                 poleHeightApplied: nil
             )
         }

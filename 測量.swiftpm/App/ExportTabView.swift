@@ -422,7 +422,8 @@ struct ExportTabView: View {
     private func entryLine(_ entry: CoordinateBookEntry, among shown: [CoordinateBookEntry]) -> String {
         let kind = entry.kind ?? "—"
         let label = CoordinateBookIdentity.displayLabel(entry, among: shown)
-        return "\(label)  \(kind)  \(entry.source ?? "—")  \(solutionWord(entry))"
+        let source = CoordinateBookIdentity.visibleSource(entry.source)
+        return "\(label)  \(kind)  \(source.isEmpty ? "—" : source)  \(solutionWord(entry))"
     }
 
     private func solutionWord(_ entry: CoordinateBookEntry) -> String {

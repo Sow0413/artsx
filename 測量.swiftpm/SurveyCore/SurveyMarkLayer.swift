@@ -103,7 +103,7 @@ public enum SurveyMarkLayer {
                 heightKind: entry.orthometricHeightMeters != nil
                     ? .orthometric
                     : (entry.ellipsoidalHeightMeters == nil ? .unspecified : .ellipsoidal),
-                sourceNote: entry.source ?? "",
+                sourceNote: CoordinateBookIdentity.visibleSource(entry.source),
                 displayName: label == entry.name ? nil : label
             )
         }

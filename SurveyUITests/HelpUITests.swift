@@ -64,6 +64,40 @@ final class HelpUITests: XCTestCase {
         XCTAssertTrue(app.buttons["help-q-stakeout"].waitForExistence(timeout: 5), "説明を閉じると？が消えた")
     }
 
+    func testCoordinateBookListHidesInternalLabels() {
+        app.terminate()
+        app.launchArguments = [
+            "-surveyUITest",
+            "-skipStatureAsk",
+            "-uitestScene", "duplicate-book",
+            "-uitestLatitude", "35.1156",
+            "-uitestLongitude", "136.9021",
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+        ]
+        app.launch()
+        allowSystemPrompts()
+        setOrientation(.portrait)
+        let measure = app.buttons["tab-measure"]
+        XCTAssertTrue(measure.waitForExistence(timeout: 8), "測るタブが無い")
+        measure.tap()
+        if app.buttons["data-back"].exists { app.buttons["data-back"].tap() }
+        let ledger = app.buttons["open-ledger"]
+        XCTAssertTrue(ledger.waitForExistence(timeout: 5), "データ管理が無い")
+        ledger.tap()
+        XCTAssertTrue(app.scrollViews["screen-ledger"].waitForExistence(timeout: 5), "データ管理が開かない")
+        let first = app.descendants(matching: .any)["book-name-T1-dup-t1-a"]
+        let second = app.descendants(matching: .any)["book-name-T1-dup-t1-b"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8), "1件目の T1 が無い")
+        XCTAssertTrue(second.waitForExistence(timeout: 5), "2件目の T1 が無い")
+        XCTAssertTrue(first.label.contains("1号機"), "同名の題に名前2が無い: \(first.label)")
+        XCTAssertTrue(second.label.contains("2号機"), "同名の題に名前2が無い: \(second.label)")
+        XCTAssertFalse(app.staticTexts["zumen"].exists, "内部の符丁 zumen が画面に出ている")
+        let drawingLine = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "図面")).firstMatch
+        XCTAssertTrue(drawingLine.waitForExistence(timeout: 5), "図面の出典が出ない")
+        shotBoth("book-list")
+    }
+
     private func openHome() {
         let measure = app.buttons["tab-measure"]
         XCTAssertTrue(measure.waitForExistence(timeout: 8), "測るタブが無い")

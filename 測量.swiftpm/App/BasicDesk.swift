@@ -391,11 +391,20 @@ struct BasicDesk: View {
                         .font(SurveyType(16, .heavy))
                         .accessibilityIdentifier(nameID)
                     if let name2 = entry.name2, !name2.isEmpty {
-                        Text(name2)
-                            .font(SurveyType(14, .semibold))
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityIdentifier(shared ? "book-name2-\(entry.name)-\(entry.id)" : "book-name2-\(entry.name)")
-                            .accessibilityLabel(name2)
+                        if shared {
+                            // 同名のときは題に日時と名前2が入る。同じ名前2を重ねて出さない。
+                            Color.clear
+                                .frame(width: 0, height: 0)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityIdentifier("book-name2-\(entry.name)-\(entry.id)")
+                                .accessibilityLabel(name2)
+                        } else {
+                            Text(name2)
+                                .font(SurveyType(14, .semibold))
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityIdentifier("book-name2-\(entry.name)")
+                                .accessibilityLabel(name2)
+                        }
                     }
                     Text(SitePlaneText.line(
                         latitudeDegrees: entry.latitudeDegrees,
@@ -620,8 +629,8 @@ struct BasicDesk: View {
         case nil: quality = ""
         }
         let accuracy = String(format: "±%.2fm", entry.horizontalAccuracyMeters)
-        let device = entry.name2.map { "  \($0)" } ?? ""
-        return "\(quality) \(accuracy) \(entry.source ?? "")\(device)"
+        let source = CoordinateBookIdentity.visibleSource(entry.source)
+        return "\(quality) \(accuracy) \(source)"
     }
 }
 

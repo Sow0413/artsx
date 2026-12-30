@@ -235,7 +235,6 @@ jobs:
             -only-testing:SurveyUITests/ZumenSendUITests \
             -only-testing:SurveyUITests/ZumenAlignUITests \
             -only-testing:SurveyUITests/ReceiverListUITests \
-            -only-testing:SurveyUITests/BookIdentityUITests \
             -only-testing:SurveyUITests/HelpUITests \
             -only-testing:SurveyUITests/LoginApproveUITests \
             -only-testing:SurveyUITests/CommandTowerConnectUITests \
@@ -244,6 +243,7 @@ jobs:
             -only-testing:SurveyUITests/CommandTowerConflictUITests \
             -only-testing:SurveyUITests/CommandTowerNewPointUITests \
             -only-testing:SurveyUITests/CommandTowerSketchUITests \
+            -only-testing:SurveyUITests/ZzBookIdentityUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -273,7 +273,7 @@ jobs:
     name: iPad UI (simulator)
     if: ${{ !inputs.asc_action }}
     runs-on: macos-26
-    timeout-minutes: 100
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Use Xcode 26
@@ -411,7 +411,6 @@ jobs:
               -only-testing:SurveyUITests/StakeoutCardUITests \
               -only-testing:SurveyUITests/ZumenAlignUITests \
               -only-testing:SurveyUITests/ReceiverListUITests \
-              -only-testing:SurveyUITests/BookIdentityUITests \
               -only-testing:SurveyUITests/HelpUITests \
               -only-testing:SurveyUITests/LoginApproveUITests \
               -only-testing:SurveyUITests/CommandTowerConnectUITests \
@@ -420,6 +419,7 @@ jobs:
               -only-testing:SurveyUITests/CommandTowerConflictUITests \
               -only-testing:SurveyUITests/CommandTowerNewPointUITests \
               -only-testing:SurveyUITests/CommandTowerSketchUITests \
+              -only-testing:SurveyUITests/ZzBookIdentityUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \

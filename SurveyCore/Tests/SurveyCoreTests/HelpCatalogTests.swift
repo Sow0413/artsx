@@ -13,7 +13,9 @@ final class HelpCatalogTests: XCTestCase {
         }
         XCTAssertEqual(book.topic(id: "r10")?.title, "AllyNav R10 をつなぐ")
         XCTAssertTrue(book.topic(id: "r10")?.steps.joined().contains("「R10」") == true)
+        XCTAssertTrue(book.topic(id: "r10")?.notes.joined().contains("iPhoneでは未確認") == true)
         XCTAssertTrue(book.topic(id: "same_name")?.steps.joined().contains("日時") == true)
+        XCTAssertTrue(book.topic(id: "same_name")?.notes.joined().contains("「図面」") == true)
         XCTAssertTrue(book.topic(id: "server_send")?.steps.joined().contains("「送る」") == true)
         XCTAssertTrue(book.topic(id: "align")?.steps.joined().contains("「この位置で使う」") == true)
     }
