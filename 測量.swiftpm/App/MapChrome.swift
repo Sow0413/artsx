@@ -190,6 +190,8 @@ struct LocationPanel: View {
     var poleMeters: Double = 2
     var poleConfirmed = false
     var onPole: ((Double) -> Void)? = nil
+    var r10TiltLine: String? = nil
+    var onR10Tilt: (() -> Void)? = nil
     var onRecord: (() -> Void)? = nil
     var onGCP: (() -> Void)? = nil
     var gcpEnabled = false
@@ -232,6 +234,17 @@ struct LocationPanel: View {
                 if let poleLine {
                     PoleHeightRow(line: poleLine, meters: poleMeters, confirmed: poleConfirmed, onCommit: onPole)
                 }
+                if let r10TiltLine {
+                    Button(action: { onR10Tilt?() }) {
+                        Text(r10TiltLine)
+                            .font(SurveyType(13, .heavy))
+                            .foregroundStyle(SurveyColor.amber)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onR10Tilt == nil)
+                    .accessibilityIdentifier("r10-tilt-line")
+                }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)
                 }
@@ -264,6 +277,12 @@ struct LocationPanel: View {
                     .minimumScaleFactor(0.8)
                 if let poleLine {
                     PoleHeightRow(line: poleLine, meters: poleMeters, confirmed: poleConfirmed, onCommit: onPole)
+                }
+                if let r10TiltLine {
+                    Text(r10TiltLine)
+                        .font(SurveyType(13, .heavy))
+                        .foregroundStyle(SurveyColor.amber)
+                        .accessibilityIdentifier("r10-tilt-line")
                 }
                 if showsLevel {
                     LevelBubble(tiltRadians: levelTilt)

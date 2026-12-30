@@ -10,10 +10,13 @@ public enum PositionAvailability: String, Sendable, Codable, Equatable {
 public struct PositionReading: Sendable, Equatable {
     public var position: GeodeticPosition?
     public var availability: PositionAvailability
+    /// AllyNav R10 の、この位置が届いた時の傾き補正の見立て。ほかの機種は nil。
+    public var r10Tilt: R10Tilt?
 
-    public init(position: GeodeticPosition?, availability: PositionAvailability) {
+    public init(position: GeodeticPosition?, availability: PositionAvailability, r10Tilt: R10Tilt? = nil) {
         self.position = position
         self.availability = availability
+        self.r10Tilt = r10Tilt
     }
 
     public static let waiting = PositionReading(position: nil, availability: .waiting)
