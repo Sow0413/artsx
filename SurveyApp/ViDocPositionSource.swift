@@ -322,9 +322,11 @@ public final class ViDocPositionSource: NSObject, PositionSource, CBCentralManag
             scheduleRTCMDrain(after: max(0, rtcmSchedule.nextAllowed - now))
             return
         }
-        let writingCommand = !outbound.commands.isEmpty
-        guard let chunk = outbound.nextWrite(maximumChunkBytes: size) else { return }
-        if isR10, !R10WritePolicy.permits(chunk) { return }
+        let writingCommand = !isR10 && !outbound.commands.isEmpty
+        let chunk = isR10
+            ? outbound.nextR10Write(maximumChunkBytes: size)
+            : outbound.nextWrite(maximumChunkBytes: size)
+        guard let chunk else { return }
         awaitingWrite = type == .withResponse
         if writingCommand { laserWatch.noteWritten(chunk) }
         peripheral.writeValue(chunk, for: writeChar, type: type)

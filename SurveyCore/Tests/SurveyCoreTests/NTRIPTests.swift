@@ -243,4 +243,31 @@ final class NTRIPTests: XCTestCase {
         XCTAssertNotEqual(start, nmea)
         XCTAssertEqual(outbound.nextWrite(maximumChunkBytes: 180), frame)
     }
+
+    func testR10SplitsLongCorrectionAndNeverWritesCommands() {
+        var frame = Data([0xD3, 0x01, 0xEE])
+        frame.append(Data(repeating: 0x5A, count: 494))
+        frame.append(contentsOf: [0x01, 0x02, 0x03])
+        XCTAssertEqual(frame.count, 500)
+
+        var outbound = ViDocOutbound()
+        outbound.enqueueCommand(ViDocLink.startCommand)
+        outbound.enqueueCommand(ViDocLink.nmeaCommand)
+        outbound.corrections.append(frame)
+
+        var rebuilt = Data()
+        var chunks: [Data] = []
+        while let chunk = outbound.nextR10Write(maximumChunkBytes: 180) {
+            XCTAssertLessThanOrEqual(chunk.count, 180)
+            XCTAssertNotEqual(chunk, ViDocLink.startCommand)
+            XCTAssertNotEqual(chunk, ViDocLink.nmeaCommand)
+            chunks.append(chunk)
+            rebuilt.append(chunk)
+        }
+        XCTAssertEqual(chunks.count, 3)
+        XCTAssertEqual(chunks[0].first, 0xD3)
+        XCTAssertNotEqual(chunks[1].first, 0xD3)
+        XCTAssertEqual(rebuilt, frame)
+        XCTAssertTrue(outbound.commands.isEmpty)
+    }
 }

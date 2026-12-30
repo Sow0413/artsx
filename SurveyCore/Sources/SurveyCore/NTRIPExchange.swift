@@ -399,6 +399,12 @@ public struct ViDocOutbound: Sendable {
         if !commands.isEmpty { return commands.removeFirst() }
         return corrections.nextChunk(maximumBytes: maximumChunkBytes)
     }
+
+    /// R10 へは命令を書かない。補正の続きのチャンクは、先頭が 0xD3 でなくてもそのまま出す。
+    public mutating func nextR10Write(maximumChunkBytes: Int) -> Data? {
+        clearCommands()
+        return corrections.nextChunk(maximumBytes: maximumChunkBytes)
+    }
 }
 
 /// 連続書きを避け、次のチャンクを出してよいかを時刻と送信口の空きで決める。
