@@ -254,7 +254,9 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
         private func upsert(id: String, coordinate: (latitude: Double, longitude: Double), title: String, kind: TowerAnnotation.Kind, heading: Double = 0, symbolCode: String? = nil, done: Bool = false, colorIndex: Int? = nil) -> TowerAnnotation {
             let coord = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
             if let existing = marks[id] {
-                existing.coordinate = coord
+                if existing.coordinate.latitude != coord.latitude || existing.coordinate.longitude != coord.longitude {
+                    existing.coordinate = coord
+                }
                 existing.title = title
                 existing.heading = heading
                 existing.symbolCode = symbolCode
@@ -319,15 +321,10 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             }
             view.collisionMode = (mark.kind == .rover || mark.kind == .edge) ? .none : .rectangle
             mark.boundView = view
-            (mapView as? TowerMapView)?.publishVisibleMarks()
             return view
         }
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
-            (mapView as? TowerMapView)?.publishVisibleMarks()
-        }
-
-        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             (mapView as? TowerMapView)?.publishVisibleMarks()
         }
 
@@ -369,7 +366,7 @@ final class TowerMapView: MKMapView {
 
     /// 読み上げの問い合わせ中は地図を触らない。印の一覧は表示が変わったときにだけ作り直す。
     func publishVisibleMarks() {
-        exposedMarks = annotations.compactMap { annotation in
+        let next = annotations.compactMap { annotation -> UIView? in
             guard let mark = annotation as? TowerAnnotation,
                   mark.kind != .edge,
                   let view = view(for: annotation),
@@ -378,6 +375,10 @@ final class TowerMapView: MKMapView {
                   view.isAccessibilityElement else { return nil }
             return view
         }
+        let nextIDs = next.map { $0.accessibilityIdentifier ?? "" }
+        let currentIDs = exposedMarks.map { $0.accessibilityIdentifier ?? "" }
+        if nextIDs == currentIDs { return }
+        exposedMarks = next
     }
 }
 

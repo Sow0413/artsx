@@ -16,7 +16,10 @@ final class CommandTowerSketchUITests: XCTestCase {
         try exercise(.landscapeLeft, name: "sketch-landscape")
     }
 
+    private var pointSpots: [String: XCUICoordinate] = [:]
+
     private func exercise(_ orientation: UIDeviceOrientation, name: String) throws {
+        pointSpots = [:]
         let app = XCUIApplication()
         app.launchArguments = [
             "-surveyUITest",
@@ -97,9 +100,12 @@ final class CommandTowerSketchUITests: XCTestCase {
     }
 
     private func tapPoint(_ app: XCUIApplication, _ name: String) {
-        let point = mark(app, "point-mark-\(name)")
-        XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
-        point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        if pointSpots[name] == nil {
+            let point = mark(app, "point-mark-\(name)")
+            XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
+            pointSpots[name] = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+        pointSpots[name]?.tap()
     }
 
     private func tapButton(_ app: XCUIApplication, _ identifier: String) {

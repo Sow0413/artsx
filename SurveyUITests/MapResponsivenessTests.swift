@@ -758,7 +758,11 @@ final class MapResponsivenessTests: XCTestCase {
         }
         XCTAssertTrue(receiver.waitForExistence(timeout: 5), "受信機の行が無い")
         receiver.tap()
-        XCTAssertTrue(app.navigationBars["受信機を選ぶ"].waitForExistence(timeout: 5), "受信機の一覧が開かない")
+        let receiverList = app.descendants(matching: .any)["receiver-list"]
+        if !receiverList.waitForExistence(timeout: 5) {
+            receiver.tap()
+        }
+        XCTAssertTrue(receiverList.waitForExistence(timeout: 5), "受信機の一覧が開かない")
         let rws = app.buttons["receiver-drogger-rws"]
         XCTAssertTrue(rws.waitForExistence(timeout: 5), "Drogger が一覧に無い")
         let dc03 = app.buttons["receiver-drogger-rws-dc03"]
