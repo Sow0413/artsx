@@ -348,25 +348,34 @@ final class TowerMapView: MKMapView {
 
     override var accessibilityElements: [Any]? {
         get {
-            hideTileAccessibility()
-            return markViews()
+            // 問い合わせの途中で view(for:) を呼ぶと、地図の更新と重なって読み上げの取得が止まる。
+            visibleMarks(in: self)
         }
         set {}
     }
 
-    private func markViews() -> [UIView] {
-        annotations.compactMap { annotation in
-            guard let view = view(for: annotation),
-                  !view.isHidden,
-                  view.alpha > 0.01,
-                  view.isAccessibilityElement else { return nil }
-            return view
+    private func visibleMarks(in root: UIView) -> [UIView] {
+        var marks: [UIView] = []
+        for subview in root.subviews {
+            if let mark = subview as? TowerAnnotationView {
+                if !mark.isHidden, mark.alpha > 0.01, mark.isAccessibilityElement {
+                    marks.append(mark)
+                }
+                continue
+            }
+            marks.append(contentsOf: visibleMarks(in: subview))
         }
+        return marks
     }
 
     private func hideTileAccessibility() {
-        for subview in subviews where !(subview is TowerAnnotationView) {
+        hideTiles(in: self)
+    }
+
+    private func hideTiles(in root: UIView) {
+        for subview in root.subviews where !(subview is TowerAnnotationView) {
             subview.accessibilityElementsHidden = true
+            hideTiles(in: subview)
         }
     }
 }
@@ -457,6 +466,9 @@ final class TowerAnnotationView: MKAnnotationView {
         addSubview(glyph)
         addSubview(arrow)
         addSubview(label)
+        glyph.isAccessibilityElement = false
+        arrow.isAccessibilityElement = false
+        label.isAccessibilityElement = false
     }
 
     required init?(coder: NSCoder) { nil }

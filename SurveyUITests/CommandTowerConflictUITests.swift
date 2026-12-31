@@ -42,7 +42,7 @@ final class CommandTowerConflictUITests: XCTestCase {
     }
 
     private func shot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIApplication().screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

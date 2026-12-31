@@ -108,13 +108,9 @@ final class CommandTowerSketchUITests: XCTestCase {
         button.tap()
     }
 
-    /// 地図の印は other。見つからないときだけ button を見る。
+    /// 地図の印は other。先に exists を呼ぶと、遅い読み上げの取得で試験が止まる。
     private func mark(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        let other = app.otherElements[identifier]
-        if other.exists { return other }
-        let button = app.buttons[identifier]
-        if button.exists { return button }
-        return other
+        app.otherElements[identifier]
     }
 
     private func setOrientation(_ orientation: UIDeviceOrientation, app: XCUIApplication) {
@@ -132,7 +128,7 @@ final class CommandTowerSketchUITests: XCTestCase {
     }
 
     private func shot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIApplication().screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
