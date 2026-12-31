@@ -2,6 +2,7 @@ import UIKit
 import XCTest
 
 /// 司令塔の作図。縦と横で、線・面積・記号を操作して撮る。
+/// 地図の印が多いので、画面全体の木ではなく識別子と要素の種類で探す。
 final class CommandTowerSketchUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -25,78 +26,98 @@ final class CommandTowerSketchUITests: XCTestCase {
             "-AppleLocale", "ja_JP",
         ]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["advance-ready"].waitForExistence(timeout: 25), "デモが開かない")
+        XCTAssertTrue(identified(app, "advance-ready", timeout: 25).exists, "デモが開かない")
         setOrientation(orientation, app: app)
-        XCTAssertTrue(app.descendants(matching: .any)["map-fit-all"].waitForExistence(timeout: 8))
-        app.descendants(matching: .any)["map-fit-all"].tap()
+        let fit = identified(app, "map-fit-all", timeout: 8)
+        XCTAssertTrue(fit.exists)
+        fit.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(4))
 
-        let pad = app.descendants(matching: .any)["tower-sketch-pad"]
-        XCTAssertTrue(pad.waitForExistence(timeout: 8), "作図の操作が無い")
-        let expand = app.descendants(matching: .any)["tower-sketch-expand"]
-        XCTAssertTrue(expand.waitForExistence(timeout: 5), "作図の折りたたみが無い")
+        let pad = identified(app, "tower-sketch-pad", timeout: 8)
+        XCTAssertTrue(pad.exists, "作図の操作が無い")
+        let expand = identified(app, "tower-sketch-expand", timeout: 5)
+        XCTAssertTrue(expand.exists, "作図の折りたたみが無い")
         expand.tap()
-        let detail = app.descendants(matching: .any)["advance-detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 8), "右の欄が無い")
+        let detail = identified(app, "advance-detail", timeout: 8)
+        XCTAssertTrue(detail.exists, "右の欄が無い")
         XCTAssertTrue(pad.frame.intersects(detail.frame), "作図の操作が右の操作欄に無い")
         let window = app.windows.firstMatch
         XCTAssertGreaterThan(pad.frame.midX, window.frame.midX, "作図の操作が右に無い")
-        let bar = app.descendants(matching: .any)["tower-main-bar"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 5), "中央下の主要ボタンが無い")
+        let bar = identified(app, "tower-main-bar", timeout: 5)
+        XCTAssertTrue(bar.exists, "中央下の主要ボタンが無い")
         XCTAssertLessThan(pad.frame.maxY, bar.frame.minY + 8, "作図の操作が中央下の列に入っている")
         XCTAssertGreaterThan(bar.frame.midX, window.frame.width * 0.25, "主要ボタンが中央下に無い")
         XCTAssertLessThan(bar.frame.midX, window.frame.width * 0.75, "主要ボタンが中央下に無い")
 
         if orientation == .landscapeLeft {
-            let sidebar = app.descendants(matching: .any)["advance-sidebar"]
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 8), "横向きで左の列が無い")
-            XCTAssertTrue(app.descendants(matching: .any)["rover-mark-R01"].waitForExistence(timeout: 8), "横向きで子機の印が無い")
+            XCTAssertTrue(identified(app, "advance-sidebar", timeout: 8).exists, "横向きで左の列が無い")
+            XCTAssertTrue(identified(app, "rover-mark-R01", timeout: 8).exists, "横向きで子機の印が無い")
         }
 
         shot(name + "-open")
 
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-line"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["tower-sketch-line"].tap()
+        let line = identified(app, "tower-sketch-line", timeout: 5)
+        XCTAssertTrue(line.exists)
+        line.tap()
         tapPoint(app, "P1")
         tapPoint(app, "P2")
         tapPoint(app, "P5")
-        let draft = app.descendants(matching: .any)["tower-sketch-draft-count"]
-        XCTAssertTrue(draft.waitForExistence(timeout: 5), "作図中の点の数が無い")
+        let draft = identified(app, "tower-sketch-draft-count", timeout: 5)
+        XCTAssertTrue(draft.exists, "作図中の点の数が無い")
         XCTAssertTrue(draft.label.contains("3"), "3点が線に入っていない: \(draft.label)")
-        app.descendants(matching: .any)["tower-sketch-undo"].tap()
+        identified(app, "tower-sketch-undo", timeout: 5).tap()
         XCTAssertTrue(draft.label.contains("2"), "1つ戻したあと2点になっていない: \(draft.label)")
-        app.descendants(matching: .any)["tower-sketch-color-red"].tap()
-        app.descendants(matching: .any)["tower-sketch-style-dashed"].tap()
+        identified(app, "tower-sketch-color-red", timeout: 5).tap()
+        identified(app, "tower-sketch-style-dashed", timeout: 5).tap()
         shot(name + "-line")
-        app.descendants(matching: .any)["tower-sketch-complete"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-delete"].waitForExistence(timeout: 5), "引いた線が残っていない")
+        identified(app, "tower-sketch-complete", timeout: 5).tap()
+        XCTAssertTrue(identified(app, "tower-sketch-delete", timeout: 5).exists, "引いた線が残っていない")
 
-        app.descendants(matching: .any)["tower-sketch-area"].tap()
+        identified(app, "tower-sketch-area", timeout: 5).tap()
         tapPoint(app, "P1")
         tapPoint(app, "P2")
         tapPoint(app, "P5")
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-area-value"].waitForExistence(timeout: 5), "面積が出ない")
+        XCTAssertTrue(identified(app, "tower-sketch-area-value", timeout: 5).exists, "面積が出ない")
         shot(name + "-area")
-        app.descendants(matching: .any)["tower-sketch-complete"].tap()
+        identified(app, "tower-sketch-complete", timeout: 5).tap()
 
-        app.descendants(matching: .any)["tower-sketch-symbol"].tap()
+        identified(app, "tower-sketch-symbol", timeout: 5).tap()
         tapPoint(app, "P1")
-        XCTAssertTrue(app.descendants(matching: .any)["tower-sketch-symbol-triangle"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["tower-sketch-symbol-triangle"].tap()
+        let triangle = identified(app, "tower-sketch-symbol-triangle", timeout: 5)
+        XCTAssertTrue(triangle.exists)
+        triangle.tap()
         shot(name + "-symbol")
-        app.descendants(matching: .any)["tower-sketch-symbol-reset"].tap()
+        identified(app, "tower-sketch-symbol-reset", timeout: 5).tap()
 
         if orientation == .landscapeLeft {
-            XCTAssertTrue(app.descendants(matching: .any)["advance-sidebar"].exists, "作図のあと左の列が消えた")
-            XCTAssertTrue(app.descendants(matching: .any)["sidebar-rovers"].exists, "作図中も左の子機一覧が見える")
+            XCTAssertTrue(identified(app, "advance-sidebar", timeout: 2).exists, "作図のあと左の列が消えた")
+            XCTAssertTrue(identified(app, "sidebar-rovers", timeout: 2).exists, "作図中も左の子機一覧が見える")
         }
-        app.descendants(matching: .any)["tower-sketch-delete"].tap()
+        identified(app, "tower-sketch-delete", timeout: 5).tap()
     }
 
     private func tapPoint(_ app: XCUIApplication, _ name: String) {
-        let mark = app.descendants(matching: .any)["point-mark-\(name)"]
-        XCTAssertTrue(mark.waitForExistence(timeout: 8), "\(name) の印が無い")
+        let mark = identified(app, "point-mark-\(name)", timeout: 8)
+        XCTAssertTrue(mark.exists, "\(name) の印が無い")
         mark.tap()
+    }
+
+    /// 種類を絞って探す。`.any` は地図の印まで全部の木を読むので、iPad では問い合わせが止まる。
+    private func identified(_ app: XCUIApplication, _ identifier: String, timeout: TimeInterval) -> XCUIElement {
+        let candidates = [
+            app.buttons[identifier],
+            app.otherElements[identifier],
+            app.scrollViews[identifier],
+            app.staticTexts[identifier],
+        ]
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let hit = candidates.first(where: { $0.exists }) {
+                return hit
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return candidates[1]
     }
 
     private func setOrientation(_ orientation: UIDeviceOrientation, app: XCUIApplication) {

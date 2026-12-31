@@ -386,6 +386,18 @@ jobs:
         run: |
           set -uo pipefail
           status=0
+          keep_retry_shots() {
+            local label="$1"
+            local bundle="build/ipad-results-${label}-retry.xcresult"
+            local dest="build/ipad-screenshots/${label}"
+            mkdir -p "$dest"
+            if [ ! -d "$bundle" ]; then
+              return 0
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$dest" \
+              || xcrun xcresulttool export attachments --path "$bundle" --outputPath "$dest" \
+              || true
+          }
           reboot_sim() {
             local udid="$1"
             xcrun simctl shutdown "$udid" || true
@@ -404,53 +416,103 @@ jobs:
               || xcrun xcresulttool export attachments --path "$bundle" --outputPath "$dest" \
               || true
           }
-          run_one() {
-            local label="$1" udid="$2"
-            echo "::group::UI tests on ${label}"
-            reboot_sim "$udid"
-            rm -rf "$PWD/build/ipad-results-${label}.xcresult"
-            if xcodebuild \
+          suite_tests=(
+            SurveyUITests/HelpUITests
+            SurveyUITests/ZzBookIdentityUITests
+            SurveyUITests/CommandTowerLayoutTests
+            SurveyUITests/SnapshotShareUITests
+            SurveyUITests/CommandTowerLabelUITests
+            SurveyUITests/ZumenSendUITests
+            SurveyUITests/StakeoutCardUITests
+            SurveyUITests/ZumenAlignUITests
+            SurveyUITests/ReceiverListUITests
+            SurveyUITests/LoginApproveUITests
+            SurveyUITests/CommandTowerConnectUITests
+            SurveyUITests/CommandTowerDemoUITests
+            SurveyUITests/MapStatusRowUITests
+            SurveyUITests/CommandTowerConflictUITests
+            SurveyUITests/CommandTowerNewPointUITests
+            SurveyUITests/CommandTowerSketchUITests
+          )
+          run_xcodebuild() {
+            local udid="$1" bundle="$2" log="$3"
+            shift 3
+            local args=()
+            local test_id
+            for test_id in "$@"; do
+              args+=("-only-testing:${test_id}")
+            done
+            rm -rf "$bundle"
+            xcodebuild \
               -project Survey.xcodeproj \
               -scheme SurveyApp \
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
-              -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/HelpUITests \
-              -only-testing:SurveyUITests/ZzBookIdentityUITests \
-              -only-testing:SurveyUITests/CommandTowerLayoutTests \
-              -only-testing:SurveyUITests/SnapshotShareUITests \
-              -only-testing:SurveyUITests/CommandTowerLabelUITests \
-              -only-testing:SurveyUITests/ZumenSendUITests \
-              -only-testing:SurveyUITests/StakeoutCardUITests \
-              -only-testing:SurveyUITests/ZumenAlignUITests \
-              -only-testing:SurveyUITests/ReceiverListUITests \
-              -only-testing:SurveyUITests/LoginApproveUITests \
-              -only-testing:SurveyUITests/CommandTowerConnectUITests \
-              -only-testing:SurveyUITests/CommandTowerDemoUITests \
-              -only-testing:SurveyUITests/MapStatusRowUITests \
-              -only-testing:SurveyUITests/CommandTowerConflictUITests \
-              -only-testing:SurveyUITests/CommandTowerNewPointUITests \
-              -only-testing:SurveyUITests/CommandTowerSketchUITests \
+              -resultBundlePath "$bundle" \
+              "${args[@]}" \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building; then
+              test-without-building | tee "$log"
+            return "${PIPESTATUS[0]}"
+          }
+          failed_tests() {
+            python3 - "$1" <<'PY'
+          import re, sys
+          grab = False
+          found = []
+          for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+              text = line.strip()
+              if text == "Failing tests:":
+                  grab = True
+                  continue
+              if not grab:
+                  continue
+              if not text or text.startswith("**") or text.startswith("Test session"):
+                  if found:
+                      break
+                  continue
+              match = re.fullmatch(r"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\(\)", text)
+              if match:
+                  found.append(f"SurveyUITests/{match.group(1)}/{match.group(2)}")
+          print("\n".join(found))
+          PY
+          }
+          run_one() {
+            local label="$1" udid="$2"
+            echo "::group::UI tests on ${label}"
+            reboot_sim "$udid"
+            if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}.xcresult" "$PWD/build/ipad-uitest-${label}.log" "${suite_tests[@]}"; then
               echo "::endgroup::"
               return 0
             fi
             echo "::endgroup::"
             return 1
           }
-          # 画面の確認が済んだあとの撮影待ちで落ちることがある。同じ機体で一度だけやり直す。
+          # 落ちた試験だけを一度やり直す。全部をやり直すと制限時間に届く。
           run_with_retry() {
             local label="$1" udid="$2"
             if run_one "$label" "$udid"; then
               return 0
             fi
             keep_shots "$label"
-            echo "Retrying UI tests on ${label}"
-            run_one "$label" "$udid"
+            local failed=()
+            local line
+            while IFS= read -r line; do
+              [ -n "$line" ] && failed+=("$line")
+            done < <(failed_tests "$PWD/build/ipad-uitest-${label}.log")
+            if [ "${#failed[@]}" -eq 0 ]; then
+              echo "No failed test names in ${label} log"
+              return 1
+            fi
+            echo "Retrying failed UI tests on ${label}: ${failed[*]}"
+            reboot_sim "$udid"
+            if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$PWD/build/ipad-uitest-${label}-retry.log" "${failed[@]}"; then
+              keep_retry_shots "$label"
+              return 0
+            fi
+            return 1
           }
           run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
           run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1

@@ -27,6 +27,12 @@ public struct AdvanceRootView: View {
         GeometryReader { geo in
             let plan = SplitColumnPlan.make(width: Double(geo.size.width), height: Double(geo.size.height))
             let landscape = geo.size.width > geo.size.height
+            // 11インチ横置きは高さが足りず、採否の中身だけで画面の 72% を超える。
+            // 板は中身で止め、入りきらない分だけ送る。地図と中央下のボタンは残す。
+            let panelCap = min(
+                geo.size.height - 66 - CGFloat(plan.bottomBarHeight),
+                geo.size.height * 0.70
+            )
             ZStack(alignment: .topLeading) {
                 canvas(vm.store)
                     .environment(\.commandPlotInsets, CommandPlotInsets(
@@ -37,20 +43,20 @@ public struct AdvanceRootView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 HStack(alignment: .top, spacing: 0) {
                     if plan.showsSidebar {
-                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: geo.size.height - 66 - CGFloat(plan.bottomBarHeight), style: .sidebar) {
+                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: panelCap, style: .sidebar) {
                             SidebarView(store: vm.store)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("advance-sidebar")
                     } else if showsViewing {
-                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: geo.size.height - 66 - CGFloat(plan.bottomBarHeight), style: .sidebar) {
+                        floatingPanel(width: CGFloat(plan.sidebarIdeal), maxHeight: panelCap, style: .sidebar) {
                             SidebarView(store: vm.store)
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("advance-sidebar")
                     }
                     Spacer(minLength: 0)
-                    floatingPanel(width: CGFloat(plan.detailIdeal), maxHeight: geo.size.height - 66 - CGFloat(plan.bottomBarHeight), style: .detail) {
+                    floatingPanel(width: CGFloat(plan.detailIdeal), maxHeight: panelCap, style: .detail) {
                         OperationsPanel(store: vm.store)
                     }
                     .accessibilityElement(children: .contain)

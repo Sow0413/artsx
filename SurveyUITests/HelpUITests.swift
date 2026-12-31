@@ -38,6 +38,9 @@ final class HelpUITests: XCTestCase {
         openHome()
         let help = app.buttons["open-help"]
         XCTAssertTrue(help.waitForExistence(timeout: 8), "使い方がホームに無い")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(help.isHittable, "現場を選ぶ前でも使い方に届かない")
+        }
         scrollUntilShown(help)
         XCTAssertTrue(help.isHittable, "使い方が押せない")
         shotShown("help-home", help)
