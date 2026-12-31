@@ -99,45 +99,30 @@ struct HelpSheet: View {
 }
 
 struct HelpHomePage: View {
-    var onLeave: () -> Void
-    @State private var path: [String] = []
     @State private var book: HelpBook?
     @State private var loadError = false
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if let book {
-                    HelpListPage(book: book)
-                } else if loadError {
-                    Text("使い方を読めませんでした。")
-                        .font(SurveyType(20, .heavy))
-                        .padding(20)
-                } else {
-                    ProgressView()
-                }
-            }
-            .background(SurveyColor.background)
-            .foregroundStyle(SurveyColor.text)
-            .navigationTitle("使い方")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button(action: onLeave) {
-                        Label("戻る", systemImage: "chevron.left")
-                            .font(SurveyType(18, .heavy))
-                            .frame(minWidth: 56, minHeight: 56)
-                    }
-                    .accessibilityIdentifier("data-back")
-                }
-            }
-            .navigationDestination(for: String.self) { id in
-                if let topic = book?.topic(id: id) {
-                    HelpTopicPage(topic: topic)
-                }
+        Group {
+            if let book {
+                HelpListPage(book: book)
+            } else if loadError {
+                Text("使い方を読めませんでした。")
+                    .font(SurveyType(20, .heavy))
+                    .padding(20)
+            } else {
+                ProgressView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SurveyColor.background)
+        .foregroundStyle(SurveyColor.text)
         .accessibilityIdentifier("screen-help")
+        .navigationDestination(for: String.self) { id in
+            if let topic = book?.topic(id: id) {
+                HelpTopicPage(topic: topic)
+            }
+        }
         .onAppear {
             do {
                 book = try HelpCatalog.bundled()

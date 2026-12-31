@@ -242,12 +242,26 @@ struct BasicDesk: View {
     }
 
     private var helpPage: some View {
-        HelpHomePage {
-            if !path.isEmpty { path.removeLast() }
-        }
-        .background(SurveyColor.background)
-        .foregroundStyle(SurveyColor.text)
-        .toolbar(.hidden, for: .navigationBar)
+        HelpHomePage()
+            .background(SurveyColor.background)
+            .foregroundStyle(SurveyColor.text)
+            .navigationTitle("使い方")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(SurveyColor.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        if !path.isEmpty { path.removeLast() }
+                    } label: {
+                        Label("戻る", systemImage: "chevron.left")
+                            .font(SurveyType(18, .heavy))
+                            .frame(minWidth: 56, minHeight: 56)
+                    }
+                    .accessibilityIdentifier("data-back")
+                }
+            }
     }
 
     private var sitePage: some View {

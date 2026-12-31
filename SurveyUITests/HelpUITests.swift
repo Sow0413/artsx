@@ -23,6 +23,15 @@ final class HelpUITests: XCTestCase {
         setOrientation(.portrait)
     }
 
+    override func tearDownWithError() throws {
+        // 作った現場が残ると、次の画面試験が「先にここ」を見失う。
+        app.terminate()
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestDeselectSite"]
+        app.launch()
+        allowSystemPrompts()
+        app.terminate()
+    }
+
     func testHomeHelpListAndTopic() {
         openHome()
         let help = app.buttons["open-help"]
