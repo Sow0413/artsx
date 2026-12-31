@@ -17,7 +17,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect, onMapTap: onMapTap) }
 
     func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView(frame: .zero)
+        let map = TowerMapView(frame: .zero)
         map.delegate = context.coordinator
         map.pointOfInterestFilter = .excludingAll
         map.isPitchEnabled = false
@@ -329,6 +329,44 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 onSelect(mark.markID)
             }
             mapView.deselectAnnotation(mark, animated: false)
+        }
+    }
+}
+
+/// タイルの下位ビューは読み上げの木に出さない。点・子機・基準点の印だけを残す。
+/// 木が大きいと、iPad の画面試験が問い合わせの途中で止まる。
+final class TowerMapView: MKMapView {
+    override var accessibilityIdentifier: String? {
+        get { "command-tower-map" }
+        set {}
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        hideTileAccessibility()
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            hideTileAccessibility()
+            return markViews()
+        }
+        set {}
+    }
+
+    private func markViews() -> [UIView] {
+        annotations.compactMap { annotation in
+            guard let view = view(for: annotation),
+                  !view.isHidden,
+                  view.alpha > 0.01,
+                  view.isAccessibilityElement else { return nil }
+            return view
+        }
+    }
+
+    private func hideTileAccessibility() {
+        for subview in subviews where !(subview is TowerAnnotationView) {
+            subview.accessibilityElementsHidden = true
         }
     }
 }

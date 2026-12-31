@@ -454,28 +454,39 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building | tee "$log"
+              test-without-building 2>&1 | tee "$log"
             return "${PIPESTATUS[0]}"
           }
           failed_tests() {
             python3 - "$1" <<'PY'
           import re, sys
-          grab = False
           found = []
+          seen = set()
+          case_fail = re.compile(r"Test Case '-\[SurveyUITests\.([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\]' failed")
+          summary = re.compile(r"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\(\)")
+          grab = False
+          def add(name):
+              if name not in seen:
+                  seen.add(name)
+                  found.append(name)
           for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
               text = line.strip()
+              hit = case_fail.search(text)
+              if hit:
+                  add(f"SurveyUITests/{hit.group(1)}/{hit.group(2)}")
+                  continue
               if text == "Failing tests:":
                   grab = True
                   continue
               if not grab:
                   continue
               if not text or text.startswith("**") or text.startswith("Test session"):
-                  if found:
-                      break
+                  if any(item for item in found):
+                      grab = False
                   continue
-              match = re.fullmatch(r"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\(\)", text)
+              match = summary.fullmatch(text)
               if match:
-                  found.append(f"SurveyUITests/{match.group(1)}/{match.group(2)}")
+                  add(f"SurveyUITests/{match.group(1)}/{match.group(2)}")
           print("\n".join(found))
           PY
           }
