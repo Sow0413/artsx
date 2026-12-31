@@ -514,6 +514,16 @@ jobs:
               [ -n "$line" ] && failed+=("$line")
             done < <(failed_tests "$PWD/build/ipad-uitest-${label}.log")
             if [ "${#failed[@]}" -eq 0 ]; then
+              # 試験が1件も始まらない起動失敗だけ、同じ一覧をもう一度回す。
+              if grep -q "failed to initialize for UI testing" "$PWD/build/ipad-uitest-${label}.log"; then
+                echo "UI test runner did not start on ${label}; running the suite once more"
+                reboot_sim "$udid"
+                if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$PWD/build/ipad-uitest-${label}-retry.log" "${suite_tests[@]}"; then
+                  keep_retry_shots "$label"
+                  return 0
+                fi
+                return 1
+              fi
               echo "No failed test names in ${label} log"
               return 1
             fi

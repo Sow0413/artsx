@@ -38,7 +38,7 @@ final class CommandTowerConflictUITests: XCTestCase {
         let empty = app.staticTexts["conflict-empty"]
         XCTAssertTrue(empty.waitForExistence(timeout: 8), "解決した差異が残っている")
         shot("conflict-resolved")
-        XCTAssertTrue(app.otherElements["advance-sidebar"].exists, "差異の画面でも左の列が消えた")
+        XCTAssertTrue(app.scrollViews["advance-sidebar"].exists, "差異の画面でも左の列が消えた")
     }
 
     private func shot(_ name: String) {

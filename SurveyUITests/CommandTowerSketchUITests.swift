@@ -38,7 +38,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         let expand = app.buttons["tower-sketch-expand"]
         XCTAssertTrue(expand.waitForExistence(timeout: 5), "作図の折りたたみが無い")
         expand.tap()
-        let detail = app.otherElements["advance-detail"]
+        let detail = app.scrollViews["advance-detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 8), "右の欄が無い")
         XCTAssertTrue(pad.frame.intersects(detail.frame), "作図の操作が右の操作欄に無い")
         let window = app.windows.firstMatch
@@ -50,7 +50,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         XCTAssertLessThan(bar.frame.midX, window.frame.width * 0.75, "主要ボタンが中央下に無い")
 
         if orientation == .landscapeLeft {
-            XCTAssertTrue(app.otherElements["advance-sidebar"].waitForExistence(timeout: 8), "横向きで左の列が無い")
+            XCTAssertTrue(app.scrollViews["advance-sidebar"].waitForExistence(timeout: 8), "横向きで左の列が無い")
             XCTAssertTrue(mark(app, "rover-mark-R01").waitForExistence(timeout: 8), "横向きで子機の印が無い")
         }
 
@@ -90,7 +90,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         tapButton(app, "tower-sketch-symbol-reset")
 
         if orientation == .landscapeLeft {
-            XCTAssertTrue(app.otherElements["advance-sidebar"].exists, "作図のあと左の列が消えた")
+            XCTAssertTrue(app.scrollViews["advance-sidebar"].exists, "作図のあと左の列が消えた")
             XCTAssertTrue(app.otherElements["sidebar-rovers"].exists, "作図中も左の子機一覧が見える")
         }
         tapButton(app, "tower-sketch-delete")
