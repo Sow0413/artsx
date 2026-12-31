@@ -43,7 +43,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         XCTAssertTrue(pad.frame.intersects(detail.frame), "作図の操作が右の操作欄に無い")
         let window = app.windows.firstMatch
         XCTAssertGreaterThan(pad.frame.midX, window.frame.midX, "作図の操作が右に無い")
-        let bar = app.otherElements["tower-main-bar"]
+        let bar = app.scrollViews["tower-main-bar"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5), "中央下の主要ボタンが無い")
         XCTAssertLessThan(pad.frame.maxY, bar.frame.minY + 8, "作図の操作が中央下の列に入っている")
         XCTAssertGreaterThan(bar.frame.midX, window.frame.width * 0.25, "主要ボタンが中央下に無い")
