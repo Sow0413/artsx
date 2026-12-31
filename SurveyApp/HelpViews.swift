@@ -99,13 +99,18 @@ struct HelpSheet: View {
 }
 
 struct HelpHomePage: View {
+    @Binding var topicID: String?
     @State private var book: HelpBook?
     @State private var loadError = false
 
     var body: some View {
         Group {
             if let book {
-                HelpListPage(book: book)
+                if let topicID, let topic = book.topic(id: topicID) {
+                    HelpTopicPage(topic: topic)
+                } else {
+                    HelpListPage(book: book, onSelect: { topicID = $0 })
+                }
             } else if loadError {
                 Text("使い方を読めませんでした。")
                     .font(SurveyType(20, .heavy))
@@ -117,12 +122,7 @@ struct HelpHomePage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SurveyColor.background)
         .foregroundStyle(SurveyColor.text)
-        .accessibilityIdentifier("screen-help")
-        .navigationDestination(for: String.self) { id in
-            if let topic = book?.topic(id: id) {
-                HelpTopicPage(topic: topic)
-            }
-        }
+        .accessibilityIdentifier(topicID == nil ? "screen-help" : "screen-help-topic")
         .onAppear {
             do {
                 book = try HelpCatalog.bundled()
@@ -135,6 +135,7 @@ struct HelpHomePage: View {
 
 struct HelpListPage: View {
     var book: HelpBook
+    var onSelect: ((String) -> Void)? = nil
 
     var body: some View {
         ScrollView {
@@ -144,33 +145,52 @@ struct HelpListPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("help-list-lead")
                 ForEach(book.topics) { topic in
-                    NavigationLink(value: topic.id) {
-                        HStack(alignment: .center, spacing: 12) {
-                            Text(topic.title)
-                                .font(SurveyType(22, .heavy))
-                                .foregroundStyle(SurveyColor.text)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(SurveyColor.muted)
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("help-topic-\(topic.id)")
+                    topicRow(topic)
                 }
             }
             .padding(20)
             .padding(.bottom, 40)
         }
         .accessibilityIdentifier("screen-help-list")
+    }
+
+    @ViewBuilder
+    private func topicRow(_ topic: HelpTopic) -> some View {
+        if let onSelect {
+            Button {
+                onSelect(topic.id)
+            } label: {
+                topicLabel(topic)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("help-topic-\(topic.id)")
+        } else {
+            NavigationLink(value: topic.id) {
+                topicLabel(topic)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("help-topic-\(topic.id)")
+        }
+    }
+
+    private func topicLabel(_ topic: HelpTopic) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(topic.title)
+                .font(SurveyType(22, .heavy))
+                .foregroundStyle(SurveyColor.text)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(SurveyColor.muted)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(SurveyColor.line, lineWidth: SurveyColor.stroke)
+        )
     }
 }
 

@@ -23,6 +23,7 @@ struct BasicDesk: View {
     @State private var presentingFile = false
     @State private var file: BasicFile = .importBook
     @State private var path: [BasicPage] = []
+    @State private var helpTopicID: String?
     @State private var confirmImport = false
     @State private var confirmRestore = false
     @StateObject private var zumenSend = ZumenSendSession()
@@ -242,10 +243,10 @@ struct BasicDesk: View {
     }
 
     private var helpPage: some View {
-        HelpHomePage()
+        HelpHomePage(topicID: $helpTopicID)
             .background(SurveyColor.background)
             .foregroundStyle(SurveyColor.text)
-            .navigationTitle("使い方")
+            .navigationTitle(helpTopicID == nil ? "使い方" : "説明")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(SurveyColor.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -253,7 +254,11 @@ struct BasicDesk: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
-                        if !path.isEmpty { path.removeLast() }
+                        if helpTopicID != nil {
+                            helpTopicID = nil
+                        } else if !path.isEmpty {
+                            path.removeLast()
+                        }
                     } label: {
                         Label("戻る", systemImage: "chevron.left")
                             .font(SurveyType(18, .heavy))
@@ -262,6 +267,7 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("data-back")
                 }
             }
+            .onDisappear { helpTopicID = nil }
     }
 
     private var sitePage: some View {

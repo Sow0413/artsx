@@ -11,6 +11,7 @@ final class ZzBookIdentityUITests: XCTestCase {
         app.launchArguments = [
             "-surveyUITest",
             "-skipStatureAsk",
+            "-uitestResetStore",
             "-uitestScene", "duplicate-book",
             "-uitestLatitude", "35.1156",
             "-uitestLongitude", "136.9021",
@@ -39,7 +40,7 @@ final class ZzBookIdentityUITests: XCTestCase {
         setOrientation(.portrait)
         app.terminate()
         // 画面の現場選びは「選ぶ」でも外れない。試験用の起動で現場を外し、次の試験が未選択から始まるようにする。
-        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestDeselectSite"]
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestResetStore", "-uitestDeselectSite"]
         app.launch()
         allowSystemPrompts()
         assertSiteCleared("現場の解除が保存されない")

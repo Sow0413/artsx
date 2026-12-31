@@ -2073,6 +2073,9 @@ final class FieldModel: ObservableObject {
     func start() {
         loadUITestDrawingIfRequested()
         loadVIPackIfRequested()
+        #if DEBUG
+        resetStoreIfUITestRequested()
+        #endif
         loadSceneIfRequested()
         #if DEBUG
         deselectSiteIfUITestRequested()
@@ -4873,6 +4876,21 @@ final class FieldModel: ObservableObject {
     }
 
     #if DEBUG
+    /// 画面試験だけ。前の試験が残した現場と座標簿を消し、次の試験を空から始める。
+    private func resetStoreIfUITestRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-uitestResetStore") else { return }
+        drawing.deselect()
+        let root = drawing.projectsRoot
+        if let items = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+        drawing.reload()
+        rememberSession()
+        basicRevision += 1
+    }
+
     /// 画面試験だけ。前の試験が選んだ現場を外し、次の試験を未選択から始める。
     private func deselectSiteIfUITestRequested() {
         guard ProcessInfo.processInfo.arguments.contains("-uitestDeselectSite") else { return }

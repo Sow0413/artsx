@@ -13,6 +13,8 @@ final class HelpUITests: XCTestCase {
         app.launchArguments = [
             "-surveyUITest",
             "-skipStatureAsk",
+            "-uitestResetStore",
+            "-uitestDeselectSite",
             "-uitestLatitude", "34.6",
             "-uitestLongitude", "135.8",
             "-AppleLanguages", "(ja)",
@@ -26,7 +28,7 @@ final class HelpUITests: XCTestCase {
     override func tearDownWithError() throws {
         // 作った現場が残ると、次の画面試験が「先にここ」を見失う。
         app.terminate()
-        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestDeselectSite"]
+        app.launchArguments = ["-surveyUITest", "-skipStatureAsk", "-uitestResetStore", "-uitestDeselectSite"]
         app.launch()
         allowSystemPrompts()
         app.terminate()
@@ -36,15 +38,17 @@ final class HelpUITests: XCTestCase {
         openHome()
         let help = app.buttons["open-help"]
         XCTAssertTrue(help.waitForExistence(timeout: 8), "使い方がホームに無い")
-        scrollUntilHittable(help)
+        scrollUntilShown(help)
         XCTAssertTrue(help.isHittable, "使い方が押せない")
-        shotBoth("help-home")
+        shotShown("help-home", help)
         help.tap()
         XCTAssertTrue(app.descendants(matching: .any)["screen-help"].waitForExistence(timeout: 8), "使い方の一覧が開かない")
         XCTAssertTrue(app.buttons["help-topic-start"].waitForExistence(timeout: 5), "項目一覧が無い")
         XCTAssertTrue(app.buttons["help-topic-stakeout"].waitForExistence(timeout: 5), "測設の項目が無い")
         shotBoth("help-list")
-        app.buttons["help-topic-stakeout"].tap()
+        let stakeoutTopic = app.buttons["help-topic-stakeout"]
+        scrollUntilShown(stakeoutTopic)
+        stakeoutTopic.tap()
         let title = app.staticTexts["help-topic-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5), "説明が開かない")
         XCTAssertTrue(title.label.contains("測設カード"), "説明の題が \(title.label)")
@@ -78,6 +82,7 @@ final class HelpUITests: XCTestCase {
         app.launchArguments = [
             "-surveyUITest",
             "-skipStatureAsk",
+            "-uitestResetStore",
             "-uitestScene", "duplicate-book",
             "-uitestLatitude", "35.1156",
             "-uitestLongitude", "136.9021",
@@ -104,7 +109,8 @@ final class HelpUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["zumen"].exists, "内部の符丁 zumen が画面に出ている")
         let drawingLine = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "図面")).firstMatch
         XCTAssertTrue(drawingLine.waitForExistence(timeout: 5), "図面の出典が出ない")
-        shotBoth("book-list")
+        scrollUntilShown(first)
+        shotShown("book-list", first)
     }
 
     private func openHome() {
@@ -147,11 +153,17 @@ final class HelpUITests: XCTestCase {
     }
 
     private func shotBoth(_ stem: String) {
+        shotShown(stem, nil)
+    }
+
+    private func shotShown(_ stem: String, _ element: XCUIElement?) {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         if pad {
             setOrientation(.portrait)
+            if let element { scrollUntilShown(element) }
             shot("\(stem)-ipad-portrait")
             setOrientation(.landscapeLeft)
+            if let element { scrollUntilShown(element) }
             shot("\(stem)-ipad-landscape")
             setOrientation(.portrait)
         } else {
@@ -162,6 +174,22 @@ final class HelpUITests: XCTestCase {
     private func scrollUntilHittable(_ element: XCUIElement) {
         var tries = 0
         while !element.isHittable && tries < 8 {
+            app.swipeUp()
+            tries += 1
+        }
+    }
+
+    /// タブバーの裏に隠れない位置まで送り、画面写真に項目が写るようにする。
+    private func scrollUntilShown(_ element: XCUIElement) {
+        let window = app.windows.firstMatch
+        var tries = 0
+        while tries < 8 {
+            if element.exists, element.isHittable {
+                let visibleBottom = window.frame.maxY - 96
+                if element.frame.minY > 88, element.frame.maxY < visibleBottom {
+                    return
+                }
+            }
             app.swipeUp()
             tries += 1
         }
