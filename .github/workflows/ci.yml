@@ -267,7 +267,7 @@ jobs:
     name: iPad UI (simulator)
     if: ${{ !inputs.asc_action }}
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
       - name: Use Xcode 26
@@ -386,11 +386,28 @@ jobs:
         run: |
           set -uo pipefail
           status=0
+          reboot_sim() {
+            local udid="$1"
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+          }
+          keep_shots() {
+            local label="$1"
+            local bundle="build/ipad-results-${label}.xcresult"
+            local dest="build/ipad-screenshots/${label}"
+            mkdir -p "$dest"
+            if [ ! -d "$bundle" ]; then
+              return 0
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$dest" \
+              || xcrun xcresulttool export attachments --path "$bundle" --outputPath "$dest" \
+              || true
+          }
           run_one() {
             local label="$1" udid="$2"
             echo "::group::UI tests on ${label}"
-            xcrun simctl boot "$udid" || true
-            xcrun simctl bootstatus "$udid" -b
+            reboot_sim "$udid"
             rm -rf "$PWD/build/ipad-results-${label}.xcresult"
             if xcodebuild \
               -project Survey.xcodeproj \
@@ -398,6 +415,8 @@ jobs:
               -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
               -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
+              -only-testing:SurveyUITests/HelpUITests \
+              -only-testing:SurveyUITests/ZzBookIdentityUITests \
               -only-testing:SurveyUITests/CommandTowerLayoutTests \
               -only-testing:SurveyUITests/SnapshotShareUITests \
               -only-testing:SurveyUITests/CommandTowerLabelUITests \
@@ -405,7 +424,6 @@ jobs:
               -only-testing:SurveyUITests/StakeoutCardUITests \
               -only-testing:SurveyUITests/ZumenAlignUITests \
               -only-testing:SurveyUITests/ReceiverListUITests \
-              -only-testing:SurveyUITests/HelpUITests \
               -only-testing:SurveyUITests/LoginApproveUITests \
               -only-testing:SurveyUITests/CommandTowerConnectUITests \
               -only-testing:SurveyUITests/CommandTowerDemoUITests \
@@ -413,7 +431,6 @@ jobs:
               -only-testing:SurveyUITests/CommandTowerConflictUITests \
               -only-testing:SurveyUITests/CommandTowerNewPointUITests \
               -only-testing:SurveyUITests/CommandTowerSketchUITests \
-              -only-testing:SurveyUITests/ZzBookIdentityUITests \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
@@ -431,6 +448,7 @@ jobs:
             if run_one "$label" "$udid"; then
               return 0
             fi
+            keep_shots "$label"
             echo "Retrying UI tests on ${label}"
             run_one "$label" "$udid"
           }
