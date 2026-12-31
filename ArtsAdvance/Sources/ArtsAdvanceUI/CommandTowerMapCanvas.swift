@@ -185,6 +185,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                 fit(map: map, annotations: Array(next.values), insets: insets)
             }
             syncSketches(map: map, store: store, crs: crs)
+            (map as? TowerMapView)?.publishVisibleMarks()
         }
 
         private func syncSketches(map: MKMapView, store: AdvanceStore, crs: String?) {
@@ -318,7 +319,16 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
             }
             view.collisionMode = (mark.kind == .rover || mark.kind == .edge) ? .none : .rectangle
             mark.boundView = view
+            (mapView as? TowerMapView)?.publishVisibleMarks()
             return view
+        }
+
+        func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+            (mapView as? TowerMapView)?.publishVisibleMarks()
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            (mapView as? TowerMapView)?.publishVisibleMarks()
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
@@ -336,6 +346,8 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
 /// タイルの下位ビューは読み上げの木に出さない。点・子機・基準点の印だけを残す。
 /// 木が大きいと、iPad の画面試験が問い合わせの途中で止まる。
 final class TowerMapView: MKMapView {
+    private var exposedMarks: [UIView] = []
+
     override var accessibilityIdentifier: String? {
         get { "command-tower-map" }
         set {}
@@ -343,39 +355,28 @@ final class TowerMapView: MKMapView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        hideTileAccessibility()
+        for subview in subviews where !(subview is TowerAnnotationView) {
+            if !subview.accessibilityElementsHidden {
+                subview.accessibilityElementsHidden = true
+            }
+        }
     }
 
     override var accessibilityElements: [Any]? {
-        get {
-            // 問い合わせの途中で view(for:) を呼ぶと、地図の更新と重なって読み上げの取得が止まる。
-            visibleMarks(in: self)
-        }
+        get { exposedMarks }
         set {}
     }
 
-    private func visibleMarks(in root: UIView) -> [UIView] {
-        var marks: [UIView] = []
-        for subview in root.subviews {
-            if let mark = subview as? TowerAnnotationView {
-                if !mark.isHidden, mark.alpha > 0.01, mark.isAccessibilityElement {
-                    marks.append(mark)
-                }
-                continue
-            }
-            marks.append(contentsOf: visibleMarks(in: subview))
-        }
-        return marks
-    }
-
-    private func hideTileAccessibility() {
-        hideTiles(in: self)
-    }
-
-    private func hideTiles(in root: UIView) {
-        for subview in root.subviews where !(subview is TowerAnnotationView) {
-            subview.accessibilityElementsHidden = true
-            hideTiles(in: subview)
+    /// 読み上げの問い合わせ中は地図を触らない。印の一覧は表示が変わったときにだけ作り直す。
+    func publishVisibleMarks() {
+        exposedMarks = annotations.compactMap { annotation in
+            guard let mark = annotation as? TowerAnnotation,
+                  mark.kind != .edge,
+                  let view = view(for: annotation),
+                  !view.isHidden,
+                  view.alpha > 0.01,
+                  view.isAccessibilityElement else { return nil }
+            return view
         }
     }
 }

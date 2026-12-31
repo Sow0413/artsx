@@ -99,7 +99,7 @@ final class CommandTowerSketchUITests: XCTestCase {
     private func tapPoint(_ app: XCUIApplication, _ name: String) {
         let point = mark(app, "point-mark-\(name)")
         XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
-        point.tap()
+        point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func tapButton(_ app: XCUIApplication, _ identifier: String) {
