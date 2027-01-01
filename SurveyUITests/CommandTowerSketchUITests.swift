@@ -107,7 +107,11 @@ final class CommandTowerSketchUITests: XCTestCase {
     private func rememberPoint(_ app: XCUIApplication, _ name: String) {
         let point = mark(app, "point-mark-\(name)")
         XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
-        pointSpots[name] = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // 印の座標で押すと、押すたびに印を探し直す。線を足したあとその問い合わせが止まる。
+        let window = app.windows.firstMatch
+        let frame = point.frame
+        let offset = CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)
+        pointSpots[name] = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(offset)
     }
 
     private func tapPoint(_ app: XCUIApplication, _ name: String) {
