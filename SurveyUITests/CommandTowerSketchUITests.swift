@@ -24,6 +24,7 @@ final class CommandTowerSketchUITests: XCTestCase {
         app.launchArguments = [
             "-surveyUITest",
             "-commandTowerDemo",
+            "-commandTowerDemoStill",
             "-skipStatureAsk",
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",

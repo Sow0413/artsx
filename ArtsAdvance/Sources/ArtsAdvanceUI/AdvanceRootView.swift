@@ -1,5 +1,6 @@
 // iPad 司令塔。横置きは左＝見る情報、中＝地図、右＝操作。中央下に主要ボタン。
 #if canImport(SwiftUI)
+import Foundation
 import SwiftUI
 import ArtsAdvance
 
@@ -84,7 +85,14 @@ public struct AdvanceRootView: View {
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
         .foregroundStyle(CommandTowerTheme.ink)
-        .onAppear { vm.start() }
+        .onAppear {
+            // 画面試験の作図と差異は、1秒ごとの更新を止めて読み上げを落ち着かせる。
+            if ProcessInfo.processInfo.arguments.contains("-commandTowerDemoStill") {
+                Task { await vm.store.tick() }
+            } else {
+                vm.start()
+            }
+        }
         .onDisappear { vm.stop() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(vm.store.board == nil ? "advance-loading" : "advance-ready")

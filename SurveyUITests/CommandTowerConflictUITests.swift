@@ -12,13 +12,14 @@ final class CommandTowerConflictUITests: XCTestCase {
         app.launchArguments = [
             "-surveyUITest",
             "-commandTowerDemo",
+            "-commandTowerDemoStill",
             "-skipStatureAsk",
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ]
         app.launch()
         XCTAssertTrue(app.otherElements["advance-ready"].waitForExistence(timeout: 25), "デモが開かない")
-        XCUIDevice.shared.orientation = .landscapeLeft
+        setLandscape(app)
         let open = app.buttons["conflict-open"]
         XCTAssertTrue(open.waitForExistence(timeout: 12), "差異の入口が無い")
         open.tap()
@@ -39,6 +40,19 @@ final class CommandTowerConflictUITests: XCTestCase {
         XCTAssertTrue(empty.waitForExistence(timeout: 8), "解決した差異が残っている")
         shot("conflict-resolved")
         XCTAssertTrue(app.scrollViews["advance-sidebar"].exists, "差異の画面でも左の列が消えた")
+    }
+
+    private func setLandscape(_ app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        for _ in 0..<3 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline {
+                if window.exists, window.frame.width > window.frame.height { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
+        XCTAssertGreaterThan(window.frame.width, window.frame.height, "横置きになっていない")
     }
 
     private func shot(_ name: String) {

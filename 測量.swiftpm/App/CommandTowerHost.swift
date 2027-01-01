@@ -143,6 +143,10 @@ struct CommandTowerHost: View {
             .padding(.leading, 72)
         }
         .task(id: demoEpoch) {
+            if ProcessInfo.processInfo.arguments.contains("-commandTowerDemoStill") {
+                session.ingest()
+                return
+            }
             while !Task.isCancelled {
                 session.ingest()
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
