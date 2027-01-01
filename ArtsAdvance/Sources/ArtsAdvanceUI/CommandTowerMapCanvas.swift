@@ -216,6 +216,7 @@ struct CommandTowerMapCanvas: UIViewRepresentable {
                     line.lineStyleCode = path.lineStyleCode
                     map.addOverlay(line, level: .aboveLabels)
                     sketchOverlays.append(line)
+                    (map as? TowerMapView)?.hideMapChrome()
                 }
                 let skip = path.edges.count > 8
                 for (offset, edge) in path.edges.enumerated() {
@@ -352,10 +353,26 @@ final class TowerMapView: MKMapView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        for subview in subviews where !(subview is TowerAnnotationView) {
-            if !subview.accessibilityElementsHidden {
-                subview.accessibilityElementsHidden = true
+        hideMapChrome()
+    }
+
+    /// 線を足すと地図の描画ビューが増える。印以外は読み上げの木から外す。
+    func hideMapChrome() {
+        hideChrome(in: self)
+    }
+
+    private func hideChrome(in view: UIView) {
+        for subview in view.subviews {
+            if let mark = subview as? TowerAnnotationView {
+                let edge = (mark.annotation as? TowerAnnotation)?.kind == .edge
+                if mark.accessibilityElementsHidden != edge {
+                    mark.accessibilityElementsHidden = edge
+                }
+                continue
             }
+            if subview.accessibilityElementsHidden { continue }
+            subview.accessibilityElementsHidden = true
+            hideChrome(in: subview)
         }
     }
 
@@ -377,6 +394,7 @@ final class TowerMapView: MKMapView {
         }
         let nextIDs = next.map { $0.accessibilityIdentifier ?? "" }
         let currentIDs = exposedMarks.map { $0.accessibilityIdentifier ?? "" }
+        hideMapChrome()
         if nextIDs == currentIDs { return }
         exposedMarks = next
     }
@@ -485,6 +503,7 @@ final class TowerAnnotationView: MKAnnotationView {
             isEnabled = false
             isUserInteractionEnabled = false
             isAccessibilityElement = false
+            accessibilityElementsHidden = true
             glyph.isHidden = true
             arrow.isHidden = true
             label.font = .systemFont(ofSize: 11, weight: .bold)
@@ -497,6 +516,7 @@ final class TowerAnnotationView: MKAnnotationView {
             centerOffset = CGPoint(x: 0, y: -16)
             return
         }
+        accessibilityElementsHidden = false
         label.font = .systemFont(ofSize: 12, weight: .semibold)
         let name = mark.kind == .point ? (mark.title?.split(separator: " ").last.map(String.init) ?? mark.title ?? "") : (mark.title ?? "")
         let status = mark.kind == .point ? (mark.done ? "●" : "◇") : ""

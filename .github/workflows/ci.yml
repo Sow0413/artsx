@@ -511,22 +511,29 @@ jobs:
             keep_shots "$label"
             local failed=()
             local line
+            local log="$PWD/build/ipad-uitest-${label}.log"
             while IFS= read -r line; do
               [ -n "$line" ] && failed+=("$line")
-            done < <(failed_tests "$PWD/build/ipad-uitest-${label}.log")
+            done < <(failed_tests "$log")
             if [ "${#failed[@]}" -eq 0 ]; then
               # 試験が1件も始まらない起動失敗だけ、同じ一覧をもう一度回す。
-              if grep -Eq "failed to initialize for UI testing|Unable to find a device matching" "$PWD/build/ipad-uitest-${label}.log"; then
+              if grep -Eq "failed to initialize for UI testing|Unable to find a device matching" "$log"; then
                 echo "UI tests did not start on ${label}; running the suite once more"
                 reboot_sim "$udid"
-                if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$PWD/build/ipad-uitest-${label}-retry.log" "${suite_tests[@]}"; then
+                log="$PWD/build/ipad-uitest-${label}-retry.log"
+                if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$log" "${suite_tests[@]}"; then
                   keep_retry_shots "$label"
                   return 0
                 fi
+                failed=()
+                while IFS= read -r line; do
+                  [ -n "$line" ] && failed+=("$line")
+                done < <(failed_tests "$log")
+              fi
+              if [ "${#failed[@]}" -eq 0 ]; then
+                echo "No failed test names in ${label} log"
                 return 1
               fi
-              echo "No failed test names in ${label} log"
-              return 1
             fi
             echo "Retrying failed UI tests on ${label}: ${failed[*]}"
             reboot_sim "$udid"

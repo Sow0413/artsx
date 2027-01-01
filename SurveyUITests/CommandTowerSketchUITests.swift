@@ -59,6 +59,10 @@ final class CommandTowerSketchUITests: XCTestCase {
         }
 
         shot(name + "-open")
+        // 作図を始める前に印の位置を控える。線を足したあとは読み上げの問い合わせが止まることがある。
+        for pointName in ["P1", "P2", "P5"] {
+            rememberPoint(app, pointName)
+        }
 
         let line = app.buttons["tower-sketch-line"]
         XCTAssertTrue(line.waitForExistence(timeout: 5), "線の道具が無い")
@@ -100,11 +104,15 @@ final class CommandTowerSketchUITests: XCTestCase {
         tapButton(app, "tower-sketch-delete")
     }
 
+    private func rememberPoint(_ app: XCUIApplication, _ name: String) {
+        let point = mark(app, "point-mark-\(name)")
+        XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
+        pointSpots[name] = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
     private func tapPoint(_ app: XCUIApplication, _ name: String) {
         if pointSpots[name] == nil {
-            let point = mark(app, "point-mark-\(name)")
-            XCTAssertTrue(point.waitForExistence(timeout: 8), "\(name) の印が無い")
-            pointSpots[name] = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            rememberPoint(app, name)
         }
         pointSpots[name]?.tap()
     }
