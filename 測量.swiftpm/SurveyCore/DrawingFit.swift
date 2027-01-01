@@ -467,11 +467,11 @@ public enum ZoneAdvisor {
         let lead = nearer.first
         let message: String
         if let lead, lead.distanceMeters <= farMeters {
-            message = "\(zone)系（\(axis.label)）で重ねると、\(referenceName)から \(format(distance)) 離れています。合いそうなのは \(lead.zone)系（\(lead.axis.label)）です。"
+            message = "\(WorldCrsRegistry.label(zone))（\(axis.label)）で重ねると、\(referenceName)から \(format(distance)) 離れています。合いそうなのは \(lead.zone)系（\(lead.axis.label)）です。"
         } else if let lead {
-            message = "\(zone)系で重ねると、\(referenceName)から \(format(distance)) 離れています。いちばん近くても \(lead.zone)系で \(format(lead.distanceMeters)) です。図面の数値が公共座標でない可能性があります。"
+            message = "\(WorldCrsRegistry.label(zone))で重ねると、\(referenceName)から \(format(distance)) 離れています。いちばん近くても \(lead.zone)系で \(format(lead.distanceMeters)) です。図面の数値が公共座標でない可能性があります。"
         } else {
-            message = "\(zone)系で重ねると、\(referenceName)から大きく離れています。"
+            message = "\(WorldCrsRegistry.label(zone))で重ねると、\(referenceName)から大きく離れています。"
         }
         let shown = nearer.isEmpty ? Array(ranked.prefix(3)) : Array(nearer)
         return ZoneWarning(message: message, distanceMeters: distance, candidates: shown)

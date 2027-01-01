@@ -122,6 +122,9 @@ final class NTRIPTests: XCTestCase {
         XCTAssertFalse(ViDocDiscovery.matches(localName: "", manufacturerData: Data([0x4C, 0x00])))
         XCTAssertEqual(Array(ViDocLink.nmeaStartCommand), [0x02, 0x6E, 0x6D, 0x65, 0x61, 0x03])
         XCTAssertEqual(NTRIPReply.missingMount.statusLine(mount: "docomo"), "マウントポイントがありません（404） docomo")
+        XCTAssertEqual(NTRIPExchange.correctionSourceLabel(host: "caster.example", mountpoint: "MOUNT1"), "caster.example MOUNT1")
+        XCTAssertEqual(NTRIPExchange.correctionSourceLabel(host: "d-gnss.jp", mountpoint: "RRSGD2024"), "d-gnss.jp RRSGD2024")
+        XCTAssertFalse(NTRIPExchange.correctionSourceLabel(host: "caster.example", mountpoint: "MOUNT1").contains("docomo"))
         XCTAssertEqual(NTRIPReply.missingMount.message, "マウントポイントがありません（404）")
         let rtcm = Data(repeating: 0xAB, count: 50)
         let chunks = ViDocLink.rtcmChunks(rtcm, maximumWriteLength: 20)
@@ -239,5 +242,32 @@ final class NTRIPTests: XCTestCase {
         XCTAssertEqual(nmea?.count, ViDocLink.nmeaCommand.count)
         XCTAssertNotEqual(start, nmea)
         XCTAssertEqual(outbound.nextWrite(maximumChunkBytes: 180), frame)
+    }
+
+    func testR10SplitsLongCorrectionAndNeverWritesCommands() {
+        var frame = Data([0xD3, 0x01, 0xEE])
+        frame.append(Data(repeating: 0x5A, count: 494))
+        frame.append(contentsOf: [0x01, 0x02, 0x03])
+        XCTAssertEqual(frame.count, 500)
+
+        var outbound = ViDocOutbound()
+        outbound.enqueueCommand(ViDocLink.startCommand)
+        outbound.enqueueCommand(ViDocLink.nmeaCommand)
+        outbound.corrections.append(frame)
+
+        var rebuilt = Data()
+        var chunks: [Data] = []
+        while let chunk = outbound.nextR10Write(maximumChunkBytes: 180) {
+            XCTAssertLessThanOrEqual(chunk.count, 180)
+            XCTAssertNotEqual(chunk, ViDocLink.startCommand)
+            XCTAssertNotEqual(chunk, ViDocLink.nmeaCommand)
+            chunks.append(chunk)
+            rebuilt.append(chunk)
+        }
+        XCTAssertEqual(chunks.count, 3)
+        XCTAssertEqual(chunks[0].first, 0xD3)
+        XCTAssertNotEqual(chunks[1].first, 0xD3)
+        XCTAssertEqual(rebuilt, frame)
+        XCTAssertTrue(outbound.commands.isEmpty)
     }
 }

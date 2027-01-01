@@ -2,6 +2,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import ArtsAdvance
+import SurveyCore
 
 public struct MarksPreviewCanvas: View {
     let store: AdvanceStore
@@ -10,6 +11,8 @@ public struct MarksPreviewCanvas: View {
     @Environment(\.commandPlotInsets) private var plotInsets
     @State private var mode = MapMode.map
     @State private var rtkNote = false
+    @State private var fitToken = 0
+    @State private var baseMap = BaseMapStyle.gsiPhoto
 
     public init(store: AdvanceStore) { self.store = store }
 
@@ -21,13 +24,10 @@ public struct MarksPreviewCanvas: View {
                 GeometryReader { geo in
                     let spots = Self.layout(store: store, in: geo.size, insets: plotInsets)
                     ZStack(alignment: .topLeading) {
-                        backdrop(geo.size)
-                        ForEach(spots) { spot in
-                            marker(spot).position(spot.point)
-                        }
+                        mapLayer(size: geo.size, spots: spots)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .overlay(alignment: .top) { hud }
+                    .overlay(alignment: .top) { hud(size: geo.size) }
                     .overlay(alignment: .bottomLeading) { legend }
                     .overlay(alignment: .bottomTrailing) { correctionToggle }
                     .overlay(alignment: .top) { rtkNoteView }
@@ -42,11 +42,52 @@ public struct MarksPreviewCanvas: View {
     private var ground: Color {
         switch mode {
         case .map:
-            return scheme == .dark
-                ? Color(red: 0.16, green: 0.20, blue: 0.17)
-                : Color(red: 0.80, green: 0.86, blue: 0.78)
+            return Color(red: 0.22, green: 0.32, blue: 0.24)
         case .drawing:
             return scheme == .dark ? Color(red: 0.12, green: 0.13, blue: 0.14) : Color(red: 0.96, green: 0.96, blue: 0.94)
+        }
+    }
+
+    @ViewBuilder private func mapLayer(size: CGSize, spots: [PlotSpot]) -> some View {
+        #if canImport(UIKit) && canImport(MapKit)
+        if mode == .map {
+            CommandTowerMapCanvas(store: store, plotInsets: plotInsets, fitToken: fitToken, baseMap: baseMap, onSelect: { id in
+                selectMark(id)
+            }, onMapTap: { lat, lon in
+                store.placeProvisionalPoint(latitude: lat, longitude: lon)
+            })
+            .frame(width: size.width, height: size.height)
+        } else {
+            backdrop(size)
+            ForEach(spots) { spot in
+                marker(spot).position(spot.point)
+            }
+        }
+        #else
+        backdrop(size)
+        ForEach(spots) { spot in
+            marker(spot).position(spot.point)
+        }
+        #endif
+    }
+
+    private func selectMark(_ id: String) {
+        if id.hasPrefix("point-mark-") {
+            let name = String(id.dropFirst("point-mark-".count))
+            if store.sketches.isDrawing {
+                store.sketches.addPoint(name)
+                return
+            }
+            if store.sketches.tool == .symbol {
+                store.sketches.chooseSymbolPoint(name)
+                return
+            }
+            store.selectPoint(name)
+        } else if id.hasPrefix("rover-mark-") {
+            store.selectRover(String(id.dropFirst("rover-mark-".count)))
+        } else if id.hasPrefix("control-mark-") {
+            let name = String(id.dropFirst("control-mark-".count))
+            store.selectControlPoint(store.controls.points.first { $0.name == name }?.id)
         }
     }
 
@@ -81,26 +122,48 @@ public struct MarksPreviewCanvas: View {
         .accessibilityHidden(true)
     }
 
-    private var hud: some View {
+    private func hud(size: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 GSIAttributionLabel()
                 Spacer(minLength: 8)
                 RTKEntryButton { rtkNote = true }
             }
-            HStack(spacing: 6) {
-                modeButton(.map)
-                modeButton(.drawing)
-                Text(statusText)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.78))
+            if size.width <= size.height {
+                Text(store.header.titleText)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: true)
-                    .padding(.horizontal, RTKControlMetrics.horizontalPadding)
-                    .padding(.vertical, RTKControlMetrics.verticalPadding)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .accessibilityIdentifier("map-status")
-                Spacer(minLength: 0)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(CommandTowerTheme.ink)
+                    .background(CommandTowerTheme.chip, in: Capsule())
+                    .accessibilityIdentifier("tower-site-name")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    modeButton(.map)
+                    modeButton(.drawing)
+                    if mode == .map {
+                        baseMapButton(.gsiPhoto, title: "航空写真", identifier: "map-base-photo")
+                        baseMapButton(.gsiStandard, title: "標準地図", identifier: "map-base-standard")
+                    }
+                    Button { fitToken += 1 } label: {
+                        Text("全体表示").rtkControlChrome()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("map-fit-all")
+                    .accessibilityLabel("全体表示")
+                    Text(statusText)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(CommandTowerTheme.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(.horizontal, RTKControlMetrics.horizontalPadding)
+                        .padding(.vertical, RTKControlMetrics.verticalPadding)
+                        .background(CommandTowerTheme.chip, in: Capsule())
+                        .accessibilityIdentifier("map-status")
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -124,13 +187,23 @@ public struct MarksPreviewCanvas: View {
         .accessibilityAddTraits(mode == next ? .isSelected : [])
     }
 
+    private func baseMapButton(_ next: BaseMapStyle, title: String, identifier: String) -> some View {
+        Button { baseMap = next } label: {
+            Text(title).rtkControlChrome(prominent: baseMap == next)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(baseMap == next ? .isSelected : [])
+    }
+
     @ViewBuilder private var rtkNoteView: some View {
         if rtkNote {
             Text("RTK 設定は本体の画面です（プレビュー）")
                 .font(.system(size: 11, weight: .medium))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+                .foregroundStyle(CommandTowerTheme.ink)
+                .background(CommandTowerTheme.chip, in: Capsule())
                 .padding(.top, 64)
                 .onTapGesture { rtkNote = false }
                 .accessibilityIdentifier("rtk-note")
@@ -140,18 +213,18 @@ public struct MarksPreviewCanvas: View {
     private var legend: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("● 済み   ◇ 残り   ▲ 基準点")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.65))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(CommandTowerTheme.ink)
             if let notice = store.projectionNotice {
                 Text(notice)
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(CommandTowerTheme.warn)
                     .accessibilityIdentifier("map-projection-notice")
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(CommandTowerTheme.chip, in: Capsule())
         .padding(8)
         .accessibilityIdentifier("map-legend")
     }
@@ -163,10 +236,10 @@ public struct MarksPreviewCanvas: View {
             } label: {
                 Text(store.controls.applyCorrectionToDisplay ? "補正を表示中" : "補正は未適用")
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.78))
+                    .foregroundStyle(CommandTowerTheme.ink)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(CommandTowerTheme.chip, in: Capsule())
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -186,15 +259,15 @@ public struct MarksPreviewCanvas: View {
                     Text(mark.roverNo)
                         .font(.system(size: 10, weight: .semibold))
                 }
-                Text(mark.mapCaption)
+                Text(mark.solutionText)
                     .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.8))
+                    .foregroundStyle(CommandTowerTheme.secondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(.ultraThinMaterial, in: Capsule())
-            .opacity(mark.isGray || mark.staleText != nil ? 0.55 : 0.92)
+            .background(CommandTowerTheme.chip, in: Capsule())
+            .opacity(mark.isGray || mark.staleText != nil ? 0.7 : 1)
             .overlay {
                 if mark.staleText != nil {
                     Capsule().stroke(Color.gray.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
@@ -204,19 +277,24 @@ public struct MarksPreviewCanvas: View {
             .accessibilityIdentifier("rover-mark-\(mark.roverNo)")
             .accessibilityLabel("\(mark.roverNo) \(mark.mapCaption)")
         case .plan(let name, let shape, let colorIndex):
-            HStack(spacing: 2) {
-                Text(shape.rawValue)
-                    .font(.system(size: 9))
-                    .foregroundStyle(RoverPalette.color(colorIndex))
-                Text(name)
-                    .font(.system(size: 10, weight: .medium))
+            Button {
+                selectMark("point-mark-\(name)")
+            } label: {
+                HStack(spacing: 2) {
+                    Text(shape.rawValue)
+                        .font(.system(size: 9))
+                        .foregroundStyle(RoverPalette.color(colorIndex))
+                    Text(name)
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundStyle(CommandTowerTheme.ink)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(CommandTowerTheme.chip, in: Capsule())
             }
-            .foregroundStyle(.primary.opacity(0.82))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(.ultraThinMaterial, in: Capsule())
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
             .accessibilityIdentifier("point-mark-\(name)")
+            .accessibilityLabel(name)
         case .control(let name):
             HStack(spacing: 2) {
                 Text("▲")
@@ -224,10 +302,10 @@ public struct MarksPreviewCanvas: View {
                 Text(name)
                     .font(.system(size: 10, weight: .medium))
             }
-            .foregroundStyle(.primary.opacity(0.88))
+            .foregroundStyle(CommandTowerTheme.ink)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(CommandTowerTheme.chip, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("control-mark-\(name)")
             .onTapGesture { store.selectControlPoint(store.controls.points.first { $0.name == name }?.id) }

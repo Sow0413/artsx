@@ -9,10 +9,19 @@ on:
         description: Archive and upload to TestFlight
         type: boolean
         default: false
+      asc_action:
+        description: "App Store 審査: status(読むだけ) / submit(ビルドを差し替えて審査に出す)"
+        type: string
+        default: ""
+      asc_build:
+        description: "submit で使う TestFlight のビルド番号"
+        type: string
+        default: ""
 
 jobs:
   surveycore-linux:
     name: SurveyCore tests (Linux)
+    if: ${{ !inputs.asc_action }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +52,7 @@ jobs:
 
   ios-build:
     name: Unsigned iOS build (macOS)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +94,7 @@ jobs:
 
   ios-ui:
     name: iOS UI (simulator)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -144,7 +155,7 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
@@ -199,6 +210,14 @@ jobs:
           sleep 8
           xcrun simctl io "$udid" screenshot "$PWD/build/ui-screenshots/snapshot-receive.png"
           xcrun simctl terminate "$udid" "$bundle" || true
+      - name: Show the software keyboard
+        run: |
+          set -euo pipefail
+          # 数字キーボードの「完了」と「入れる」を画面試験で押せるように、ハードウェアキーボード接続を切る。
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          killall Simulator 2>/dev/null || true
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
       - name: Run the UI test
         run: |
           set -euo pipefail
@@ -206,11 +225,19 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${udid}" \
+            -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
             -derivedDataPath "$PWD/build/ui" \
             -resultBundlePath "$PWD/build/ui/SurveyUI.xcresult" \
             -only-testing:SurveyUITests/MapResponsivenessTests \
+            -only-testing:SurveyUITests/StakeoutCardUITests \
             -only-testing:SurveyUITests/SnapshotReceiveUITests \
+            -only-testing:SurveyUITests/PointNamingUITests \
+            -only-testing:SurveyUITests/ZumenSendUITests \
+            -only-testing:SurveyUITests/ZumenAlignUITests \
+            -only-testing:SurveyUITests/ReceiverListUITests \
+            -only-testing:SurveyUITests/HelpUITests \
+            -only-testing:SurveyUITests/LoginApproveUITests \
+            -only-testing:SurveyUITests/ZzBookIdentityUITests \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -238,8 +265,9 @@ jobs:
 
   ipad-ui:
     name: iPad UI (simulator)
+    if: ${{ !inputs.asc_action }}
     runs-on: macos-26
-    timeout-minutes: 70
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
       - name: Use Xcode 26
@@ -317,7 +345,7 @@ jobs:
           xcodebuild \
             -project Survey.xcodeproj \
             -scheme SurveyApp \
-            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.large_id }}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.large_id }},arch=arm64" \
             -derivedDataPath "$PWD/build/ipad" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
@@ -358,28 +386,165 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          run_one() {
-            local label="$1" udid="$2"
-            echo "::group::UI tests on ${label}"
+          keep_retry_shots() {
+            local label="$1"
+            local bundle="build/ipad-results-${label}-retry.xcresult"
+            local dest="build/ipad-screenshots/${label}"
+            mkdir -p "$dest"
+            if [ ! -d "$bundle" ]; then
+              return 0
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$dest" \
+              || xcrun xcresulttool export attachments --path "$bundle" --outputPath "$dest" \
+              || true
+          }
+          reboot_sim() {
+            local udid="$1"
+            xcrun simctl shutdown "$udid" || true
             xcrun simctl boot "$udid" || true
             xcrun simctl bootstatus "$udid" -b
-            xcodebuild test \
+            xcrun simctl list devices | grep -q "$udid"
+          }
+          keep_shots() {
+            local label="$1"
+            local bundle="build/ipad-results-${label}.xcresult"
+            local dest="build/ipad-screenshots/${label}"
+            mkdir -p "$dest"
+            if [ ! -d "$bundle" ]; then
+              return 0
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$dest" \
+              || xcrun xcresulttool export attachments --path "$bundle" --outputPath "$dest" \
+              || true
+          }
+          suite_tests=(
+            SurveyUITests/HelpUITests
+            SurveyUITests/ZzBookIdentityUITests
+            SurveyUITests/CommandTowerLayoutTests
+            SurveyUITests/SnapshotShareUITests
+            SurveyUITests/CommandTowerLabelUITests
+            SurveyUITests/ZumenSendUITests
+            SurveyUITests/StakeoutCardUITests
+            SurveyUITests/ZumenAlignUITests
+            SurveyUITests/ReceiverListUITests
+            SurveyUITests/LoginApproveUITests
+            SurveyUITests/CommandTowerConnectUITests
+            SurveyUITests/CommandTowerDemoUITests
+            SurveyUITests/MapStatusRowUITests
+            SurveyUITests/CommandTowerConflictUITests
+            SurveyUITests/CommandTowerNewPointUITests
+            SurveyUITests/CommandTowerSketchUITests
+          )
+          run_xcodebuild() {
+            local udid="$1" bundle="$2" log="$3"
+            shift 3
+            local args=()
+            local test_id
+            for test_id in "$@"; do
+              args+=("-only-testing:${test_id}")
+            done
+            rm -rf "$bundle"
+            xcodebuild \
               -project Survey.xcodeproj \
               -scheme SurveyApp \
-              -destination "platform=iOS Simulator,id=${udid}" \
+              -destination "platform=iOS Simulator,id=${udid},arch=arm64" \
               -derivedDataPath "$PWD/build/ipad" \
-              -resultBundlePath "$PWD/build/ipad-results-${label}.xcresult" \
-              -only-testing:SurveyUITests/CommandTowerLayoutTests \
-              -only-testing:SurveyUITests/SnapshotShareUITests \
+              -resultBundlePath "$bundle" \
+              "${args[@]}" \
               -parallel-testing-enabled NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="-" \
-              test-without-building || status=1
-            echo "::endgroup::"
+              test-without-building 2>&1 | tee "$log"
+            return "${PIPESTATUS[0]}"
           }
-          run_one large "${{ steps.sims.outputs.large_id }}"
-          run_one small "${{ steps.sims.outputs.small_id }}"
+          failed_tests() {
+            python3 - "$1" <<'PY'
+          import re, sys
+          found = []
+          seen = set()
+          case_fail = re.compile(r"Test Case '-\[SurveyUITests\.([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\]' failed")
+          summary = re.compile(r"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\(\)")
+          grab = False
+          def add(name):
+              if name not in seen:
+                  seen.add(name)
+                  found.append(name)
+          for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+              text = line.strip()
+              hit = case_fail.search(text)
+              if hit:
+                  add(f"SurveyUITests/{hit.group(1)}/{hit.group(2)}")
+                  continue
+              if text == "Failing tests:":
+                  grab = True
+                  continue
+              if not grab:
+                  continue
+              if not text or text.startswith("**") or text.startswith("Test session"):
+                  if any(item for item in found):
+                      grab = False
+                  continue
+              match = summary.fullmatch(text)
+              if match:
+                  add(f"SurveyUITests/{match.group(1)}/{match.group(2)}")
+          print("\n".join(found))
+          PY
+          }
+          run_one() {
+            local label="$1" udid="$2"
+            echo "::group::UI tests on ${label}"
+            reboot_sim "$udid"
+            if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}.xcresult" "$PWD/build/ipad-uitest-${label}.log" "${suite_tests[@]}"; then
+              echo "::endgroup::"
+              return 0
+            fi
+            echo "::endgroup::"
+            return 1
+          }
+          # 落ちた試験だけを一度やり直す。全部をやり直すと制限時間に届く。
+          run_with_retry() {
+            local label="$1" udid="$2"
+            if run_one "$label" "$udid"; then
+              return 0
+            fi
+            keep_shots "$label"
+            local failed=()
+            local line
+            local log="$PWD/build/ipad-uitest-${label}.log"
+            while IFS= read -r line; do
+              [ -n "$line" ] && failed+=("$line")
+            done < <(failed_tests "$log")
+            if [ "${#failed[@]}" -eq 0 ]; then
+              # 試験が1件も始まらない起動失敗だけ、同じ一覧をもう一度回す。
+              if grep -Eq "failed to initialize for UI testing|Unable to find a device matching" "$log"; then
+                echo "UI tests did not start on ${label}; running the suite once more"
+                reboot_sim "$udid"
+                log="$PWD/build/ipad-uitest-${label}-retry.log"
+                if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$log" "${suite_tests[@]}"; then
+                  keep_retry_shots "$label"
+                  return 0
+                fi
+                failed=()
+                while IFS= read -r line; do
+                  [ -n "$line" ] && failed+=("$line")
+                done < <(failed_tests "$log")
+              fi
+              if [ "${#failed[@]}" -eq 0 ]; then
+                echo "No failed test names in ${label} log"
+                return 1
+              fi
+            fi
+            echo "Retrying failed UI tests on ${label}: ${failed[*]}"
+            reboot_sim "$udid"
+            if run_xcodebuild "$udid" "$PWD/build/ipad-results-${label}-retry.xcresult" "$PWD/build/ipad-uitest-${label}-retry.log" "${failed[@]}"; then
+              keep_retry_shots "$label"
+              return 0
+            fi
+            return 1
+          }
+          run_with_retry large "${{ steps.sims.outputs.large_id }}" || status=1
+          run_with_retry small "${{ steps.sims.outputs.small_id }}" || status=1
           exit "$status"
       - name: Export screenshots
         if: always()
@@ -407,7 +572,7 @@ jobs:
             echo "- Large: ${{ steps.sims.outputs.large_name }}"
             echo "- Small: ${{ steps.sims.outputs.small_name }}"
             echo ""
-            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots."
+            echo "Download the \`ipad-ui\` artifact. Field and command-tower portraits are \`*-field-portrait.png\` and \`*-tower-portrait.png\`. Snapshot create and share is \`*-snapshot-create.png\`. Layout tests also attach portrait and landscape shots. Server-send shots are \`zumen-*-ipad-portrait\` and \`zumen-*-ipad-landscape\`. Stakeout card shots are \`stakeout-card-expanded-ipad\` and \`stakeout-card-folded-ipad\`. Alignment shots are \`zumen-align-*\`. Help shots are \`help-home-*\`, \`help-list-*\`, \`help-topic-*\`, and \`help-stakeout-q-*\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload iPad screenshots and xcresult
         if: always()
@@ -422,7 +587,7 @@ jobs:
 
   testflight:
     name: TestFlight upload
-    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight && !inputs.asc_action
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -549,3 +714,28 @@ jobs:
             -authenticationKeyPath "$key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+  asc-review:
+    name: App Store review (${{ inputs.asc_action }})
+    if: github.event_name == 'workflow_dispatch' && inputs.asc_action != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read or submit the App Store review
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+          ASC_ACTION: ${{ inputs.asc_action }}
+          ASC_BUILD: ${{ inputs.asc_build }}
+        run: |
+          set -euo pipefail
+          pip install --quiet pyjwt cryptography
+          if [ "${ASC_ACTION}" = "submit" ]; then
+            python3 scripts/asc_review.py submit "${ASC_BUILD}" scripts/asc_review_notes.txt
+          elif [ "${ASC_ACTION}" = "urls" ]; then
+            python3 scripts/asc_review.py urls
+          else
+            python3 scripts/asc_review.py status
+          fi

@@ -26,7 +26,7 @@ final class ManualClock: AdvanceClock, @unchecked Sendable {
 /// 手元の偽サーバ（URLProtocol。外へは出ない）。試験ごとに handler を差し替える。
 final class StubServer: URLProtocol {
     typealias Handler = (_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any)
-    struct Hit { let method: String; let path: String; let body: [String: Any]? }
+    struct Hit { let method: String; let path: String; let query: String?; let body: [String: Any]? }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _handler: Handler = { _, _, _ in (404, ["error": "no_route"]) }
     nonisolated(unsafe) private static var _hits: [Hit] = []
@@ -46,7 +46,7 @@ final class StubServer: URLProtocol {
             s.close(); body = d
         }
         let j = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        Self.lock.lock(); Self._hits.append(Hit(method: method, path: path, body: j)); let h = Self._handler; Self.lock.unlock()
+        Self.lock.lock(); Self._hits.append(Hit(method: method, path: path, query: request.url?.query, body: j)); let h = Self._handler; Self.lock.unlock()
         let (code, out) = h(method, path, j)
         if code == -1 { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
         let data = (out as? Data) ?? (try! JSONSerialization.data(withJSONObject: out))   // Data はそのまま（パックのファイル）

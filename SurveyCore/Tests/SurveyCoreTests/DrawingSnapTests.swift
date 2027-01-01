@@ -214,16 +214,19 @@ final class DrawingSnapTests: XCTestCase {
         let document = denseDrawing()
         let tap = PlanarPoint(x: 0.05, y: 0.05)
         _ = DrawingSnap.nearest(in: document, to: tap, tolerance: 30)
+        // 共有ランナーは同じ処理でも数ミリ秒ぶれる。回数を増やした中央値で見て、
+        // CI だけ上限を 1.5 倍にする。手元の 16 ms はそのまま残し、倍近い退行は落とす。
+        let budget = SurveyBench.ciBudget(16)
         var samples: [Double] = []
-        for index in 0..<3 {
-            let milliseconds = SurveyBench.measure("密な図面のスナップ \(index)", budget: 16) {
+        for index in 0..<7 {
+            let milliseconds = SurveyBench.measure("密な図面のスナップ \(index)", budget: budget) {
                 _ = DrawingSnap.nearest(in: document, to: tap, tolerance: 30)
             }
             samples.append(milliseconds)
         }
         let median = samples.sorted()[samples.count / 2]
-        print(String(format: "DENSE SNAP median %.2fms samples %@", median, samples.map { String(format: "%.2f", $0) }.joined(separator: ",")))
-        XCTAssertLessThan(median, 16, "中央値 \(median)ms")
+        print(String(format: "DENSE SNAP median %.2fms budget %.2f samples %@", median, budget, samples.map { String(format: "%.2f", $0) }.joined(separator: ",")))
+        XCTAssertLessThan(median, budget, "中央値 \(median)ms")
         let hit = try XCTUnwrap(DrawingSnap.nearest(in: document, to: tap, tolerance: 30))
         XCTAssertLessThanOrEqual(hit.distance, 30)
     }

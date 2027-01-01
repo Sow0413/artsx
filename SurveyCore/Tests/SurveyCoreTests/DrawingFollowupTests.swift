@@ -202,12 +202,12 @@ final class DrawingFollowupTests: XCTestCase {
     }
 
     func testPointNamesSkipBookAndStayOnTheRecord() throws {
-        XCTAssertEqual(PointNamer.nextName(prefix: "t", existing: []), "T1")
+        XCTAssertEqual(PointNamer.nextName(prefix: "t", existing: []), "t1")
         XCTAssertEqual(PointNamer.nextName(prefix: "T", existing: ["T1", "T2"]), "T3")
         XCTAssertEqual(PointNamer.nextName(prefix: "T", existing: ["T1", "T3", "t2"]), "T4")
-        XCTAssertEqual(PointNamer.nextName(prefix: "T", existing: ["T1", "T3"]), "T2")
-        XCTAssertNil(PointNamer.nextName(prefix: "杭", existing: []))
-        XCTAssertNil(PointNamer.nextName(prefix: "T1", existing: []))
+        XCTAssertEqual(PointNamer.nextName(prefix: "T", existing: ["T1", "T3"]), "T4")
+        XCTAssertEqual(PointNamer.nextName(prefix: "杭", existing: []), "杭1")
+        XCTAssertEqual(PointNamer.nextName(prefix: "T1", existing: []), "T1-1")
 
         let root = try TestFiles.directory()
         defer { TestFiles.remove(root) }

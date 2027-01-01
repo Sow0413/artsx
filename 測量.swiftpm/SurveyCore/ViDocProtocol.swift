@@ -408,6 +408,7 @@ public struct ViDocCommandPlan: Equatable, Sendable {
     private var pendingLaser: LaserReading?
 
     private var switchAttempt = 0
+    private var streamingSince: TimeInterval?
     private var deadline: TimeInterval?
     private var phase: Phase = .idle
     private var laserOffArmed = false
@@ -432,6 +433,22 @@ public struct ViDocCommandPlan: Equatable, Sendable {
     public mutating func nmeaWasSent(at now: TimeInterval) -> [Data] {
         guard switchAttempt == 0 else { return [] }
         return beginSwitch(attempt: 1, at: now)
+    }
+
+    /// `start` を書いたら、流れ続けた時間は数え直す。
+    public mutating func startWasSent() {
+        streamingSince = nil
+    }
+
+    /// つないだ時にもう NMEA が流れていると、`nmea` を書く番が来ない。1 秒流れ続けたら、書いたあとと同じ続きを始める。
+    public mutating func nmeaIsFlowing(at now: TimeInterval) -> [Data] {
+        guard !hasProbed else { return [] }
+        guard let since = streamingSince else {
+            streamingSince = now
+            return []
+        }
+        guard now - since + 1e-9 >= 1 else { return [] }
+        return nmeaWasSent(at: now)
     }
 
     public mutating func tick(at now: TimeInterval) -> [Data] {

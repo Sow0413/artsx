@@ -18,6 +18,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
     public var kbmFirstAt: Date?
     public var kbmSecondN: Double?
     public var kbmSecondAt: Date?
+    /// ポール高を人が入れたか。前の欄 `heightConfirmed` は読まない。欄が無いときは入れていない。
+    public var poleHeightConfirmed: Bool
 
     public init(
         complianceEnabled: Bool = false,
@@ -35,7 +37,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         kbmFirstN: Double? = nil,
         kbmFirstAt: Date? = nil,
         kbmSecondN: Double? = nil,
-        kbmSecondAt: Date? = nil
+        kbmSecondAt: Date? = nil,
+        poleHeightConfirmed: Bool = false
     ) {
         self.complianceEnabled = complianceEnabled
         self.cameraKind = cameraKind
@@ -53,6 +56,45 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
         self.kbmFirstAt = kbmFirstAt
         self.kbmSecondN = kbmSecondN
         self.kbmSecondAt = kbmSecondAt
+        self.poleHeightConfirmed = poleHeightConfirmed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        complianceEnabled = try container.decodeIfPresent(Bool.self, forKey: .complianceEnabled) ?? false
+        cameraKind = try container.decodeIfPresent(String.self, forKey: .cameraKind) ?? "spcPlus"
+        cameraX = try container.decodeIfPresent(Double.self, forKey: .cameraX) ?? CameraOffset.spcPlus15ProMax.x
+        cameraY = try container.decodeIfPresent(Double.self, forKey: .cameraY) ?? CameraOffset.spcPlus15ProMax.y
+        cameraZ = try container.decodeIfPresent(Double.self, forKey: .cameraZ) ?? CameraOffset.spcPlus15ProMax.z
+        antennaMethod = try container.decodeIfPresent(String.self, forKey: .antennaMethod) ?? "pole"
+        poleMeters = try container.decodeIfPresent(Double.self, forKey: .poleMeters) ?? 2
+        laserMeters = try container.decodeIfPresent(Double.self, forKey: .laserMeters)
+        kbmSource = try container.decodeIfPresent(String.self, forKey: .kbmSource) ?? ""
+        kbmVersion = try container.decodeIfPresent(String.self, forKey: .kbmVersion) ?? ""
+        kbmDate = try container.decodeIfPresent(String.self, forKey: .kbmDate) ?? ""
+        kbmH = try container.decodeIfPresent(Double.self, forKey: .kbmH)
+        kbmFirstN = try container.decodeIfPresent(Double.self, forKey: .kbmFirstN)
+        kbmFirstAt = try container.decodeIfPresent(Date.self, forKey: .kbmFirstAt)
+        kbmSecondN = try container.decodeIfPresent(Double.self, forKey: .kbmSecondN)
+        kbmSecondAt = try container.decodeIfPresent(Date.self, forKey: .kbmSecondAt)
+        // 前の版は、触っていない 2 m にも heightConfirmed を付けた。その印は使わない。
+        poleHeightConfirmed = try container.decodeIfPresent(Bool.self, forKey: .poleHeightConfirmed) ?? false
+    }
+
+    /// ポール高を人が入れたときだけ、確認印を立てる。他の項目の保存では呼ばない。
+    public mutating func confirmEnteredPole(_ meters: Double) {
+        guard meters.isFinite, meters > 0, meters <= 10 else { return }
+        poleMeters = meters
+        antennaMethod = "pole"
+        poleHeightConfirmed = true
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case complianceEnabled, cameraKind, cameraX, cameraY, cameraZ
+        case antennaMethod, poleMeters, laserMeters
+        case kbmSource, kbmVersion, kbmDate, kbmH
+        case kbmFirstN, kbmFirstAt, kbmSecondN, kbmSecondAt
+        case poleHeightConfirmed
     }
 
     public var antennaToGroundMeters: Double? {
@@ -60,6 +102,8 @@ public struct SiteInstrument: Codable, Equatable, Sendable {
             guard let laserMeters else { return nil }
             return AntennaHeight.lowerLaserHousingMeters + laserMeters
         }
+        // 初期値の 2 m は、人が入れるまで引かない。
+        guard poleHeightConfirmed, poleMeters.isFinite, poleMeters > 0 else { return nil }
         return poleMeters
     }
 
@@ -112,14 +156,16 @@ public enum KBMCorrection {
 
 public enum PrecisionGate {
     public static let minimumFixSeconds: TimeInterval = 10
+    /// 以前の門。傾きでは記録を止めないので、判定には使わない。
     public static let maximumTiltDegrees = 0.5
     public static let planeLimitMeters = 0.020
     public static let verticalLimitMeters = 0.030
     public static let minimumKnownPoints = 3
 
+    /// 傾きを理由に記録を止めない。値が無くても、大きくても止めない。
     public static func tiltAllowsStart(degrees: Double?) -> Bool {
-        guard let degrees else { return true }
-        return abs(degrees) <= maximumTiltDegrees
+        _ = degrees
+        return true
     }
 
     public static func complianceAllowsStart(fix: Bool, durationSeconds: TimeInterval) -> Bool {
@@ -328,12 +374,14 @@ public enum DrawingSidecarNames {
 
 public enum PlaneZoneLabel {
     public static func button(_ zone: Int) -> String {
-        zone == 6 ? "第VI系" : "\(zone)系"
+        WorldCrsRegistry.find(zone)?.definition.name ?? (zone == 6 ? "第VI系" : "\(zone)系")
     }
 
     /// 第VI系を先頭にする。meta が無いときのピッカー。
-    public static func pickerZones() -> [Int] {
-        [6] + (1...19).filter { $0 != 6 }
+    /// 世界の座標系で確定した現場では、その座標系だけを出す。
+    public static func pickerZones(site: Int? = nil) -> [Int] {
+        if let site, site >= SiteCrsDefinition.firstID { return [site] }
+        return [6] + (1...19).filter { $0 != 6 }
     }
 }
 

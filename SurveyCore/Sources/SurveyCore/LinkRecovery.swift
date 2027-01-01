@@ -87,6 +87,10 @@ public struct LinkHealth: Equatable, Sendable {
     public private(set) var lastAt: TimeInterval?
     public private(set) var reconnecting = false
 
+    /// 受信機が切れたときに出す名前。
+    public var receiverName = LinkDropKind.vidoc.label
+    private var lastLabel: String { lastKind == .vidoc ? receiverName : lastKind.label }
+
     public init() {}
 
     public mutating func dropped(kind: LinkDropKind, reason: String, at now: TimeInterval) {
@@ -105,13 +109,13 @@ public struct LinkHealth: Equatable, Sendable {
         let reason = lastReason.isEmpty ? "" : " \(lastReason)"
         let when = time.isEmpty ? "" : " \(time)"
         let age = ggaAge.map { " GGA \($0)" } ?? ""
-        return "再接続中 (\(drops)回目) \(lastKind.label)\(reason)\(when)\(age)"
+        return "再接続中 (\(drops)回目) \(lastLabel)\(reason)\(when)\(age)"
     }
 
     public func settledSuffix(time: String) -> String {
         guard drops > 0, !reconnecting else { return "" }
         let when = time.isEmpty ? "" : " \(time)"
-        return "　切断\(drops)回 \(lastKind.label) \(lastReason)\(when)"
+        return "　切断\(drops)回 \(lastLabel) \(lastReason)\(when)"
     }
 }
 

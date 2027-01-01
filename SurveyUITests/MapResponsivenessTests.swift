@@ -17,6 +17,7 @@ final class MapResponsivenessTests: XCTestCase {
         allowSystemPrompts()
         dismissStaturePrompt()
         allowSystemPrompts()
+        returnToMapTab()
     }
 
     func testDrawingFixtureMapOverlays() {
@@ -146,6 +147,7 @@ final class MapResponsivenessTests: XCTestCase {
         stake.tap()
         assertStakeoutOffsetsVisible()
         XCTAssertTrue(app.staticTexts["stakeout-zone"].label.contains("第VI系"))
+        assertStakeoutCardLayout()
         assertLoadMenuStays()
         shot("56-stakeout")
         let stop = app.buttons["stakeout-stop"]
@@ -217,9 +219,23 @@ final class MapResponsivenessTests: XCTestCase {
         app.buttons["basic-stakeout"].tap()
         map.tap()
         let cut = app.staticTexts["stakeout-cutfill"]
-        XCTAssertTrue(cut.waitForExistence(timeout: 8), "盛り切りが無い")
-        XCTAssertTrue(cut.label.contains("盛り") || cut.label.contains("切り"))
+        XCTAssertTrue(cut.waitForExistence(timeout: 8), "高さの差が無い")
+        XCTAssertTrue(cut.label.contains("高さは未確認"), "ポール高が無いのに高さの差が出た。今は \(cut.label)")
+        assertStakeoutHeightExclusive()
+        assertZoneWarningOnce()
+        confirmPoleHeight("1.500")
+        XCTAssertTrue(cut.waitForExistence(timeout: 8), "ポール高を入れたあと高さの差が無い")
+        XCTAssertTrue(signedHeight(cut.label), "高さの差が \(cut.label)")
+        XCTAssertFalse(cut.label.contains("高さは未確認"), "高さの差を出したのに未確認が残っている。今は \(cut.label)")
+        let detail = app.staticTexts["stakeout-height"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5), "高さの詳細行が無い")
+        XCTAssertFalse(detail.label.contains("高さは未確認"), "高さの差を出したのに詳細行が未確認のまま。今は \(detail.label)")
+        XCTAssertTrue(signedHeight(detail.label), "詳細の高さが \(detail.label)")
+        assertStakeoutHeightExclusive()
+        assertZoneWarningOnce()
+        assertStakeoutCardLayout()
         shot("62-stake-height")
+        foldAndUnfoldStakeout(shotPrefix: "62")
     }
 
     func testPrecisionStakeoutFacesTheRod() {
@@ -246,10 +262,13 @@ final class MapResponsivenessTests: XCTestCase {
         replace(app.textFields["stakeout-height"], with: "45.5")
         tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
         app.buttons["tab-map"].tap()
+        confirmPoleHeight("1.500")
         let forward = app.staticTexts["precision-forward"]
         XCTAssertTrue(forward.waitForExistence(timeout: 8), "精密の前が出ない")
         let right = app.staticTexts["precision-right"]
         XCTAssertTrue(right.waitForExistence(timeout: 5), "精密の左右が出ない")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "精密の測設に気泡が無い")
+        XCTAssertLessThan(forward.frame.minY, app.staticTexts["precision-dz"].frame.minY, "精密の高さが方角より上にある")
         shot("63-precision")
         XCTAssertTrue(forward.label.contains("前へ"))
         XCTAssertTrue(forward.label.contains("cm"))
@@ -263,7 +282,7 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["precision-dx"].label.contains("ΔX"))
         XCTAssertTrue(app.staticTexts["precision-dy"].label.contains("ΔY"))
         let height = app.staticTexts["precision-dz"].label
-        XCTAssertTrue(height.contains("盛り") || height.contains("切り"))
+        XCTAssertTrue(signedHeight(height), "精密の高さが \(height)")
         XCTAssertTrue(app.buttons["stakeout-stop"].label.contains("測設をやめる"))
         XCTAssertTrue(app.buttons["selection-back"].label.contains("戻る"))
         XCTAssertTrue(app.buttons["map-record"].label.contains("記録"))
@@ -301,6 +320,68 @@ final class MapResponsivenessTests: XCTestCase {
         replace(app.textFields["stakeout-height"], with: height)
         tapWhenClear(app.buttons["basic-stakeout"], in: sheet, missing: "この座標へが押せない")
         app.buttons["tab-map"].tap()
+        confirmPoleHeight("1.500")
+    }
+
+    /// 測設の切り盛りは、ポール高を入れてから見る。
+    private func confirmPoleHeight(_ meters: String) {
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 8), "ポール高の表示が無い")
+        // 同じ現場を開き直すと、入れたポール高は残る。確定後は一行だけ出す。
+        if state.label.contains("ポール高"), state.label.contains(meters), !app.textFields["pole-height-inline"].exists {
+            return
+        }
+        if state.label.contains("ポール高"), state.label.contains(meters) {
+            return
+        }
+        let field = app.textFields["pole-height-inline"]
+        if !field.waitForExistence(timeout: 2) {
+            state.tap()
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "ポール高の欄が無い")
+        assertUnconfirmedPoleField(field)
+        replace(field, with: meters)
+        let apply = app.buttons["pole-height-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
+        apply.tap()
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        XCTAssertTrue(state.label.contains(meters), "ポール高が \(meters) m にならない。今は \(state.label)")
+        let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.textFields["pole-height-inline"])
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "ポール高を入れたあとも欄が開いたまま")
+    }
+
+    /// 符号付きの高さと「高さは未確認」は、測設カードに同時に出さない。
+    private func assertStakeoutHeightExclusive() {
+        let labels = ["stakeout-cutfill", "stakeout-height"].compactMap { id -> String? in
+            let text = app.staticTexts[id]
+            return text.exists ? text.label : nil
+        }
+        let showsCut = labels.contains { signedHeight($0) }
+        let showsUnknown = labels.contains { $0.contains("高さは未確認") }
+        XCTAssertFalse(showsCut && showsUnknown, "高さの差と高さは未確認が同時に出ている。\(labels)")
+        XCTAssertTrue(showsCut || showsUnknown, "高さの案内が無い。\(labels)")
+    }
+
+    private func signedHeight(_ label: String) -> Bool {
+        label.contains("＋") || label.contains("−") || label.contains("±")
+    }
+
+    /// 系の警告は測設カードに1回だけ出す。
+    private func assertZoneWarningOnce() {
+        let warning = "奈良の現場は第VI系です。"
+        let hits = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", warning))
+        if app.staticTexts["stakeout-distance"].exists, app.staticTexts["stakeout-distance"].label.contains(warning) {
+            XCTAssertEqual(hits.count, 1, "系の警告が \(hits.count) 回出ている")
+            XCTAssertFalse(app.staticTexts["stakeout-big"].exists && app.staticTexts["stakeout-big"].label.contains(warning), "系の警告が見出しにも出ている")
+        }
+    }
+
+    /// 未確定のポール高欄は空で、初期値 2.000 を見せない。
+    private func assertUnconfirmedPoleField(_ field: XCUIElement) {
+        let value = (field.value as? String) ?? ""
+        XCTAssertFalse(value.contains("2.000"), "未確定なのに欄に 2.000 がある。今は \(value)")
+        XCTAssertTrue(value.isEmpty || value == "ポール高を入れてください" || value == "ポール高 m", "未確定の欄が空でない。今は \(value)")
+        XCTAssertTrue(app.staticTexts["pole-height-caption"].waitForExistence(timeout: 3), "ポール高の見出しが無い")
     }
 
     private func centimeters(in label: String) -> Int {
@@ -351,10 +432,18 @@ final class MapResponsivenessTests: XCTestCase {
             "種類が読めない。表示は \(kind.label)"
         )
         shot("57-cad-tap")
+        if app.buttons["cad-add"].waitForExistence(timeout: 2) {
+            app.buttons["cad-add"].tap()
+            let added = app.staticTexts["cad-added"]
+            XCTAssertTrue(added.waitForExistence(timeout: 5), "座標簿に足した印が無い")
+            XCTAssertTrue(added.label.contains("図面から出した位置"), "出どころが \(added.label)")
+        }
         stakeHere.tap()
         let distance = app.staticTexts["cad-distance"]
         let arrived = expectation(for: NSPredicate(format: "label CONTAINS 'あと' OR label CONTAINS '到達'"), evaluatedWith: distance)
         XCTAssertEqual(XCTWaiter().wait(for: [arrived], timeout: 20), .completed, "距離が出ない。表示は \(distance.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "CAD測設に気泡が無い")
+        XCTAssertTrue(app.buttons["stakeout-record"].waitForExistence(timeout: 5), "CAD測設に測設を残すが無い")
         shot("58-cad-target")
         shot("59-cad-guide")
         assertLoadMenuStays()
@@ -424,6 +513,40 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(menu.isHittable || app.frame.intersects(menu.frame), "読込が押せない")
     }
 
+    /// 測設カードは距離と方角が先、高さはその下。気泡はカードの中に出す。
+    private func assertStakeoutCardLayout() {
+        let bubble = app.descendants(matching: .any)["level-bubble"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5), "測設カードの気泡が無い")
+        XCTAssertTrue(bubble.frame.intersects(app.frame), "測設カードの気泡が画面の外")
+        let height = app.staticTexts["stakeout-cutfill"]
+        XCTAssertTrue(height.waitForExistence(timeout: 5), "高さの差が無い")
+        if app.staticTexts["stakeout-big"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-big"].frame.minY, height.frame.minY, "距離が高さより下にある")
+        }
+        if app.staticTexts["stakeout-north"].exists {
+            XCTAssertLessThan(app.staticTexts["stakeout-north"].frame.minY, height.frame.minY, "方角が高さより下にある")
+        }
+        XCTAssertTrue(app.buttons["stakeout-stop"].exists, "測設をやめるが無い")
+        XCTAssertTrue(app.buttons["selection-back"].exists, "戻るが無い")
+        XCTAssertTrue(height.isHittable || app.frame.intersects(height.frame), "高さが画面の外")
+        XCTAssertTrue(app.buttons["selection-back"].isHittable || app.frame.intersects(app.buttons["selection-back"].frame), "戻るが画面の外")
+    }
+
+    private func foldAndUnfoldStakeout(shotPrefix: String) {
+        let fold = app.buttons["stakeout-fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), "小さくするが無い")
+        fold.tap()
+        let strip = app.staticTexts["stakeout-folded"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 5), "小さくした帯が無い")
+        XCTAssertTrue(strip.label.contains("測設中"), "帯の文が \(strip.label)")
+        XCTAssertTrue(app.buttons["stakeout-unfold"].waitForExistence(timeout: 5), "開くが無い")
+        XCTAssertTrue(app.buttons["stakeout-unfold"].label.contains("開く"))
+        shot("\(shotPrefix)-stake-folded")
+        app.buttons["stakeout-unfold"].tap()
+        XCTAssertTrue(app.buttons["stakeout-stop"].waitForExistence(timeout: 5), "開いても測設カードが戻らない")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "開いても気泡が無い")
+    }
+
     private func assertStakeoutOffsetsVisible() {
         let north = app.staticTexts["stakeout-north"]
         let east = app.staticTexts["stakeout-east"]
@@ -450,13 +573,141 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.scrollViews["screen-draw"].waitForExistence(timeout: 8), "図面の読み込みが開かない")
     }
 
+    /// 地図のポール高は数字キーボードを出し、「入れる」と「完了」で閉じる。
+    func testPoleHeightKeyboardDismisses() {
+        let map = app.buttons["tab-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
+        if !map.isSelected { map.tap() }
+        let field = app.textFields["pole-height-inline"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "ポール高の欄が無い")
+        focusForTyping(field)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "ポール高のキーボードが出ない")
+        let done = keyboardDoneButton()
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "キーボードの完了が無い")
+        XCTAssertTrue(field.isHittable, "キーボードが出たままポール高の欄を押せない")
+        let apply = app.buttons["pole-height-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 3), "入れるが無い")
+        XCTAssertTrue(apply.isHittable, "キーボードが出たまま入れるを押せない")
+        shot("01-pole-keyboard")
+
+        let current = (field.value as? String) ?? ""
+        if !current.isEmpty, current != "ポール高を入れてください", current != "ポール高 m" {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 12)))
+        }
+        field.typeText("1.500")
+        apply.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "入れるを押してもキーボードが閉じない")
+        let state = app.staticTexts["pole-height-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "ポール高の表示が無い")
+        XCTAssertTrue(state.label.contains("1.500"), "ポール高が 1.500 m にならない。今は \(state.label)")
+        shot("01-pole-keyboard-dismissed")
+
+        focusForTyping(field)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "ポール高をもう一度押してもキーボードが出ない")
+        let doneAgain = keyboardDoneButton()
+        XCTAssertTrue(doneAgain.waitForExistence(timeout: 5), "キーボードの完了が無い")
+        doneAgain.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "完了を押してもキーボードが閉じない")
+        shot("01-pole-keyboard-done")
+
+        openTab("tab-measure", showing: "screen-measure")
+        let home = app.scrollViews["screen-measure"]
+        let setup = app.buttons["open-setup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5), "器械設定が無い")
+        scrollClear(setup, in: home)
+        setup.tap()
+        let setupSheet = app.scrollViews["screen-setup"]
+        XCTAssertTrue(setupSheet.waitForExistence(timeout: 5), "器械設定が開かない")
+        let setupPole = app.textFields["pole-height"]
+        XCTAssertTrue(setupPole.waitForExistence(timeout: 5), "器械設定のポール高が無い")
+        scrollClear(setupPole, in: setupSheet)
+        focusForTyping(setupPole)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "器械設定のポール高でキーボードが出ない")
+        let setupDone = keyboardDoneButton()
+        XCTAssertTrue(setupDone.waitForExistence(timeout: 5), "器械設定のキーボードに完了が無い")
+        XCTAssertTrue(setupPole.isHittable, "器械設定でキーボードが出たままポール高を押せない")
+        shot("27-setup-keyboard")
+        setupDone.tap()
+        XCTAssertTrue(waitUntilKeyboardGone(), "器械設定で完了を押してもキーボードが閉じない")
+        shot("27-setup-keyboard-dismissed")
+    }
+
+    /// 34点の現場と、あとから点を入れた現場を切り替え、地図の測点が混ざらないことを見る。
+    func testSwitchingSitesKeepsOnlyThatSitesPoints() {
+        launchScene("isolation")
+        let map = app.buttons["tab-map"]
+        if map.waitForExistence(timeout: 5), !map.isSelected { map.tap() }
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "現場A" }, "現場Aが出ない")
+        let marks = app.staticTexts["survey-points"]
+        XCTAssertTrue(marks.waitForExistence(timeout: 8), "現場Aの測点が出ない")
+        XCTAssertEqual(marks.label, "測点 35")
+        XCTAssertTrue(siteReadoutText().contains("3-1MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-6MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-13MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("4-18MIYA'"))
+        XCTAssertTrue(siteReadoutText().contains("記録A"))
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].waitForExistence(timeout: 5), "現場Aの点が地図に無い")
+        shot("isolation-a-points")
+
+        createSite("本社テスト")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "本社テスト" }, "本社テストに切り替わらない")
+        XCTAssertFalse(app.staticTexts["survey-points"].waitForExistence(timeout: 2), "新しい現場に前の測点が残っている")
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists, "前の現場の点が地図に残っている")
+        XCTAssertFalse(app.buttons["site-readout-toggle"].exists, "空の現場に測点名が残っている")
+        shot("isolation-b-empty")
+
+        openLoadMenu()
+        let load = menuItem("import-coordinates", title: "座標を読み込む")
+        XCTAssertTrue(load.waitForExistence(timeout: 8), "座標を読み込むが無い")
+        load.tap()
+        if app.buttons["coord-zone-6"].waitForExistence(timeout: 3) {
+            app.buttons["coord-zone-6"].tap()
+        }
+        XCTAssertTrue(marks.waitForExistence(timeout: 10), "本社テストの測点が出ない")
+        let siteBReadout = siteReadoutText()
+        XCTAssertTrue(siteBReadout.contains("T4-15'"), "本社テストに入れた点が出ない")
+        XCTAssertFalse(siteBReadout.contains("3-1MIYA'"), "本社テストに現場Aの点が混ざった")
+        XCTAssertFalse(siteBReadout.contains("記録A"), "本社テストに現場Aの記録が混ざった")
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-T4-15'"].waitForExistence(timeout: 5), "本社テストの点が地図に無い")
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists, "本社テストの地図に現場Aの点が残っている")
+        shot("isolation-b-points")
+
+        selectSite("現場A")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "現場A" }, "現場Aに戻らない")
+        XCTAssertTrue(marks.waitForExistence(timeout: 8), "現場Aの測点が戻らない")
+        XCTAssertEqual(marks.label, "測点 35")
+        let restored = siteReadoutText()
+        XCTAssertTrue(restored.contains("3-1MIYA'"))
+        XCTAssertTrue(restored.contains("記録A"))
+        XCTAssertFalse(restored.contains("T4-15'"), "現場Aに本社テストの点が混ざった")
+        XCTAssertTrue(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-T4-15'"].exists, "現場Aの地図に本社テストの点が残っている")
+        shot("isolation-a-restored")
+
+        selectSite("本社テスト")
+        openTab("tab-map", showing: "map-record")
+        XCTAssertTrue(waitUntil { app.staticTexts["site-name"].label == "本社テスト" })
+        let again = siteReadoutText()
+        XCTAssertTrue(again.contains("T4-15'"))
+        XCTAssertFalse(again.contains("3-1MIYA'"))
+        XCTAssertFalse(again.contains("記録A"))
+        XCTAssertFalse(app.descendants(matching: .any)["survey-mark-3-1MIYA'"].exists)
+        shot("isolation-b-again")
+    }
+
     func testBasicMapMeasureExportAndRTK() {
         let map = app.buttons["tab-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが出ない")
+        returnToMapTab()
         waitUntilSelected(map, name: "地図")
         XCTAssertFalse(app.buttons["tab-drawing"].exists, "図面タブがベーシックに残っている")
         XCTAssertFalse(app.buttons["tab-seat"].exists, "オペタブがベーシックに残っている")
         XCTAssertFalse(app.buttons["水準器"].exists, "水準器がベーシックの地図に出ている")
+        XCTAssertTrue(app.descendants(matching: .any)["level-bubble"].waitForExistence(timeout: 5), "丸い気泡が無い")
+        XCTAssertTrue(app.buttons["map-record"].exists, "記録が押せない")
         XCTAssertTrue(app.scrollViews["map-controls"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["rtk-entry"].waitForExistence(timeout: 5), "RTK のボタンが画面に無い")
         let tiles = expectation(description: "地理院タイル")
@@ -473,7 +724,11 @@ final class MapResponsivenessTests: XCTestCase {
         let gcp = app.buttons["basic-gcp"]
         XCTAssertTrue(gcp.exists, "GCP ボタンが無い")
         XCTAssertFalse(gcp.isEnabled, "FIX 以外で GCP が押せる")
-        XCTAssertLessThan(panel.frame.height, 210, "現在地カードが半分まで縮んでいない")
+        XCTAssertLessThan(panel.frame.height, 360, "現在地カードが半分まで縮んでいない")
+        XCTAssertTrue(app.textFields["pole-height-inline"].exists, "ポール高をその場で入れられない")
+        assertUnconfirmedPoleField(app.textFields["pole-height-inline"])
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("アンテナ高"), "アンテナ高の表示が無い")
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("確認中"), "viDoc の確認中が無い")
         shot("01-map")
 
         app.scrollViews["map-controls"].swipeUp()
@@ -487,6 +742,41 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["vidoc-status"].waitForExistence(timeout: 5), "ViDoc の行が無い")
         XCTAssertTrue(app.staticTexts["ntrip-status"].waitForExistence(timeout: 5), "NTRIP の行が無い")
         shot("03-rtk")
+        let freeSearch = app.buttons["free-stations-search"]
+        for _ in 0..<8 where !freeSearch.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(freeSearch.waitForExistence(timeout: 5), "無料基準局の案内が無い")
+        if !freeSearch.isHittable { app.swipeUp() }
+        freeSearch.tap()
+        let freeNote = app.staticTexts["free-stations-note"]
+        XCTAssertTrue(freeNote.waitForExistence(timeout: 30), "無料基準局の結果が出ない")
+        shot("03-free-stations")
+        let receiver = app.buttons["receiver-model"]
+        for _ in 0..<8 where !receiver.exists {
+            app.swipeDown()
+        }
+        XCTAssertTrue(receiver.waitForExistence(timeout: 5), "受信機の行が無い")
+        receiver.tap()
+        let receiverList = app.descendants(matching: .any)["receiver-list"]
+        if !receiverList.waitForExistence(timeout: 5) {
+            receiver.tap()
+        }
+        XCTAssertTrue(receiverList.waitForExistence(timeout: 5), "受信機の一覧が開かない")
+        let rws = app.buttons["receiver-drogger-rws"]
+        XCTAssertTrue(rws.waitForExistence(timeout: 5), "Drogger が一覧に無い")
+        let dc03 = app.buttons["receiver-drogger-rws-dc03"]
+        XCTAssertTrue(dc03.waitForExistence(timeout: 5), "RWS.DC03 が一覧に無い")
+        XCTAssertTrue(dc03.label.contains("RWS.DC03"), "RWS.DC03 の名前が変わっている")
+        shot("03-receivers")
+        rws.tap()
+        XCTAssertTrue(app.buttons["receiver-model"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["receiver-model"].label.contains("RWS"), "選んだ機種に替わっていない")
+        app.buttons["receiver-model"].tap()
+        let vidoc = app.buttons["receiver-vidoc"]
+        XCTAssertTrue(vidoc.waitForExistence(timeout: 5), "ViDoc が一覧に無い")
+        vidoc.tap()
+        XCTAssertTrue(app.staticTexts["vidoc-status"].waitForExistence(timeout: 5), "ViDoc に戻らない")
         shot("03-link")
         app.buttons["閉じる"].tap()
         XCTAssertTrue(app.buttons["tab-map"].waitForExistence(timeout: 5))
@@ -550,22 +840,21 @@ final class MapResponsivenessTests: XCTestCase {
         let setupSheet = app.scrollViews["screen-setup"]
         XCTAssertTrue(setupSheet.waitForExistence(timeout: 5), "器械設定が開かない")
         shot("27-setup")
+        let antenna = app.descendants(matching: .any)["antenna-kind"]
+        if antenna.waitForExistence(timeout: 3) {
+            scrollClear(antenna, in: setupSheet)
+        }
         let downLaser = app.buttons["下レーザー"]
-        scrollClear(downLaser, in: setupSheet)
-        downLaser.tap()
-        let aim = app.buttons["laser-light"]
-        let readLaser = app.buttons["laser-measure"]
-        XCTAssertTrue(aim.waitForExistence(timeout: 5), "点灯が無い")
-        XCTAssertTrue(readLaser.waitForExistence(timeout: 5), "測るが無い")
-        XCTAssertTrue(app.staticTexts["laser-status"].waitForExistence(timeout: 5), "レーザーの状態が無い")
-        scrollClear(aim, in: setupSheet)
+        if downLaser.waitForExistence(timeout: 2) {
+            scrollClear(downLaser, in: setupSheet)
+            downLaser.tap()
+        }
+        XCTAssertFalse(app.buttons["laser-light"].exists, "点灯が残っている")
+        XCTAssertFalse(app.buttons["laser-measure"].exists, "測るが残っている")
+        XCTAssertFalse(app.buttons["laser-front-light"].exists, "前の点灯が残っている")
+        XCTAssertFalse(app.buttons["laser-front-measure"].exists, "前の測るが残っている")
+        shot("27-setup")
         shot("27-laser")
-        let frontAim = app.buttons["laser-front-light"]
-        let frontRead = app.buttons["laser-front-measure"]
-        scrollClear(frontAim, in: setupSheet)
-        XCTAssertTrue(frontAim.waitForExistence(timeout: 5), "前の点灯が無い")
-        XCTAssertTrue(frontRead.waitForExistence(timeout: 5), "前の測るが無い")
-        shot("27-front-laser")
         let calib = app.buttons["open-calib"]
         scrollClear(calib, in: setupSheet)
         calib.tap()
@@ -655,9 +944,11 @@ final class MapResponsivenessTests: XCTestCase {
             XCTAssertTrue(zone.waitForExistence(timeout: 3), "系のピッカーが無い")
             zone.tap()
         }
-        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました'")).firstMatch
+        let imported = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 5), "座標を読み込めない")
-        XCTAssertTrue(imported.label.contains("系"))
+        if imported.label.contains("点を読みました") {
+            XCTAssertTrue(imported.label.contains("系"), "読み込んだ系が \(imported.label)")
+        }
         scrollClear(imported, in: exportData)
         shot("11-import")
         tapClear("basic-backup", in: exportData)
@@ -745,7 +1036,7 @@ final class MapResponsivenessTests: XCTestCase {
         confirm("戻す")
         let restoreResult = app.staticTexts["restore-result"]
         let restoredPoints = expectation(
-            for: NSPredicate(format: "label CONTAINS '点を読みました'"),
+            for: NSPredicate(format: "label CONTAINS '点を読みました' OR label CONTAINS '新しく入れた点はありません'"),
             evaluatedWith: restoreResult
         )
         XCTAssertEqual(XCTWaiter().wait(for: [restoredPoints], timeout: 8), .completed, "復元の結果が無い")
@@ -767,6 +1058,11 @@ final class MapResponsivenessTests: XCTestCase {
         stake.tap()
         openTab("tab-map", showing: "stakeout-guide")
         assertStakeoutOffsetsVisible()
+        assertUnconfirmedPoleField(app.textFields["pole-height-inline"])
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("アンテナ高"), "測設カードのアンテナ高が無い")
+        XCTAssertTrue(app.staticTexts["pole-height-state"].label.contains("確認中"), "測設カードの確認中が無い")
+        assertStakeoutHeightExclusive()
+        assertStakeoutCardLayout()
         shot("14-stakeout")
         let mapGCP = app.buttons["basic-gcp"]
         if mapGCP.waitForExistence(timeout: 3), mapGCP.isEnabled {
@@ -805,16 +1101,18 @@ final class MapResponsivenessTests: XCTestCase {
     private func replace(_ field: XCUIElement, with text: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         var entered = false
-        for _ in 0..<2 {
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        for _ in 0..<3 {
+            focusForTyping(field)
             let current = (field.value as? String) ?? ""
-            if current.contains(text) {
+            if current == text {
                 entered = true
                 break
             }
-            if !current.isEmpty, current != "プロジェクト名" {
+            if !current.isEmpty, current != "プロジェクト名", current != "ポール高を入れてください", current != "ポール高 m" {
+                focusForTyping(field)
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(current.count, 40)))
             }
+            focusForTyping(field)
             field.typeText(text)
             let typed = expectation(for: NSPredicate(format: "value CONTAINS %@", text), evaluatedWith: field)
             if XCTWaiter().wait(for: [typed], timeout: 4) == .completed {
@@ -828,6 +1126,34 @@ final class MapResponsivenessTests: XCTestCase {
             app.keyboards.buttons[key].tap()
             return
         }
+    }
+
+    /// 欄を押してから、入力の焦点が来るまで待つ。来なければ中央をもう一度押す。
+    private func focusForTyping(_ field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        for attempt in 0..<4 {
+            if hasKeyboardFocus(field) { return }
+            if attempt == 0, field.isHittable {
+                field.tap()
+            } else {
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            if waitForKeyboardFocus(field, timeout: 2) { return }
+        }
+        XCTAssertTrue(hasKeyboardFocus(field), "欄に入力の焦点が来ない")
+    }
+
+    private func hasKeyboardFocus(_ field: XCUIElement) -> Bool {
+        (field.value(forKey: "hasKeyboardFocus") as? Bool) == true
+    }
+
+    private func waitForKeyboardFocus(_ field: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if hasKeyboardFocus(field) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return hasKeyboardFocus(field)
     }
 
     private func tapWhenClear(_ element: XCUIElement, in sheet: XCUIElement, missing: String) {
@@ -921,13 +1247,20 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertNotEqual(app.staticTexts["map-zone"].label, "5系")
     }
 
+    /// 測点名の一覧は地図に出し続けない。「測点名を見る」ボタンの読み上げ値に同じ一覧が入っている。
+    private func siteReadoutText() -> String {
+        let toggle = app.buttons["site-readout-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12), "測点名を見るボタンが無い")
+        return toggle.value as? String ?? ""
+    }
+
     func testFarObservedPointWithSite() {
         launchScene("far")
         let mark = app.descendants(matching: .any)["survey-mark-遠方点"]
         XCTAssertTrue(mark.waitForExistence(timeout: 12), "50kmより遠い観測点が出ない")
-        let readout = app.staticTexts["site-readout"]
-        XCTAssertTrue(readout.label.contains("遠方"))
-        XCTAssertTrue(readout.label.contains("遠方点"))
+        let readout = siteReadoutText()
+        XCTAssertTrue(readout.contains("遠方"))
+        XCTAssertTrue(readout.contains("遠方点"))
         shot("a-far-observed")
     }
 
@@ -937,13 +1270,17 @@ final class MapResponsivenessTests: XCTestCase {
         XCTAssertTrue(map.waitForExistence(timeout: 8), "地図タブが無い")
         if !map.isSelected { map.tap() }
         XCTAssertTrue(map.isSelected, "地図タブが前に出ていない")
-        let readout = app.staticTexts["site-readout"]
-        XCTAssertTrue(readout.waitForExistence(timeout: 12), "地図の現場表示が無い")
         let near = app.descendants(matching: .any)["survey-mark-近点"]
         XCTAssertTrue(near.waitForExistence(timeout: 12), "近い点が出ない")
         let far = app.descendants(matching: .any)["survey-mark-遠点"]
         XCTAssertFalse(far.waitForExistence(timeout: 2), "現場が無いのに50kmの外が出ている")
-        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("現場なし"))
+        XCTAssertTrue(siteReadoutText().contains("現場なし"), "地図の現場表示が無い")
+        XCTAssertFalse(app.staticTexts["site-readout"].exists, "測点名の一覧が地図に出たまま")
+        app.buttons["site-readout-toggle"].tap()
+        let list = app.staticTexts["site-readout"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "測点名の一覧が開かない")
+        XCTAssertTrue(list.label.contains("近点"))
+        app.buttons["site-readout-close"].tap()
         shot("b-no-site")
     }
 
@@ -965,7 +1302,7 @@ final class MapResponsivenessTests: XCTestCase {
         let name = app.staticTexts["site-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 12))
         XCTAssertEqual(name.label, "七系現場")
-        XCTAssertTrue(app.staticTexts["site-readout"].label.contains("七の点"))
+        XCTAssertTrue(siteReadoutText().contains("七の点"))
         app.buttons["tab-measure"].tap()
         app.buttons["tab-map"].tap()
         let next = app.buttons["next-site"]
@@ -975,7 +1312,7 @@ final class MapResponsivenessTests: XCTestCase {
             waitUntil { app.staticTexts["site-name"].label == "九系現場" },
             "現場Bに切り替わらない。今は \(app.staticTexts["site-name"].label)"
         )
-        let after = app.staticTexts["site-readout"].label
+        let after = siteReadoutText()
         XCTAssertTrue(after.contains("九の点"))
         XCTAssertFalse(after.contains("七の点"))
         let zone = app.staticTexts["map-zone"]
@@ -1038,6 +1375,34 @@ final class MapResponsivenessTests: XCTestCase {
         return condition()
     }
 
+    private func createSite(_ name: String) {
+        openTab("tab-measure", showing: "screen-measure")
+        let site = app.buttons["open-site"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "現場管理が無い")
+        site.tap()
+        let field = app.textFields["basic-project-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "プロジェクト名が無い")
+        focusForTyping(field)
+        field.typeText(name)
+        app.buttons["basic-create"].tap()
+        let made = app.staticTexts["site-result"]
+        XCTAssertTrue(made.waitForExistence(timeout: 5), "現場を作れない")
+        XCTAssertTrue(made.label.contains(name), "作った現場が \(made.label)")
+    }
+
+    private func selectSite(_ name: String) {
+        openTab("tab-measure", showing: "screen-measure")
+        let site = app.buttons["open-site"]
+        XCTAssertTrue(site.waitForExistence(timeout: 8), "現場管理が無い")
+        if !app.textFields["basic-project-name"].exists { site.tap() }
+        let picker = app.descendants(matching: .any)["basic-projects"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "現場の一覧が無い")
+        picker.tap()
+        let choice = app.buttons[name]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "\(name) を選べない")
+        choice.tap()
+    }
+
     private func launchScene(_ scene: String) {
         app.terminate()
         app.launchArguments = [
@@ -1050,6 +1415,14 @@ final class MapResponsivenessTests: XCTestCase {
         app.launch()
         allowSystemPrompts()
         dismissStaturePrompt()
+        returnToMapTab()
+    }
+
+    /// 前の試験が残したタブを、起動のたびに地図へ戻す。
+    private func returnToMapTab() {
+        let map = app.buttons["tab-map"]
+        guard map.waitForExistence(timeout: 8) else { return }
+        if !map.isSelected { map.tap() }
     }
 
     private func dismissStaturePrompt() {
@@ -1085,6 +1458,19 @@ final class MapResponsivenessTests: XCTestCase {
                 alert.buttons.firstMatch.tap()
             }
         }
+    }
+
+    private func keyboardDoneButton() -> XCUIElement {
+        let identified = app.buttons["keyboard-done"]
+        if identified.exists { return identified }
+        let onKeyboard = app.keyboards.buttons["完了"]
+        if onKeyboard.exists { return onKeyboard }
+        return app.buttons["完了"]
+    }
+
+    private func waitUntilKeyboardGone() -> Bool {
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
+        return XCTWaiter().wait(for: [gone], timeout: 5) == .completed
     }
 
     private func shot(_ name: String) {

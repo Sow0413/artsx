@@ -10,6 +10,9 @@ public final class EntitlementController {
     public let verifier: any EntitlementTicketVerifier
     public private(set) var ticket: EntitlementTicket?
     public private(set) var refreshRequired = false
+    /// サーバーの席（業務口の利用券 `ArtsTicket`）から開ける段と期限。Ed25519 の権利票が無い間もこれで開く（2026-12-20 追加）。
+    public private(set) var seatPlan: SubscriptionPlan?
+    public private(set) var seatOpenUntil: Date?
 
     public init(enforced: Bool = true, verifier: any EntitlementTicketVerifier = UnconfiguredTicketVerifier()) {
         self.enforced = enforced
@@ -21,10 +24,17 @@ public final class EntitlementController {
     public func allows(_ feature: PaidFeature, at now: Date = Date()) -> Bool {
         if feature.tier == .free { return true }
         if !enforced { return true }
+        if let seatPlan, let seatOpenUntil, now < seatOpenUntil, seatPlan.includes(feature) { return true }
         guard let ticket, ticket.grantsPaidAccess(at: now) else { return false }
         guard ticket.plan.includes(feature) else { return false }
         if ticket.features.isEmpty { return true }
         return ticket.features.contains(feature)
+    }
+
+    /// サーバーの利用券を入れる。席が無い・期限切れ・圏外 7 日を過ぎた券は閉じる。
+    public func applySeat(_ seat: ArtsTicket?, now: Date = Date()) {
+        seatPlan = seat?.plan(at: now)
+        seatOpenUntil = seatPlan == nil ? nil : seat?.openUntil
     }
 
     /// 署名検証が済んだ票だけを入れる。未検証の JSON では呼ばない。

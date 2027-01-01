@@ -13,21 +13,6 @@ struct DetailView: View {
     var body: some View {
         let _ = vm.track()
         VStack(alignment: .leading, spacing: 6) {
-            if store.detail != .devices && store.detail != .controlPoints && store.detail != .snapshot {
-                if case .controlPoint = store.detail {
-                    EmptyView()
-                } else {
-                    HStack(spacing: 6) {
-                        CommandButton(title: "接続状況", identifier: "devices-overview") { store.show(.devices) }
-                        CommandButton(title: "基準点", identifier: "control-points") { store.show(.controlPoints) }
-                        CommandButton(title: "写し", identifier: "snapshot-open") { store.show(.snapshot) }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 6)
-                    .commandReadablePlate()
-                    .padding(.horizontal, 4)
-                }
-            }
             Group {
                 switch store.detail {
                 case .reviewQueue: ReviewQueueView(store: store.review)
@@ -41,6 +26,8 @@ struct DetailView: View {
                 case .controlPoints: ControlPointListView(store: store)
                 case .controlPoint: ControlPointDetailView(store: store)
                 case .snapshot: SnapshotShareView(store: store)
+                case .newPoint: EmptyView()
+                case .conflicts: ConflictResolveView(store: store)
                 }
             }
         }
@@ -86,7 +73,7 @@ struct RoverDetailView: View {
                 LabeledContent("担当", value: t.progressLabel)
                 Section("担当点") { ForEach(store.assignment.points(of: roverNo), id: \.self) { Text($0) } }
                 CommandButton(title: "この子機を外す", role: .destructive) { Task { await store.removeSelectedRover() } }
-                if let m = store.requests.message { Text(m).font(.caption).foregroundStyle(.red) }
+                if let m = store.requests.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
             }
             .navigationTitle(roverNo)
         } else { Text("子機がいません") }
@@ -103,46 +90,84 @@ struct PointDetailView: View {
         let _ = vm.track()
         Group {
         if let r = store.points.selectedRow {
-            Form {
+            VStack(alignment: .leading, spacing: 6) {
                 LabeledContent("点名", value: r.point.name)
+                    .accessibilityIdentifier("point-detail-name")
+                if let phase = r.point.newPointLabel {
+                    LabeledContent("新点", value: phase)
+                        .accessibilityIdentifier("point-detail-newpoint")
+                }
+                if let note = store.measuredNote(for: r.point.name) {
+                    Text(note)
+                        .font(.caption)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityIdentifier("measured-label-detail")
+                        .accessibilityLabel(note)
+                }
                 LabeledContent("X（北）", value: r.point.northing.map { String(format: "%.3f", $0) } ?? "—")
                 LabeledContent("Y（東）", value: r.point.easting.map { String(format: "%.3f", $0) } ?? "—")
+                LabeledContent("高さ", value: r.point.height.map { String(format: "%.3f", $0) } ?? "—")
+                    .accessibilityIdentifier("point-detail-height")
+                if let pn = r.point.provisionalNorthing, let pe = r.point.provisionalEasting {
+                    LabeledContent("仮の X", value: String(format: "%.3f", pn))
+                    LabeledContent("仮の Y", value: String(format: "%.3f", pe))
+                }
                 LabeledContent("状態", value: r.isDone ? "● 済み" : "◇ 残り")
+                if store.capabilities.bookRead {
+                    if store.selectedPointTombstoned {
+                        CommandButton(title: "取り消しを戻す", identifier: "book-restore") {
+                            Task { await store.tombstoneSelected(restore: true) }
+                        }
+                    } else {
+                        CommandButton(title: "この点を取り消す", role: .destructive, identifier: "book-tombstone") {
+                            Task { await store.tombstoneSelected(restore: false) }
+                        }
+                    }
+                    if let m = store.bookMessage {
+                        Text(m).font(.caption).foregroundStyle(CommandTowerTheme.secondary)
+                            .accessibilityIdentifier("book-message")
+                    }
+                }
                 LabeledContent("観測の数", value: "\(r.observationCount)")
                 LabeledContent("一番小さい較差", value: r.bestDeltaMeters.map { String(format: "%.3f m", $0) } ?? "—")
-                Section("割り振り") {
-                    LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
-                    Picker("子機", selection: $target) {
-                        Text("選ぶ").tag("")
-                        ForEach(store.assignment.roverList, id: \.self) { Text($0).tag($0) }
-                    }
-                    .font(.footnote)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { pointActions(r.point.name) }
-                        VStack(alignment: .leading, spacing: 6) { pointActions(r.point.name) }
-                    }
-                    if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(.red) }
+                Text("割り振り")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CommandTowerTheme.secondary)
+                LabeledContent("担当", value: store.assignment.rover(of: r.point.name) ?? "なし")
+                Picker("子機", selection: $target) {
+                    Text("選ぶ").tag("")
+                    ForEach(store.assignment.roverList, id: \.self) { Text($0).tag($0) }
                 }
+                .pickerStyle(.menu)
+                .font(.footnote)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        CommandButton(title: "付ける") {
+                            do { try store.assignment.assign([r.point.name], to: target) } catch {}
+                        }
+                        CommandButton(title: "移す") {
+                            do { try store.assignment.move([r.point.name], to: target) } catch {}
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        CommandButton(title: "外す", isDisabled: store.assignment.rover(of: r.point.name) == nil) {
+                            store.assignment.unassign([r.point.name])
+                        }
+                        CommandButton(title: "保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
+                            Task { await store.saveAssignment() }
+                        }
+                    }
+                }
+                if let m = store.assignment.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
             }
+            .font(.footnote)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .navigationTitle(r.point.name)
         } else { Text("点を選んでください") }
         }
     }
 
-    @ViewBuilder private func pointActions(_ name: String) -> some View {
-        CommandButton(title: "付ける") {
-            do { try store.assignment.assign([name], to: target) } catch {}
-        }
-        CommandButton(title: "移す") {
-            do { try store.assignment.move([name], to: target) } catch {}
-        }
-        CommandButton(title: "外す", isDisabled: store.assignment.rover(of: name) == nil) {
-            store.assignment.unassign([name])
-        }
-        CommandButton(title: "保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
-            Task { await store.saveAssignment() }
-        }
-    }
 }
 
 struct ReviewQueueView: View {
@@ -163,16 +188,23 @@ struct ReviewQueueView: View {
                         .minimumScaleFactor(0.75)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("精度 \(row.candidate.horizontalAccuracyMeters.map { String(format: "%.3f", $0) } ?? "—") m · 較差 \(row.candidate.deltaMeters.map { String(format: "%.3f", $0) } ?? "—") m")
-                        .font(.caption2)
+                        .font(.caption)
+                        .foregroundStyle(CommandTowerTheme.ink)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                    TextField("理由", text: Binding(get: { row.reasonDraft }, set: { store.setReason($0, for: row.id) }), axis: .vertical)
+                    Text("理由（FLOAT の採用と、却下に必要）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CommandTowerTheme.secondary)
+                    TextField("", text: Binding(get: { row.reasonDraft }, set: { store.setReason($0, for: row.id) }), prompt: commandPrompt("理由を入力"), axis: .vertical)
+                        .commandFieldChrome()
                         .font(.footnote)
                         .lineLimit(3)
+                        .accessibilityIdentifier("review-reason-\(row.id)")
+                        .accessibilityLabel("理由")
                     if let h = row.adoptHint {
                         Text(h)
                             .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(CommandTowerTheme.warn)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("review-reason-hint")
                     }
@@ -188,7 +220,7 @@ struct ReviewQueueView: View {
                 Text("食い違い（同じ観測番号で中身が違う）").font(.caption.weight(.semibold))
                 ForEach(store.mismatched) { Text("\($0.pointName) \($0.roverNo) \($0.obsID)") }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.horizontal, 4)
         .navigationTitle("採否 \(store.pendingCount)")
@@ -229,7 +261,7 @@ struct JoinQRView: View {
                 HStack(spacing: 6) { joinActions }
                 VStack(spacing: 6) { joinActions }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .commandReadablePlate()
@@ -256,7 +288,7 @@ struct SurveyorLoginView: View {
                 HStack(spacing: 6) { loginActions }
                 VStack(alignment: .leading, spacing: 6) { loginActions }
             }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .navigationTitle("測量士ログイン")
@@ -281,11 +313,15 @@ struct CreateSiteView: View {
         Form {
             Picker("案件", selection: $code) { ForEach(store.cases) { Text($0.name ?? $0.code).tag($0.code) } }
             // 判断待ち: 系は現場パック（FieldPackPlacement）の置き場から確かめる。ここでは文字で受ける。
-            TextField("座標系（例 JGD2011/6）", text: $crs)
-            TextField("現場の名前", text: $name)
+            TextField("", text: $crs, prompt: commandPrompt("座標系（例 JGD2011/6）"))
+                .commandFieldChrome()
+                .accessibilityLabel("座標系")
+            TextField("", text: $name, prompt: commandPrompt("現場の名前"))
+                .commandFieldChrome()
+                .accessibilityLabel("現場の名前")
             Stepper("上限 \(cap) 台", value: $cap, in: 1...10)
             CommandButton(title: "作成") { Task { await store.create(caseCode: code, crs: crs, name: name, cap: cap) } }
-            if let m = store.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .task { await store.loadCases() }
         .navigationTitle("現場の作成")
@@ -306,13 +342,66 @@ struct CloseSiteView: View {
             CommandButton(title: "現場を閉じる", role: .destructive) {
                 if store.closeWarning != nil { confirm = true } else { Task { _ = await store.closeSite(confirmed: false) } }
             }
-            if let m = store.site.message { Text(m).font(.caption).foregroundStyle(.red) }
+            if let m = store.site.message { Text(m).font(.caption).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(8)
         .confirmationDialog(store.closeWarning ?? "", isPresented: $confirm) {
             Button("未決のまま閉じる", role: .destructive) { Task { _ = await store.closeSite(confirmed: true) } }
         }
         .navigationTitle("現場を閉じる")
+    }
+}
+
+/// 右の列。新点観測の開始後に、子機を選んで送る。
+struct NewPointOperationView: View {
+    let store: AdvanceStore
+    @EnvironmentObject private var vm: AdvanceViewModel
+
+    var body: some View {
+        let _ = vm.track()
+        VStack(alignment: .leading, spacing: 8) {
+            Text("地図の好きな場所を押すと仮の点を置きます。押した場所はだいたいの目標です。測ったあとは同じ名前のまま、実測の座標と高さに置き換えます。")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pending = store.pendingNewPoint {
+                LabeledContent("仮の点", value: pending.name)
+                    .accessibilityIdentifier("new-point-pending-name")
+            } else {
+                Text(store.newPointArmed ? "地図を押してください" : "「新点観測」から始めてください")
+                    .font(.footnote)
+                    .accessibilityIdentifier("new-point-wait-tap")
+            }
+            Text("子機")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CommandTowerTheme.secondary)
+            HStack(spacing: 6) {
+                ForEach(store.assignment.roverList, id: \.self) { rover in
+                    CommandButton(title: rover, identifier: "new-point-rover-\(rover)",
+                                  prominent: store.newPointRover == rover) {
+                        store.newPointRover = rover
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("new-point-rover")
+            CommandButton(title: "ここを測って", identifier: "new-point-send", prominent: true,
+                          isDisabled: store.pendingNewPoint == nil || store.newPointRover.isEmpty || store.newPointBusy) {
+                Task { await store.sendNewPointOrder() }
+            }
+            CommandButton(title: "やめる", identifier: "new-point-cancel") {
+                store.cancelNewPointObservation()
+            }
+            if let m = store.newPointMessage {
+                Text(m)
+                    .font(.caption)
+                    .foregroundStyle(CommandTowerTheme.secondary)
+                    .accessibilityIdentifier("new-point-message")
+            }
+        }
+        .padding(8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("new-point-panel")
+        .navigationTitle("新点観測")
     }
 }
 #endif

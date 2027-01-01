@@ -347,6 +347,48 @@ public struct DrawingDocument: Sendable, Equatable {
         }
     }
 
+    /// 図面の数値をメートルへ直す。単位が無い時は呼ばない。
+    public func scaled(by metersPerUnit: Double) -> DrawingDocument {
+        guard metersPerUnit != 1 else { return self }
+        func point(_ value: PlanarPoint) -> PlanarPoint {
+            PlanarPoint(x: value.x * metersPerUnit, y: value.y * metersPerUnit)
+        }
+        let scaled = entities.map { entity -> DrawingEntity in
+            let primitive: DrawingPrimitive
+            switch entity.primitive {
+            case let .line(start, end):
+                primitive = .line(point(start), point(end))
+            case let .polyline(vertices, closed, display):
+                primitive = .polyline(vertices: vertices.map(point), closed: closed, display: display.map(point))
+            case let .circle(center, radius):
+                primitive = .circle(center: point(center), radius: radius * metersPerUnit)
+            case let .arc(center, radius, start, end, display):
+                primitive = .arc(center: point(center), radius: radius * metersPerUnit, startDegrees: start, endDegrees: end, display: display.map(point))
+            case let .text(origin, string, height, rotation):
+                primitive = .text(origin: point(origin), string: string, height: height * metersPerUnit, rotationDegrees: rotation)
+            case let .point(origin):
+                primitive = .point(point(origin))
+            }
+            let corners = [
+                PlanarPoint(x: entity.bounds.minX * metersPerUnit, y: entity.bounds.minY * metersPerUnit),
+                PlanarPoint(x: entity.bounds.maxX * metersPerUnit, y: entity.bounds.maxY * metersPerUnit),
+            ]
+            return DrawingEntity(id: entity.id, layer: entity.layer, color: entity.color, primitive: primitive, bounds: DrawingBounds(enclosing: corners))
+        }
+        let bounds = scaled.reduce(DrawingBounds.empty) { $0.union($1.bounds) }
+        return DrawingDocument(
+            layers: layers,
+            entities: scaled,
+            bounds: bounds,
+            unsupportedCounts: unsupportedCounts,
+            codePage: codePage,
+            unitWarning: unitWarning,
+            index: DrawingSpatialIndex(entities: scaled),
+            unitCode: unitCode,
+            readNotice: readNotice
+        )
+    }
+
     public func nearestVertex(to point: PlanarPoint, tolerance: Double) -> DrawingHit? {
         let visible = Set(layers.filter(\.isVisible).map(\.name))
         var best: DrawingHit?

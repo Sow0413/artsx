@@ -150,27 +150,21 @@ public struct SnapshotArchive: Sendable {
     }
 }
 
-/// 計画点を座標簿の行にする。既存の名前は飛ばす。座標の計算は既存の `SitePlane.inverse` だけを使う。
+/// 計画点を座標簿の行にする。同じ名前で同じ座標の点は飛ばす。座標の計算は既存の `SitePlane.inverse` だけを使う。
 public enum SnapshotBookImport {
-    public static func candidates(from snap: SurveySnapshot, existingNames: Set<String>, recordedAt: Date) -> SnapshotImportResult {
-        let existingKeys = Set(existingNames.map(PointName.key))
+    public static func candidates(from snap: SurveySnapshot, existing: [CoordinateBookEntry], recordedAt: Date) -> SnapshotImportResult {
+        var kept = existing
         var added: [CoordinateBookEntry] = []
         var skipped: [String] = []
         var missing: [String] = []
-        var seen = existingKeys
+        let world = snap.siteCrs.flatMap { try? SiteCrs($0) }
         for point in snap.plan {
-            let key = PointName.key(point.name)
-            if seen.contains(key) {
-                skipped.append(point.name)
-                continue
-            }
             guard let northing = point.northing, let easting = point.easting,
-                  let geo = SitePlane.inverse(northing: northing, easting: easting, crs: snap.crs) else {
+                  let geo = inverse(northing: northing, easting: easting, crs: snap.crs, world: world) else {
                 missing.append(point.name)
                 continue
             }
-            seen.insert(key)
-            added.append(CoordinateBookEntry(
+            let entry = CoordinateBookEntry(
                 name: point.name,
                 latitudeDegrees: geo.latitude,
                 longitudeDegrees: geo.longitude,
@@ -182,17 +176,36 @@ public enum SnapshotBookImport {
                 recordedAt: recordedAt,
                 kind: point.kind ?? "計画点",
                 source: "snapshot"
-            ))
+            )
+            if CoordinateBookIdentity.containsIdentical(entry, in: kept) {
+                skipped.append(point.name)
+                continue
+            }
+            kept.append(entry)
+            added.append(entry)
         }
         return SnapshotImportResult(added: added, skippedNames: skipped, missingCoordinates: missing)
     }
 
-    /// 座標簿へ入れる。同じ名前は上書きしない。`CoordinateBookStore.upsert` は同名を書き換えるので、先に除く。
+    public static func candidates(from snap: SurveySnapshot, existingNames: Set<String>, recordedAt: Date) -> SnapshotImportResult {
+        _ = existingNames
+        return candidates(from: snap, existing: [], recordedAt: recordedAt)
+    }
+
+    /// 世界の座標系の現場は、ファイルの中の設定だけで計算する（この端末が開いている別の現場の設定は使わない）。
+    private static func inverse(northing: Double, easting: Double, crs: String, world: SiteCrs?) -> (latitude: Double, longitude: Double)? {
+        if WorldSiteCRS.isWorld(crs) {
+            return world?.inverse(north: northing, east: easting, height: world?.definition.refH ?? 0).map { ($0.latitude, $0.longitude) }
+        }
+        return SitePlane.inverse(northing: northing, easting: easting, crs: crs)
+    }
+
+    /// 座標簿へ入れる。同じ記録は上書きしない。同じ名前で座標が違えば別の行として足す。
     @discardableResult
     public static func importPlan(from snap: SurveySnapshot, projectDirectory: URL, existingNames: Set<String>, recordedAt: Date) throws -> SnapshotImportResult {
-        var names = existingNames
-        names.formUnion(CoordinateBookStore.names(projectDirectory: projectDirectory))
-        let result = candidates(from: snap, existingNames: names, recordedAt: recordedAt)
+        _ = existingNames
+        let existing = CoordinateBookStore.entries(projectDirectory: projectDirectory)
+        let result = candidates(from: snap, existing: existing, recordedAt: recordedAt)
         if !result.added.isEmpty {
             try CoordinateBookStore.upsert(result.added, projectDirectory: projectDirectory)
         }

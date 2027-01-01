@@ -35,6 +35,8 @@ struct MeasureLogView: View {
                 if !SurveyBuild.basicMode {
                 Text("データ")
                     .font(SurveyType(28, .heavy))
+                ArtsQRReadButton()
+                ChildGuideButton(field: field)
                 }
                 if !SurveyBuild.basicMode {
                 Button {
@@ -104,14 +106,15 @@ struct MeasureLogView: View {
                 )
                 }
                 if !SurveyBuild.basicMode, field.operation.showsAdvanced {
-                    Text("今の作業「\(field.workCatalog.selected.title)」で点を残します。点名は頭のアルファベットと連番です。下見で取った点は捨てず、あとから測量点の座標に乗せ替えられます。")
+                    Text("今の作業「\(field.workCatalog.selected.title)」で点を残します。点名は頭の文字と連番です。下見で取った点は捨てず、あとから測量点の座標に乗せ替えられます。")
                         .font(SurveyType(16, .semibold))
                         .foregroundStyle(SurveyColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     TextField("点名の頭（T）", text: prefixBinding)
                         .textFieldStyle(.roundedBorder)
-                        .textInputAutocapitalization(.characters)
+                        .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .accessibilityIdentifier("point-prefix")
                     if let folder = field.drawing.activeRecordFolder {
                         Text("この頭文字は記録 \(folder) に残します。")
                             .font(SurveyType(13, .semibold))
@@ -226,13 +229,8 @@ struct MeasureLogView: View {
                 #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                 if let session = field.rtkSession {
                     RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                        Task {
-                            if await billing.confirmAccess(to: .ntripRTK) {
-                                field.openRTK()
-                            } else {
-                                showsPaywall = true
-                            }
-                        }
+                        // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う。
+                        field.openRTK()
                     }
                 }
                 #endif
@@ -244,7 +242,7 @@ struct MeasureLogView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .accessibilityIdentifier("rtk-status")
-                Text("ViDoc \(session.vidocLine)")
+                Text("\(session.receiverModel.name) \(session.vidocLine)")
                     .font(SurveyType(15, .heavy))
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -309,7 +307,7 @@ struct MeasureLogView: View {
         case .clas: quality = "CLAS"
         case .standalone, .none: quality = "単独"
         }
-        let place = session.mode == .rtk ? "ViDoc" : "iPhone"
+        let place = session.mode == .rtk ? session.receiverModel.name : "iPhone"
         return session.message.isEmpty ? "\(place) \(quality)" : "\(place) \(quality) \(session.message)"
     }
     #endif

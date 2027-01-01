@@ -48,6 +48,8 @@ public struct SurveySnapshot: Codable, Equatable, Sendable {
     public var siteID: String
     public var siteNo: String?
     public var crs: String
+    /// 世界の座標系の現場だけ。受け取った端末が業務口に触れずに計算できるように、設定の中身を持たせる。
+    public var siteCrs: SiteCrsDefinition?
     public var createdAt: String
     public var createdBy: String?
     public var assignVersion: Int?
@@ -77,8 +79,10 @@ public struct SurveySnapshot: Codable, Equatable, Sendable {
         reviews: SnapshotReviews = SnapshotReviews(),
         assignment: [SnapshotAssignmentRow] = [],
         controlPoints: [ControlPoint] = [],
-        corrections: CorrectionStore = CorrectionStore()
+        corrections: CorrectionStore = CorrectionStore(),
+        siteCrs: SiteCrsDefinition? = nil
     ) {
+        self.siteCrs = siteCrs
         self.format = format
         self.version = version
         self.siteID = siteID
@@ -181,7 +185,8 @@ public enum SurveySnapshotCodec {
         savedAssignment: [String: String],
         pointNames: [String: String],
         controlPoints: [ControlPoint],
-        corrections: CorrectionStore
+        corrections: CorrectionStore,
+        siteCrs: SiteCrsDefinition? = nil
     ) throws -> SurveySnapshot {
         let site = siteID.trimmingCharacters(in: .whitespacesAndNewlines)
         let system = crs.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,7 +208,8 @@ public enum SurveySnapshotCodec {
             reviews: reviews,
             assignment: rows,
             controlPoints: controlPoints,
-            corrections: corrections
+            corrections: corrections,
+            siteCrs: siteCrs
         )
         snap.parts = try hashes(of: snap)
         return snap
@@ -246,7 +252,7 @@ public enum SurveySnapshotCodec {
         let computed: [String: SnapshotPart]
         do { computed = try hashes(of: snap) }
         catch { return .unreadable }
-        for name in partNames {
+        for name in partNames + (snap.siteCrs == nil && snap.parts["siteCrs"] == nil ? [] : ["siteCrs"]) {
             guard let stored = snap.parts[name] else { return .missingPart(name) }
             guard let now = computed[name], stored.sha256 == now.sha256, stored.count == now.count else {
                 return .hashMismatch(name)
@@ -259,7 +265,7 @@ public enum SurveySnapshotCodec {
     public static func fileSHA256(_ data: Data) -> String { SHA256Hex.of(data) }
 
     public static func hashes(of snap: SurveySnapshot) throws -> [String: SnapshotPart] {
-        [
+        var parts = [
             "plan": try part(snap.plan, count: snap.plan.count),
             "observations": try part(snap.observations, count: snap.observations.count),
             "reviews": try part(snap.reviews, count: snap.reviews.count),
@@ -267,6 +273,8 @@ public enum SurveySnapshotCodec {
             "controlPoints": try part(snap.controlPoints, count: snap.controlPoints.count),
             "corrections": try part(snap.corrections, count: snap.corrections.corrections.count),
         ]
+        if let siteCrs = snap.siteCrs { parts["siteCrs"] = try part(siteCrs, count: 1) }
+        return parts
     }
 
     public static func fileName(for snap: SurveySnapshot) -> String {
@@ -324,7 +332,8 @@ public enum SnapshotBuilder {
             savedAssignment: store.assignment.saved,
             pointNames: store.assignment.pointNames,
             controlPoints: store.controls.points,
-            corrections: store.controls.corrections
+            corrections: store.controls.corrections,
+            siteCrs: WorldSiteCRS.zone(crs).flatMap(WorldCrsRegistry.find)?.definition
         )
     }
 }

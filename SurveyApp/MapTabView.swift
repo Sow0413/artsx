@@ -16,15 +16,34 @@ struct MapTabView: View {
     @Binding var showsDrawingImport: Bool
     var onOpenCommandTower: (() -> Void)? = nil
     @State private var chromeHeight: CGFloat = 0
+    /// 地図の測点名の一覧は押した時だけ開く（常に出すと地図を隠す。2026-12-21 captain）。
+    @State private var showsSiteNames = false
     @State private var showsPaywall = false
+    @State private var stakeoutFolded = false
+    @State private var stakeKeepPressed = false
 
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 if field.tab == .map {
-                    AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        HStack(alignment: .center, spacing: 8) {
+                            AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                                .frame(maxWidth: .infinity)
+                            if SurveyBuild.basicMode {
+                                siteStatusChip
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
                         .padding(.horizontal, 8)
                         .padding(.top, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("map-status-row")
+                    } else {
+                        AccuracyBadgeView(badge: field.badge, stage: field.stageTransition.stage, compact: true)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+                    }
                     if SurveyBuild.basicMode, let message = field.coordinateMessage {
                         Text(message)
                             .font(SurveyType(13, .heavy))
@@ -49,6 +68,15 @@ struct MapTabView: View {
                         .padding(8)
                         .background(SurveyColor.card)
                         .accessibilityIdentifier("draw-overlay-status")
+                }
+                if !field.zumenMapPaths.isEmpty || !field.childMapPaths.isEmpty || !field.kuiMapPaths.isEmpty {
+                    Text("合わせた図面を地図に出しています")
+                        .font(SurveyType(14, .heavy))
+                        .foregroundStyle(SurveyColor.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(SurveyColor.card)
+                        .accessibilityIdentifier("zumen-map-overlay")
                 }
                 if SurveyBuild.basicMode, field.drawing.overlayCapped, let note = field.drawing.message {
                     Text(note)
@@ -135,7 +163,8 @@ struct MapTabView: View {
                     #if !SURVEY_PLAYGROUND && canImport(CoreBluetooth) && canImport(Network)
                     if let session = field.rtkSession {
                         RTKEntryButton(connected: session.mode == .rtk && session.deviceConnected, fix: session.fix) {
-                            openPaid(.ntripRTK) { field.openRTK() }
+                            // RTK 画面は誰でも開ける（一番上に立場の帯）。有料の確かめは中の「接続」で行う（2026-12-21）。
+                            field.openRTK()
                         }
                     }
                     #endif
@@ -280,6 +309,8 @@ struct MapTabView: View {
             }
             .background(SurveyColor.mapBackdrop)
         }
+        .keyboardDoneButton()
+        .dismissKeyboardOnOutsideTap()
         .overlay(alignment: .top) {
             if ProcessInfo.processInfo.arguments.contains("-uitestScene") {
                 HStack(spacing: 12) {
@@ -322,14 +353,81 @@ struct MapTabView: View {
             PaywallView()
         }
         .sheet(isPresented: Binding(
-            get: { field.mapTargetVisible },
-            set: { if !$0 { field.dismissMapTarget() } }
+            get: { field.tab == .map && field.mapTargetVisible && !stakeoutFolded },
+            set: { presented in
+                if !presented && !stakeoutFolded && field.tab == .map { field.dismissMapTarget() }
+            }
         )) {
             mapTargetCard
-                .presentationDetents([.height(field.precisionStakeout ? 660 : 280)])
+                .presentationDetents([.height(stakeoutCardHeight)])
                 .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(field.precisionStakeout ? 660 : 280)))
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(stakeoutCardHeight)))
+                .modifier(StakeoutKeyboardPin())
         }
+        .overlay(alignment: .bottom) {
+            if field.tab == .map && field.mapTargetVisible && stakeoutFolded {
+                stakeoutFoldStrip
+            }
+        }
+        .onChange(of: field.mapTargetVisible) { _, visible in
+            if !visible {
+                stakeoutFolded = false
+                stakeKeepPressed = false
+            }
+        }
+        .onChange(of: field.basicTarget?.name) { _, _ in
+            stakeKeepPressed = false
+        }
+    }
+
+    /// 低い画面ではカードを画面の高さに合わせ、精密のときは中を送る。
+    private var stakeoutCardHeight: CGFloat {
+        let screen = UIScreen.main.bounds.height
+        if field.precisionStakeout {
+            return min(800, max(460, screen * 0.88))
+        }
+        if screen < 700 {
+            return min(560, max(440, screen * 0.78))
+        }
+        return min(620, max(500, screen * 0.68))
+    }
+
+    private var stakeoutShortScreen: Bool {
+        UIScreen.main.bounds.height < 700
+            || (UIDevice.current.userInterfaceIdiom == .pad && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
+    }
+
+    private var stakeoutBubbleSize: CGFloat {
+        stakeoutShortScreen ? 36 : 56
+    }
+
+    private var stakeoutActive: Bool {
+        field.basicTarget != nil || field.cadStaking
+    }
+
+    private var stakeoutFoldStrip: some View {
+        HStack(spacing: 12) {
+            Text("測設中　\(targetTitle)")
+                .font(SurveyType(16, .heavy))
+                .foregroundStyle(SurveyColor.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityIdentifier("stakeout-folded")
+            Spacer(minLength: 8)
+            Button("開く") { stakeoutFolded = false }
+                .font(SurveyType(16, .heavy))
+                .foregroundStyle(SurveyColor.blue)
+                .accessibilityIdentifier("stakeout-unfold")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap)
+        .background(SurveyColor.background)
+        .overlay(alignment: .top) {
+            Rectangle().fill(SurveyColor.line).frame(height: SurveyColor.stroke)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("stakeout-fold-strip")
     }
 
     private func openPaid(_ feature: PaidFeature, action: @escaping () -> Void) {
@@ -370,14 +468,20 @@ struct MapTabView: View {
     private struct StakeoutGuideBlock: View {
         var lines: StakeoutLines
         var compact = false
+        var hideOffsets = false
+        var hideDistance = false
 
         var body: some View {
             VStack(alignment: .leading, spacing: 2) {
                 guideLine(lines.zone, "stakeout-zone")
                 guideLine(lines.name, "stakeout-name")
-                guideLine(lines.distance, "stakeout-distance")
-                if !lines.north.isEmpty { guideLine(lines.north, "stakeout-north") }
-                if !lines.east.isEmpty { guideLine(lines.east, "stakeout-east") }
+                if !hideDistance {
+                    guideLine(lines.distance, "stakeout-distance")
+                }
+                if !hideOffsets {
+                    if !lines.north.isEmpty { guideLine(lines.north, "stakeout-north") }
+                    if !lines.east.isEmpty { guideLine(lines.east, "stakeout-east") }
+                }
                 guideLine(lines.height, "stakeout-height")
             }
             .font(.system(size: compact ? 16 : 28, weight: .bold, design: .monospaced))
@@ -414,7 +518,8 @@ struct MapTabView: View {
                         .foregroundStyle(SurveyColor.amber)
                         .accessibilityIdentifier("cad-snap-kind")
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
+                HelpQuestionButton(anchor: .stakeout)
                 Button {
                     field.dismissMapTarget()
                 } label: {
@@ -423,104 +528,132 @@ struct MapTabView: View {
                         Text("測設をやめる")
                     }
                     .font(SurveyType(15, .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("stakeout-stop")
             }
-            if let offset = field.sameNameOffsetLine {
-                Text(offset)
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("same-name-offset")
+            if stakeoutActive {
+                Button("小さくする") { stakeoutFolded = true }
+                    .font(SurveyType(16, .heavy))
+                    .foregroundStyle(SurveyColor.blue)
+                    .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
+                    .accessibilityIdentifier("stakeout-fold")
             }
-            if let readout = field.precisionReadout {
-                PrecisionDial(readout: readout.close)
-                    .frame(height: 190)
-                    .accessibilityIdentifier("precision-dial")
-                Text(readout.close.forwardText)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .accessibilityIdentifier("precision-forward")
-                Text(readout.close.rightText)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .accessibilityIdentifier("precision-right")
-                if readout.close.northUp {
-                    Text("北基準")
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    stakeoutDistanceRow
+                    stakeoutHeightBlock
+                    StakeoutPoleHeight(
+                        line: field.poleHeightLine,
+                        meters: field.instrument.poleMeters,
+                        confirmed: field.instrument.poleHeightConfirmed,
+                        onCommit: { field.confirmPoleHeight($0) }
+                    )
+                    if let offset = field.sameNameOffsetLine {
+                        Text(offset)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("same-name-offset")
+                    }
+                    if let readout = field.precisionReadout {
+                        PrecisionDial(readout: readout.close)
+                            .frame(height: stakeoutShortScreen ? 140 : 190)
+                            .accessibilityIdentifier("precision-dial")
+                        if readout.close.northUp {
+                            Text("北基準")
+                                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SurveyColor.amber)
+                                .accessibilityIdentifier("precision-basis")
+                        }
+                        Text(readout.close.deltaXText)
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("precision-dx")
+                        Text(readout.close.deltaYText)
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .accessibilityIdentifier("precision-dy")
+                        Text("\(readout.xText)　\(readout.yText)")
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .accessibilityIdentifier("precision-xy")
+                        Text(readout.zText)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .accessibilityIdentifier("precision-z")
+                    }
+                    if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
+                        StakeoutGuideBlock(lines: lines, compact: true, hideOffsets: true, hideDistance: bigDistance == nil)
+                    }
+                    if field.cadPick != nil, !field.cadStaking {
+                        Button {
+                            openPaid(.cadStakeout) { field.stakeCadPick() }
+                        } label: {
+                            Text("ここへ測設")
+                                .font(SurveyType(20, .heavy))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundStyle(SurveyColor.onAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("cad-stake")
+                        if field.cadPick?.fromSheet == true, field.cadPick?.inBook != true {
+                            Button {
+                                field.addCadToBook()
+                            } label: {
+                                Text("座標簿に足す")
+                                    .font(SurveyType(20, .heavy))
+                                    .frame(maxWidth: .infinity, minHeight: 52)
+                                    .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .foregroundStyle(SurveyColor.text)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("cad-add")
+                        } else if field.cadPickShowsAddedNote {
+                            Text("座標簿に足しました（\(DrawingBookOrigin.label)）")
+                                .font(SurveyType(15, .heavy))
+                                .foregroundStyle(SurveyColor.muted)
+                                .accessibilityIdentifier("cad-added")
+                        }
+                    } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
+                        Button {
+                            field.stakeSelectedControlPoint()
+                        } label: {
+                            Text("測設")
+                                .font(SurveyType(20, .heavy))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundStyle(SurveyColor.onAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("stake-selected")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.top)
+            if stakeoutActive {
+                if stakeKeepPressed, let message = field.captureMessage {
+                    Text(message)
+                        .font(SurveyType(15, .heavy))
                         .foregroundStyle(SurveyColor.amber)
-                        .accessibilityIdentifier("precision-basis")
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("stakeout-recorded")
                 }
-                Text(readout.close.deltaXText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("precision-dx")
-                Text(readout.close.deltaYText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .accessibilityIdentifier("precision-dy")
-                Text(readout.close.deltaZText)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .foregroundStyle(SurveyColor.amber)
-                    .accessibilityIdentifier("precision-dz")
-                Text("\(readout.xText)　\(readout.yText)")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityIdentifier("precision-xy")
-                Text(readout.zText)
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityIdentifier("precision-z")
-            } else if let cutFill = field.stakeoutCutFill {
-                Text(cutFill)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .foregroundStyle(SurveyColor.amber)
-                    .accessibilityIdentifier("stakeout-cutfill")
-            }
-            if field.precisionReadout == nil, let headline = bigDistance {
-                Text(headline)
-                    .font(.system(size: 44, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.25)
-                    .accessibilityIdentifier(field.cadStaking ? "cad-distance" : "stakeout-big")
-                if field.cadStaking {
-                    Text(field.cadHint)
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .accessibilityIdentifier("cad-hint")
-                }
-            }
-            if field.precisionReadout == nil, let lines = field.basicStakeoutLines, field.basicTarget != nil {
-                StakeoutGuideBlock(lines: lines, compact: true)
-            }
-            if field.cadPick != nil, !field.cadStaking {
                 Button {
-                    openPaid(.cadStakeout) { field.stakeCadPick() }
+                    field.recordStake()
+                    stakeKeepPressed = true
                 } label: {
-                    Text("ここへ測設")
+                    Text("測設を残す")
                         .font(SurveyType(20, .heavy))
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .foregroundStyle(SurveyColor.onAccent)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("cad-stake")
-            } else if field.selectedControlPoint != nil, field.basicTarget == nil, !field.cadStaking {
-                Button {
-                    field.stakeSelectedControlPoint()
-                } label: {
-                    Text("測設")
-                        .font(SurveyType(20, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(SurveyColor.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(SurveyColor.onAccent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("stake-selected")
+                .accessibilityIdentifier("stakeout-record")
             }
             HStack(spacing: 16) {
                 Button("戻る") { field.dismissMapTarget() }
@@ -534,8 +667,10 @@ struct MapTabView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SurveyColor.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("map-target-card")
         .onAppear {
             if bigDistance == "到達" {
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -548,8 +683,90 @@ struct MapTabView: View {
         }
     }
 
+    /// 距離と方角を先に出し、気泡はその右。記録は止めない。
+    private var stakeoutDistanceRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let readout = field.precisionReadout {
+                    Text(readout.close.forwardText)
+                        .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .accessibilityIdentifier("precision-forward")
+                    Text(readout.close.rightText)
+                        .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .accessibilityIdentifier("precision-right")
+                } else {
+                    if let headline = bigDistance {
+                        Text(headline)
+                            .font(.system(size: stakeoutShortScreen ? 32 : 44, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.25)
+                            .accessibilityIdentifier(field.cadStaking ? "cad-distance" : "stakeout-big")
+                    } else if let lines = field.basicStakeoutLines, field.basicTarget != nil, !lines.distance.isEmpty {
+                        Text(lines.distance)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityIdentifier("stakeout-distance")
+                    }
+                    if field.cadStaking {
+                        Text(field.cadHint)
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityIdentifier("cad-hint")
+                    }
+                    if let lines = field.basicStakeoutLines, field.basicTarget != nil {
+                        if !lines.north.isEmpty {
+                            Text(lines.north)
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .accessibilityIdentifier("stakeout-north")
+                        }
+                        if !lines.east.isEmpty {
+                            Text(lines.east)
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .accessibilityIdentifier("stakeout-east")
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            RoundBubbleLevel(
+                pitchDegrees: field.receiverPitchDegrees,
+                rollDegrees: field.receiverRollDegrees,
+                diameter: stakeoutBubbleSize
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var stakeoutHeightBlock: some View {
+        if let readout = field.precisionReadout {
+            Text(readout.close.deltaZText)
+                .font(.system(size: stakeoutShortScreen ? 28 : 40, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .foregroundStyle(SurveyColor.amber)
+                .accessibilityIdentifier("precision-dz")
+        } else if let cutFill = field.stakeoutCutFill {
+            Text(cutFill)
+                .font(.system(size: stakeoutShortScreen ? 32 : 40, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .foregroundStyle(SurveyColor.amber)
+                .accessibilityIdentifier("stakeout-cutfill")
+        }
+    }
+
     private var targetTitle: String {
-        field.cadPick?.name ?? field.selectedControlPoint?.name ?? field.basicTarget?.name ?? "測設"
+        field.cadPick?.name ?? field.selectedControlPoint?.mapLabel ?? field.basicTarget.map(field.bookDisplayLabel) ?? "測設"
     }
 
     private var bigDistance: String? {
@@ -558,37 +775,29 @@ struct MapTabView: View {
         if lines.distance.contains("m") || lines.distance.contains("cm") || lines.distance.contains("km") {
             return "あと \(lines.distance)"
         }
+        // 系の警告は詳細行に1回だけ出す。見出しへ重ねない。
+        if lines.distance == "奈良の現場は第VI系です。" { return nil }
         return lines.distance
     }
 
     private var pinnedMapChrome: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                AttributionLabel()
-                Spacer(minLength: 8)
-                RecenterButton(following: field.followUser) {
-                    field.recenter()
-                }
-            }
+        VStack(alignment: .leading, spacing: 2) {
             if SurveyBuild.basicMode {
-                Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
-                    .font(SurveyType(16, .heavy))
-                    .accessibilityIdentifier("site-name")
                 if !field.bookZoneChoices.isEmpty {
                     HStack {
                         ForEach(field.bookZoneChoices.prefix(6), id: \.self) { zone in
-                            Button("\(zone)系") { field.acceptBookZone(zone) }
+                            Button(WorldCrsRegistry.label(zone)) { field.acceptBookZone(zone) }
                                 .accessibilityIdentifier("coord-zone-\(zone)")
                         }
                     }
-                    .font(SurveyType(15, .heavy))
+                    .font(SurveyType(13, .heavy))
                 }
                 if let conflict = field.drawing.zoneConflict {
                     Text(conflict)
-                        .font(SurveyType(15, .heavy))
+                        .font(SurveyType(13, .heavy))
                         .foregroundStyle(SurveyColor.text)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 4)
                         .background(SurveyColor.amberBackground)
                         .accessibilityIdentifier("zone-conflict")
                     HStack {
@@ -603,38 +812,102 @@ struct MapTabView: View {
                         }
                             .accessibilityIdentifier("keep-site-zone")
                     }
-                    .font(SurveyType(15, .heavy))
-                }
-                Text(field.drawing.placementReadout ?? "配置なし")
-                    .font(SurveyType(14, .heavy))
-                    .accessibilityIdentifier("placement-readout")
-                Text(field.siteReadout)
                     .font(SurveyType(13, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("site-readout")
+                }
+                if let placement = field.drawing.placementReadout {
+                    Text(placement)
+                        .font(SurveyType(12, .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("placement-readout")
+                }
             }
-            if SurveyBuild.basicMode, !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
-                Text("\(field.drawing.zone)系")
-                    .font(SurveyType(18, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("map-zone")
+            if let hit = field.crsSuggestion {
+                SiteCrsSuggestionButton(field: field, hit: hit)
             }
-            if SurveyBuild.basicMode, !field.mapMarks().isEmpty {
-                Text("測点 \(field.mapMarks().count)")
-                    .font(SurveyType(18, .heavy))
-                    .foregroundStyle(SurveyColor.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("survey-points")
+            // 現場の一行と、気泡・現在地は下部カードのすぐ上の同じ帯に置く（2026-12-26 captain）。
+            HStack(alignment: .center, spacing: 6) {
+                if SurveyBuild.basicMode, UIDevice.current.userInterfaceIdiom != .pad {
+                    siteStatusChip
+                }
+                Spacer(minLength: 4)
+                if !(field.mapTargetVisible && !stakeoutFolded) {
+                    RoundBubbleLevel(
+                        pitchDegrees: field.receiverPitchDegrees,
+                        rollDegrees: field.receiverRollDegrees
+                    )
+                }
+                RecenterButton(following: field.followUser) {
+                    field.recenter()
+                }
             }
+            // 出典は現在地の枠のすぐ上に右寄せ（2026-12-21 captain）。
+            AttributionLabel()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 12)
     }
 
+    /// 現場名・系・測点数・測点名を、下部カードの上の一行に収める。
+    private var siteStatusChip: some View {
+        HStack(spacing: 6) {
+            Text(field.switchNote.isEmpty ? (field.drawing.project?.name ?? "現場なし") : field.switchNote)
+                .font(SurveyType(12, .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityIdentifier("site-name")
+            if !field.drawing.mapPaths.isEmpty || field.drawing.zoneConflict != nil {
+                Text(WorldCrsRegistry.label(field.drawing.zone))
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("map-zone")
+            }
+            if !field.mapMarks().isEmpty {
+                Text("測点 \(field.mapMarks().count)")
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("survey-points")
+                // 測点名の一覧は地図に出し続けず、押した時だけ別の画面で開く（2026-12-21 captain）。
+                Button("測点名を見る") { showsSiteNames = true }
+                    .font(SurveyType(12, .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityValue(field.siteReadout)
+                    .accessibilityIdentifier("site-readout-toggle")
+                    .sheet(isPresented: $showsSiteNames) {
+                        NavigationStack {
+                            ScrollView {
+                                Text(field.siteReadout)
+                                    .font(SurveyType(16, .heavy))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding()
+                                    .textSelection(.enabled)
+                                    .accessibilityIdentifier("site-readout")
+                            }
+                            .navigationTitle("測点名")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("閉じる") { showsSiteNames = false }
+                                        .accessibilityIdentifier("site-readout-close")
+                                }
+                            }
+                        }
+                        .presentationDetents([.medium, .large])
+                    }
+            }
+        }
+        .foregroundStyle(SurveyColor.text)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: MapChromeMetrics.tap, alignment: .leading)
+        .mapGlassPlate(corner: 12)
+    }
+
     private var scrollingChrome: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 4) {
                 if !SurveyBuild.basicMode, field.selectedControlPoint != nil || field.benchmark != nil {
                     BenchmarkCard(field: field)
                         .frame(maxHeight: 460)
@@ -660,10 +933,18 @@ struct MapTabView: View {
                         onStature: SurveyBuild.basicMode ? nil : { field.showsStature = true },
                         showsLevel: !SurveyBuild.basicMode && field.stature.style == .sight,
                         levelTilt: field.sightTiltRadians,
+                        poleLine: field.poleHeightLine,
+                        poleMeters: field.instrument.poleMeters,
+                        poleConfirmed: field.instrument.poleHeightConfirmed,
+                        onPole: { field.confirmPoleHeight($0) },
+                        r10TiltLine: field.r10TiltLine,
+                        onR10Tilt: field.r10Tilt?.state == .off ? nil : { field.showsR10Tilt = true },
                         onRecord: { field.stageMapObservation() },
                         onGCP: { field.stageMapGCP() },
                         gcpEnabled: field.canStageGCP,
-                        rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil
+                        rawStatus: field.rawCaptureStatus == "記録中" ? "記録中" : nil,
+                        height: SiteHeightText(field: field),
+                        previewNote: field.mapPreviewNote
                     )
                         .frame(maxWidth: 560)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -721,7 +1002,7 @@ struct MapTabView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.bottom, 6)
             .frame(maxWidth: 640)
     }
 
@@ -789,7 +1070,7 @@ struct MapLoadMenu: View {
             Button("座標を読み込む") { CoordinateImport.start(field: field) }
                 .accessibilityIdentifier("import-coordinates")
             Menu(field.zoneChoiceLabel) {
-                ForEach(PlaneZoneLabel.pickerZones(), id: \.self) { zone in
+                ForEach(PlaneZoneLabel.pickerZones(site: field.drawing.zone), id: \.self) { zone in
                     Button(PlaneZoneLabel.button(zone)) {
                         field.chooseCoordinateZone(zone)
                     }
@@ -808,7 +1089,7 @@ struct MapLoadMenu: View {
             }
             .accessibilityIdentifier("toggle-tiles")
             if field.selectedControlPoint == nil, field.cadPick == nil, let point = field.nearestShownMark() {
-                Button(point.name) { field.selectControlPoint(point.id) }
+                Button(point.mapLabel) { field.selectControlPoint(point.id) }
                     .accessibilityIdentifier("pick-imported-point")
             }
             if ProcessInfo.processInfo.arguments.contains("-surveyUITest"), !field.drawing.mapPaths.isEmpty {
@@ -917,5 +1198,16 @@ private struct PrecisionDial: View {
         let radians = bearing * .pi / 180
         let radius = max(ring * pixels * 0.88, 26)
         return CGSize(width: sin(radians) * radius, height: -cos(radians) * radius)
+    }
+}
+
+/// iPad の測設シートは、キーボードを閉じても位置を大きく動かさない。
+private struct StakeoutKeyboardPin: ViewModifier {
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.ignoresSafeArea(.keyboard)
+        } else {
+            content
+        }
     }
 }

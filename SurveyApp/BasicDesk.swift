@@ -8,6 +8,7 @@ private enum BasicPage: Hashable {
     case ledger
     case export
     case setup
+    case help
 }
 
 /// ベーシックの現場、データ管理、書き出し。測設は出すタブ。ほかの測量機能は出さない。
@@ -22,8 +23,13 @@ struct BasicDesk: View {
     @State private var presentingFile = false
     @State private var file: BasicFile = .importBook
     @State private var path: [BasicPage] = []
+    @State private var helpTopicID: String?
     @State private var confirmImport = false
     @State private var confirmRestore = false
+    @StateObject private var zumenSend = ZumenSendSession()
+    @StateObject private var zumenAlign = ZumenAlignSession()
+    @StateObject private var zumenChild = ZumenChildSession()
+    @StateObject private var kui = KuiSession()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -33,6 +39,8 @@ struct BasicDesk: View {
                         .font(SurveyType(18, .heavy))
                         .lineLimit(1)
                         .accessibilityIdentifier("purpose-home")
+                    ArtsQRReadButton()
+                    ChildGuideButton(field: field)
                     if field.drawing.project != nil, stagedCount == 0 {
                         guideButton(
                             title: "地図で記録",
@@ -83,6 +91,16 @@ struct BasicDesk: View {
                         identifier: "open-export",
                         page: .export
                     )
+                    menuTile(
+                        title: "使い方",
+                        systemImage: "questionmark.circle",
+                        detail: "手順を読む。圏外でも使えます。",
+                        status: "項目一覧",
+                        badge: nil,
+                        emphasized: false,
+                        identifier: "open-help",
+                        page: .help
+                    )
                 }
                 .padding(20)
                 .padding(.bottom, 92)
@@ -98,6 +116,7 @@ struct BasicDesk: View {
                 case .ledger: ledgerPage
                 case .export: exportPage
                 case .setup: setupPage
+                case .help: helpPage
                 }
             }
         }
@@ -223,6 +242,34 @@ struct BasicDesk: View {
         }
     }
 
+    private var helpPage: some View {
+        HelpHomePage(topicID: $helpTopicID)
+            .background(SurveyColor.background)
+            .foregroundStyle(SurveyColor.text)
+            .navigationTitle(helpTopicID == nil ? "使い方" : "説明")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(SurveyColor.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        if helpTopicID != nil {
+                            helpTopicID = nil
+                        } else if !path.isEmpty {
+                            path.removeLast()
+                        }
+                    } label: {
+                        Label("戻る", systemImage: "chevron.left")
+                            .font(SurveyType(18, .heavy))
+                            .frame(minWidth: 56, minHeight: 56)
+                    }
+                    .accessibilityIdentifier("data-back")
+                }
+            }
+            .onDisappear { helpTopicID = nil }
+    }
+
     private var sitePage: some View {
         subpage(title: "現場管理", identifier: "screen-site") {
             Text("現場管理")
@@ -267,6 +314,24 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("site-result")
             }
             if field.drawing.project != nil {
+                TextField("点名の頭（T）", text: prefixBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("point-prefix")
+                if let next = field.nextPointName {
+                    Text("次の点名は \(next)")
+                        .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier("next-point-name")
+                } else {
+                    Text("点名の頭は、空や見えない文字を除いて30文字までにしてください。")
+                        .font(SurveyType(15, .semibold))
+                        .accessibilityIdentifier("prefix-error")
+                }
+                TextField("この端末の名前", text: deviceBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("device-name")
+                SiteCrsRow(field: field)
                 guideButton(title: "地図で記録", systemImage: "location.fill", identifier: "go-map-from-site", prominent: true) {
                     field.tab = .map
                 }
@@ -311,9 +376,14 @@ struct BasicDesk: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text("座標簿")
-                .font(SurveyType(18, .heavy))
-                .accessibilityIdentifier("basic-book")
+            ZumenLedgerSection(field: field, session: zumenSend, align: zumenAlign, child: zumenChild, kui: kui)
+            HStack(alignment: .center, spacing: 8) {
+                Text("座標簿")
+                    .font(SurveyType(18, .heavy))
+                    .accessibilityIdentifier("basic-book")
+                Spacer(minLength: 8)
+                HelpQuestionButton(anchor: .sameName)
+            }
             if let note = field.bookNote {
                 Text(note)
                     .font(SurveyType(18, .heavy))
@@ -323,7 +393,7 @@ struct BasicDesk: View {
                 Text("系を選んでください。")
                     .font(SurveyType(16, .semibold))
                 ForEach(field.bookZoneChoices, id: \.self) { zone in
-                    Button("\(zone)系") { field.acceptBookZone(zone) }
+                    Button(WorldCrsRegistry.label(zone)) { field.acceptBookZone(zone) }
                         .accessibilityIdentifier("book-zone-\(zone)")
                 }
             }
@@ -334,25 +404,44 @@ struct BasicDesk: View {
                     .foregroundStyle(SurveyColor.muted)
             }
             ForEach(points) { entry in
+                let shared = CoordinateBookIdentity.sharesName(entry, among: points)
+                let nameID = shared ? "book-name-\(entry.name)-\(entry.id)" : "book-name-\(entry.name)"
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(entry.name)  \(entry.kind ?? "")")
+                    Text(shared ? "\(field.bookDisplayLabel(entry))  \(entry.kind ?? "")" : "\(entry.name)  \(entry.kind ?? "")")
                         .font(SurveyType(16, .heavy))
+                        .accessibilityIdentifier(nameID)
+                    if let name2 = entry.name2, !name2.isEmpty {
+                        if shared {
+                            // 同名のときは題に日時と名前2が入る。同じ名前2を重ねて出さない。
+                            Color.clear
+                                .frame(width: 0, height: 0)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityIdentifier("book-name2-\(entry.name)-\(entry.id)")
+                                .accessibilityLabel(name2)
+                        } else {
+                            Text(name2)
+                                .font(SurveyType(14, .semibold))
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityIdentifier("book-name2-\(entry.name)")
+                                .accessibilityLabel(name2)
+                        }
+                    }
                     Text(SitePlaneText.line(
                         latitudeDegrees: entry.latitudeDegrees,
                         longitudeDegrees: entry.longitudeDegrees,
                         zone: field.drawing.zone
                     ))
                         .font(SurveyType(15, .heavy))
-                        .accessibilityIdentifier("book-ll-\(entry.name)")
+                        .accessibilityIdentifier(shared ? "book-ll-\(entry.id)" : "book-ll-\(entry.name)")
                     Text(line(entry))
                         .font(SurveyType(13, .semibold))
                         .foregroundStyle(SurveyColor.muted)
                     HStack(alignment: .top, spacing: 10) {
-                        DeskTile(title: "ここへ", systemImage: "location.fill", identifier: "aim-\(entry.name)") {
+                        DeskTile(title: "ここへ", systemImage: "location.fill", identifier: shared ? "aim-\(entry.id)" : "aim-\(entry.name)") {
                             field.aimBasic(entry)
                         }
                         DeskTile(title: "名前", systemImage: "textformat") {
-                            editing = entry.name
+                            editing = entry.id
                             pointName = entry.name
                         }
                     }
@@ -365,7 +454,7 @@ struct BasicDesk: View {
                     .accessibilityIdentifier("basic-point-name")
                 HStack(alignment: .top, spacing: 10) {
                     DeskTile(title: "点名を変える", systemImage: "pencil", identifier: "basic-point-rename") {
-                        field.renameBasicPoint(from: editing, to: pointName)
+                        field.renameBasicPoint(recordID: editing, to: pointName)
                         editing = ""
                     }
                     Color.clear.frame(maxWidth: .infinity)
@@ -508,12 +597,20 @@ struct BasicDesk: View {
     }
 
 
+    private var prefixBinding: Binding<String> {
+        Binding(get: { field.pointPrefix }, set: { field.setPointPrefix($0) })
+    }
+
+    private var deviceBinding: Binding<String> {
+        Binding(get: { field.deviceName }, set: { field.setDeviceName($0) })
+    }
+
     private var projectBinding: Binding<String?> {
         Binding(
             get: { field.drawing.project?.id },
             set: { id in
                 guard let id, let project = field.drawing.projects.first(where: { $0.id == id }) else { return }
-                field.drawing.select(project)
+                field.selectProject(named: project.name)
             }
         )
     }
@@ -552,7 +649,8 @@ struct BasicDesk: View {
         case nil: quality = ""
         }
         let accuracy = String(format: "±%.2fm", entry.horizontalAccuracyMeters)
-        return "\(quality) \(accuracy) \(entry.source ?? "")"
+        let source = CoordinateBookIdentity.visibleSource(entry.source)
+        return "\(quality) \(accuracy) \(source)"
     }
 }
 

@@ -19,13 +19,23 @@ struct DrawingCamera: Equatable {
 /// 図面タブの状態。DXF の原本は設計フォルダに置き、合わせは別の版として足す。
 final class DrawingSession: ObservableObject {
     @Published private(set) var projects: [SurveyProject] = []
-    @Published private(set) var project: SurveyProject?
+    @Published private(set) var project: SurveyProject? {
+        didSet {
+            // 前の現場の標高を持ち込まない。
+            guard project?.name != oldValue?.name else { return }
+            showHeights(project.flatMap { try? ProjectStore.projectDirectory($0.name, at: projectsRoot) }.flatMap { SiteCrsStore.heights($0) })
+        }
+    }
+    /// 日本の平面直角の現場で使う標高のデータ。
+    @Published private(set) var heights: SiteHeights?
     @Published private(set) var document: DrawingDocument?
     @Published private(set) var fileName: String?
     @Published var zone = 9
     @Published var axis: DrawingAxis = .cadEastNorth
     @Published private(set) var zoneChoices: [Int] = Array(1...19)
     @Published private(set) var placementNote: String?
+    /// 系が分かれる都道県で選んだ区域（告示第9号の言葉）。都道府県を変えたら消す。
+    @Published private(set) var zoneArea: String?
     @Published private(set) var warning: ZoneWarning?
     @Published private(set) var suggestion: ZoneSuggestion?
     @Published private(set) var pairs: [AlignmentPair] = []
@@ -216,7 +226,7 @@ final class DrawingSession: ObservableObject {
         inspection = nil
         pendingAlignment = nil
         zoneConflict = nil
-        let active = AlignmentChoice.current(alignments, lastUsedID: stored.lastAlignmentID)
+        let active = AlignmentChoice.current(AlignmentChoice.usable(alignments, zone: committedZone), lastUsedID: stored.lastAlignmentID)
         let choice = ZoneConflict.onSelect(projectZone: committedZone, alignmentZone: active?.zone)
         zoneConflict = choice.notice
         if let active, choice.usesAlignment {
@@ -448,7 +458,7 @@ final class DrawingSession: ObservableObject {
     /// 固定した合わせと系が違うときは知らせて、系も合わせも変えない。
     @discardableResult
     func noteCommittedZone(_ number: Int, source: ZoneSource = .chosen) -> Bool {
-        guard PlaneRectangular.zone(number) != nil else { return false }
+        guard PlaneRectangular.isKnown(number) else { return false }
         let recordZone = placementFrozen ? alignments.first { $0.id == activeAlignmentID }?.zone : nil
         let step = SiteZoneFlow.changeZone(
             zone: zone,
@@ -477,20 +487,113 @@ final class DrawingSession: ObservableObject {
     }
 
     func setPrefecture(_ raw: String?, latitude: Double?, longitude: Double?) {
+        if zone >= SiteCrsDefinition.firstID { return }
         let name = raw.flatMap { PlaneZoneCatalog.named($0)?.name }
+        zoneArea = nil
         project?.prefecture = name
         persistProject()
         refreshPlacement(latitude: latitude, longitude: longitude, overrideZone: true)
     }
 
+    /// 区域を選ぶと系が決まる。決めた系は人が選んだ系と同じ扱いで保存する。
+    func chooseZoneArea(_ id: String) {
+        guard let area = PlaneZoneAreas.areas.first(where: { $0.id == id }) else { return }
+        if zone >= SiteCrsDefinition.firstID { return }
+        if let prefecture = project?.prefecture, PlaneZoneCatalog.named(prefecture)?.name != area.prefecture { return }
+        if !zoneChoices.contains(area.zone) { zoneChoices = (zoneChoices + [area.zone]).sorted() }
+        zoneArea = area.id
+        setZone(area.zone)
+        placementNote = "\(area.label)は\(PlaneZoneLabel.button(area.zone))です。"
+    }
+
+    /// 現在地の経緯度を告示の区域に当てた候補。系は変えない。人が区域を選ぶと確定する。
+    func positionZone(latitude: Double?, longitude: Double?) -> PlaneZoneCandidates? {
+        guard let latitude, let longitude else { return nil }
+        guard let record = project?.prefecture.flatMap({ PlaneZoneCatalog.named($0) }) else { return nil }
+        if record.decidesZone || !record.contains(latitude: latitude, longitude: longitude) { return nil }
+        guard let found = PlaneZoneAreas.candidatesFor(latitude: latitude, longitude: longitude, prefecture: record.name) else { return nil }
+        return found.areas.isEmpty ? nil : found
+    }
+
+    func zoneAreaOptions(latitude: Double?, longitude: Double?) -> [PlaneZoneArea] {
+        let all = project?.prefecture.map { PlaneZoneAreas.areas(prefecture: $0) } ?? []
+        guard let first = positionZone(latitude: latitude, longitude: longitude)?.areas else { return all }
+        return first + all.filter { area in !first.contains(area) }
+    }
+
     func setZone(_ number: Int) {
-        guard PlaneRectangular.zone(number) != nil else { return }
+        guard PlaneRectangular.isKnown(number) else { return }
         noteCommittedZone(number, source: .chosen)
         refresh()
         rebuildStationLine()
     }
 
+    /// 国と座標系の画面で、人が確かめて確定した。位置が変わっても、ここ以外では変えない。
+    private func showHeights(_ next: SiteHeights?) {
+        heights = next
+        WorldCrsRegistry.heights = next
+    }
+
+    /// 日本の平面直角の現場の標高を決める。nil なら楕円体高のまま。
+    @discardableResult
+    func setHeights(_ next: SiteHeights?) -> Bool {
+        guard let current = project else {
+            message = "先にプロジェクトを作ってください。"
+            return false
+        }
+        do {
+            try SiteCrsStore.saveHeights(next, directory: ProjectStore.projectDirectory(current.name, at: projectsRoot))
+        } catch {
+            message = "標高のデータを保存できませんでした。"
+            return false
+        }
+        showHeights(next)
+        return true
+    }
+
+    func confirmCrs(_ definition: SiteCrsDefinition, geoid: CrsGeoidGrid?) -> Bool {
+        guard let current = project else {
+            message = "先にプロジェクトを作ってください。"
+            return false
+        }
+        do {
+            let directory = try ProjectStore.projectDirectory(current.name, at: projectsRoot)
+            _ = try SiteCrsStore.confirm(current, definition: definition, geoid: geoid, directory: directory)
+        } catch {
+            message = (error as? CrsError)?.message ?? "座標系を保存できませんでした。"
+            return false
+        }
+        // 前の座標系で作った図面の合わせは使えない。記録は残し、使うのをやめる。
+        let dropped = dropAlignment()
+        guard noteCommittedZone(definition.id, source: .chosen) else { return false }
+        project?.crs = definition
+        persistProject()
+        zoneChoices = [definition.id]
+        placementNote = "\(definition.name)で確定しています。"
+        refresh()
+        rebuildStationLine()
+        message = "\(definition.name)に決めました。" + (dropped ? "前の座標系で作った図面の合わせは使っていません。合わせ直してください。" : "")
+        return true
+    }
+
+    /// 使っている図面の合わせを外す。合わせが無ければ false。
+    private func dropAlignment() -> Bool {
+        guard activeAlignmentID != nil || !pairs.isEmpty else { return false }
+        releaseFreeze()
+        activeAlignmentID = nil
+        pairs = []
+        fit = nil
+        project?.lastAlignmentID = nil
+        return true
+    }
+
     func refreshPlacement(latitude: Double?, longitude: Double?, overrideZone: Bool) {
+        // 世界の座標系で確定した現場は、都道府県や図面の位置から系を変えない。
+        if zone >= SiteCrsDefinition.firstID {
+            zoneChoices = [zone]
+            placementNote = "\(WorldCrsRegistry.label(zone))で確定しています。"
+            return
+        }
         guard let document, !document.bounds.isEmpty else {
             if let name = project?.prefecture, let record = PlaneZoneCatalog.named(name) {
                 zoneChoices = record.zones
@@ -1197,7 +1300,7 @@ final class DrawingSession: ObservableObject {
             siteZone: zone
         ) else {
             message = (fitZone ?? zone) != zone
-                ? "合わせは\(fitZone ?? zone)系で作りました。現場は\(zone)系になっています。"
+                ? "合わせは\(WorldCrsRegistry.label(fitZone ?? zone))で作りました。現場は\(WorldCrsRegistry.label(zone))になっています。"
                 : (pairs.count < 2
                     ? "対応は2組以上にしてください。"
                     : "対応点と残差が一致しないので、保存しません。合わせ直してください。")
@@ -1259,7 +1362,7 @@ final class DrawingSession: ObservableObject {
         restoreSaved(record)
         persistProject()
         refreshMap()
-        message = "合わせの\(record.zone)系を使います。"
+        message = "合わせの\(WorldCrsRegistry.label(record.zone))を使います。"
     }
 
     /// 人が、現場の系を残し、食い違う合わせは適用しない。
@@ -1521,13 +1624,13 @@ final class DrawingSession: ObservableObject {
 
     /// 図面が宣言した系を、現場の確定した系を書き換えずに地図の札へ出す。
     func showUncommittedZone(_ number: Int) {
-        guard PlaneRectangular.zone(number) != nil else { return }
+        guard PlaneRectangular.isKnown(number) else { return }
         zone = number
     }
 
     /// 人が選んでいない、残った系。meta の EPSG は上書きできる。
     func noteLeftoverZone(_ number: Int) {
-        guard PlaneRectangular.zone(number) != nil else { return }
+        guard PlaneRectangular.isKnown(number) else { return }
         zone = number
         project?.zone = number
         project?.zoneSource = .automatic
@@ -1573,7 +1676,7 @@ final class DrawingSession: ObservableObject {
         if !placementFrozen, fit != nil {
             fitZone = zone
         }
-        suggestion = pairs.isEmpty ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
+        suggestion = pairs.isEmpty || zone >= SiteCrsDefinition.firstID ? nil : ZoneAdvisor.suggest(pairs: pairs.map {
             (drawingX: $0.drawingX, drawingY: $0.drawingY, latitude: $0.latitudeDegrees, longitude: $0.longitudeDegrees)
         })
         refreshWarning()

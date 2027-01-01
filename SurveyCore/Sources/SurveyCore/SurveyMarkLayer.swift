@@ -91,8 +91,9 @@ public enum SurveyMarkLayer {
 
     public static func marks(from entries: [CoordinateBookEntry]) -> [ControlPoint] {
         entries.map { entry in
-            ControlPoint(
-                id: "book-\(entry.name)",
+            let label = CoordinateBookIdentity.displayLabel(entry, among: entries)
+            return ControlPoint(
+                id: "book-\(CoordinateBookIdentity.resolvedRecordID(entry))",
                 name: entry.name,
                 kind: entry.kind ?? "測点",
                 latitudeDegrees: entry.latitudeDegrees,
@@ -102,9 +103,28 @@ public enum SurveyMarkLayer {
                 heightKind: entry.orthometricHeightMeters != nil
                     ? .orthometric
                     : (entry.ellipsoidalHeightMeters == nil ? .unspecified : .ellipsoidal),
-                sourceNote: entry.source ?? ""
+                sourceNote: CoordinateBookIdentity.visibleSource(entry.source),
+                displayName: label == entry.name ? nil : label
             )
         }
+    }
+
+    public static func recordID(fromMarkID id: String) -> String? {
+        guard id.hasPrefix("book-") else { return nil }
+        let recordID = String(id.dropFirst(5))
+        return recordID.isEmpty ? nil : recordID
+    }
+
+    /// 同じ現場の台帳に、同じ名前と位置の基準点が既にあれば、地図では台帳の印だけ残す。
+    public static func siteMarks(catalog: [ControlPoint], book: [ControlPoint]) -> [ControlPoint] {
+        let unique = catalog.filter { point in
+            !book.contains { mark in
+                mark.name == point.name
+                    && abs(mark.latitudeDegrees - point.latitudeDegrees) < 1e-7
+                    && abs(mark.longitudeDegrees - point.longitudeDegrees) < 1e-7
+            }
+        }
+        return forMap(catalog: unique, book: book)
     }
 
     /// 基準点と観測点は、出どころと名前の id で両方残す。

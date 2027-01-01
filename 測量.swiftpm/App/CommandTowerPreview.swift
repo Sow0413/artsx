@@ -36,7 +36,7 @@ enum CommandTowerPreview {
             config: GatewayConfig(baseURL: URL(string: "https://preview.invalid")!, deviceID: "preview-pad", token: { "preview-token" }),
             session: session)
         let store = AdvanceStore(commander: Commander(client: client), surveyor: "preview-surveyor", clock: CommandTowerPreviewGateway.clock,
-                            plan: plan, observations: observations, controlPoints: controlPoints)
+                            plan: plan, observations: observations, controlPoints: controlPoints, sketchBucket: .preview)
         seedControlRecords(store)
         return store
     }
@@ -170,6 +170,7 @@ final class CommandTowerPreviewGateway: URLProtocol {
         return [
             "site_id": siteID,
             "site_no": "000000",
+            "site_name": "画面確認用の現場",
             "crs": "JGD2011/9",
             "assign_version": 3,
             "rovers": [
@@ -206,7 +207,15 @@ final class CommandTowerPreviewGateway: URLProtocol {
         ]
         return [
             "assign_version": 3,
-            "points": rows.map { ["pid": $0.0, "name": $0.0, "rover_no": $0.1] },
+            "points": rows.map { row -> [String: Any] in
+                var point: [String: Any] = ["pid": row.0, "name": row.0, "rover_no": row.1]
+                if row.0 == "P1" {
+                    point["last_label"] = ["name": "K6", "name2": "2号機"]
+                } else if row.0 == "P2" {
+                    point["last_label"] = NSNull()
+                }
+                return point
+            },
         ]
     }
 

@@ -179,8 +179,14 @@ public enum GSITileCatalog {
     public static let standardZoomRange: ClosedRange<Int> = 0...18
     public static let userAgent = "SurveyField/0.1 (iOS; GSI tile cache)"
 
+    /// 航空写真だけ JPEG。標準地図などは PNG。
+    public static func fileExtension(for style: BaseMapStyle) -> String {
+        style == .gsiPhoto ? "jpg" : "png"
+    }
+
     public static func url(for tile: TileID) -> URL {
-        let string = "\(standardHost)/\(tile.style.rawValue)/\(tile.z)/\(tile.x)/\(tile.y).png"
+        let ext = fileExtension(for: tile.style)
+        let string = "\(standardHost)/\(tile.style.rawValue)/\(tile.z)/\(tile.x)/\(tile.y).\(ext)"
         guard let url = URL(string: string) else {
             preconditionFailure("地理院タイルの URL を作れません")
         }
@@ -188,7 +194,7 @@ public enum GSITileCatalog {
     }
 
     public static func urlTemplate(for style: BaseMapStyle) -> String {
-        "\(standardHost)/\(style.rawValue)/{z}/{x}/{y}.png"
+        "\(standardHost)/\(style.rawValue)/{z}/{x}/{y}.\(fileExtension(for: style))"
     }
 }
 

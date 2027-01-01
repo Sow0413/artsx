@@ -42,7 +42,11 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     func makeRequest(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) -> URLRequest {
-        var r = URLRequest(url: URL(string: path, relativeTo: config.baseURL)!)
+        // 業務口は base の後ろ（例 https://…/field）。"/v1/…" を relativeTo で付けると base の道（/field）が消えるので、つないで作る。
+        var base = config.baseURL.absoluteString
+        while base.hasSuffix("/") { base.removeLast() }
+        let joined = path.hasPrefix("/") ? base + path : base + "/" + path
+        var r = URLRequest(url: URL(string: joined)!)
         r.httpMethod = method
         r.setValue("Device \(config.deviceID) \(config.token())", forHTTPHeaderField: "Authorization")
         if let s = surveyorToken { r.setValue(s, forHTTPHeaderField: "X-Arts-Surveyor") }
@@ -52,18 +56,25 @@ public final class GatewayClient: @unchecked Sendable {
         return r
     }
 
-    /// 1回呼ぶ。JSON を辞書で返す（形の検査は呼び手の型で）。
+    /// 1回呼ぶ。JSON を辞書で返す（形の検査は呼び手の型で）。配列の返事は空の辞書にする。
     @discardableResult
     public func call(_ method: String, _ path: String, json: Any? = nil, headers: [String: String] = [:]) async throws -> [String: Any] {
+        let any = try await callAny(method, path, json: json, headers: headers)
+        return any as? [String: Any] ?? [:]
+    }
+
+    /// 辞書でも配列でも返す。差異の一覧は配列。
+    public func callAny(_ method: String, _ path: String, json: Any? = nil, headers: [String: String] = [:]) async throws -> Any {
         let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
         let data: Data, resp: URLResponse
         do { (data, resp) = try await session.data(for: makeRequest(method, path, body: body, headers: headers)) }
         catch { throw GatewayError.transport(String(describing: type(of: error))) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let parsed = try? JSONSerialization.jsonObject(with: data)
+        let obj = parsed as? [String: Any] ?? [:]
         let reason = obj["error"] as? String ?? ""
         switch code {
-        case 200..<300: return obj
+        case 200..<300: return parsed ?? [:]
         case 401: throw GatewayError.unauthorized
         case 403: throw GatewayError.forbidden(reason)
         case 404: throw GatewayError.notFound(reason)
@@ -88,5 +99,13 @@ public final class GatewayClient: @unchecked Sendable {
         }
         if let want = h.value(forHTTPHeaderField: "X-SHA256"), want.lowercased() != SHA256Hex.of(data) { throw GatewayError.badResponse(-1) }
         return data
+    }
+
+    /// 状態コードと本文。座標系の切り出しは 503（準備中）を聞き直すので、失敗でもコードを返す。
+    public func downloadReply(_ path: String) async -> (Int, Data) {
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: makeRequest("GET", path)) }
+        catch { return (0, Data()) }
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 }

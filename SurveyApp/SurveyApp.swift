@@ -7,7 +7,16 @@ import UIKit
 @main
 struct SurveyApp: App {
     private let environment = AppEnvironment.live()
-    @StateObject private var billing = BillingController()
+    @StateObject private var billing: BillingController
+    @StateObject private var account: ArtsAccountModel
+
+    init() {
+        let billing = BillingController()
+        let account = ArtsAccountModel(gate: billing.gate)
+        billing.account = account
+        _billing = StateObject(wrappedValue: billing)
+        _account = StateObject(wrappedValue: account)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -20,6 +29,8 @@ struct SurveyApp: App {
                 siteDirectory: environment.site
             )
             .environmentObject(billing)
+            .environmentObject(account)
+            .task { await account.start() }
         }
     }
 }
@@ -27,6 +38,7 @@ struct SurveyApp: App {
 /// 現場アプリはそのまま。iPad だけ司令塔へ入り、Advance の権利で開く。
 struct AppShell: View {
     @EnvironmentObject private var billing: BillingController
+    @EnvironmentObject private var account: ArtsAccountModel
     @Environment(\.scenePhase) private var scenePhase
     let source: any PositionSource
     let tiles: TileStore
@@ -39,12 +51,13 @@ struct AppShell: View {
     @State private var showsPaywall = false
     @State private var checkingAccess = false
     @State private var incomingSnapshotURL: URL?
+    @State private var showsLoginPreview = false
 
     var body: some View {
         Group {
             #if canImport(ArtsAdvanceUI)
             if showsCommandTower {
-                CommandTowerHost {
+                CommandTowerHost(account: account.account) {
                     showsCommandTower = false
                 }
             } else {
@@ -57,9 +70,16 @@ struct AppShell: View {
         .sheet(isPresented: $showsPaywall) {
             PaywallView()
         }
+        .sheet(isPresented: $showsLoginPreview) {
+            ArtsQRReadSheet()
+                .environmentObject(account)
+        }
         .task {
             await billing.refreshStoreEntitlement()
             await openPreviewIfRequested()
+            if LoginApprovePreview.kind != nil {
+                showsLoginPreview = true
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -82,6 +102,7 @@ struct AppShell: View {
             controlPoints: controlPoints,
             controlPointNotice: controlPointNotice,
             siteDirectory: siteDirectory,
+            account: account.account,
             onOpenCommandTower: isPad ? { Task { await openCommandTower() } } : nil,
             incomingSnapshotURL: incomingSnapshotURL
         )
@@ -106,7 +127,8 @@ struct AppShell: View {
 
     private func openPreviewIfRequested() async {
         #if canImport(ArtsAdvanceUI)
-        guard CommandTowerPreview.requested else { return }
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-commandTowerPreview") || args.contains("-commandTowerDemo") || args.contains("-commandTowerConnectMock") else { return }
         await openCommandTower()
         #endif
     }

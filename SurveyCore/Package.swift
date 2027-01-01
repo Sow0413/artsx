@@ -19,6 +19,9 @@ let package = Package(
             dependencies: [
                 .target(name: "CSQLite", condition: .when(platforms: [.linux]))
             ],
+            resources: [
+                .copy("help_ios.json")
+            ],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.iOS, .macOS, .watchOS, .tvOS]))
             ]
@@ -27,7 +30,7 @@ let package = Package(
             name: "SurveyCoreTests",
             dependencies: ["SurveyCore"],
             exclude: ["drawings_test"],
-            resources: [.copy("docs")]
+            resources: [.copy("docs"), .copy("crs_cases"), .copy("Fixtures")]
         )
     ]
 )

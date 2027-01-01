@@ -9,14 +9,20 @@ final class CoordinateAndMapTests: XCTestCase {
         XCTAssertEqual(CoordinateText.ellipsoidalHeight(12.4), "楕円体高 12.4m")
         XCTAssertEqual(CoordinateText.ellipsoidalHeight(nil), "楕円体高 —")
         XCTAssertEqual(CoordinateText.orthometricHeight(nil), "標高 未計算")
-        XCTAssertEqual(CoordinateText.cutFill(current: 45.2, design: 50), "盛り 4.80 m")
-        XCTAssertEqual(CoordinateText.cutFill(current: 50.5, design: 50), "切り 0.50 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 45.2, design: 50), "＋4.80 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 50.5, design: 50), "−0.50 m")
+        XCTAssertEqual(CoordinateText.cutFill(current: 50, design: 50), "±0.00 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 45.2, design: 50), "プラス4.80 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 50.5, design: 50), "マイナス0.50 m")
+        XCTAssertEqual(CoordinateText.cutFillSpeech(current: 50, design: 50), "プラスマイナス0.00 m")
         XCTAssertNil(CoordinateText.cutFill(current: 45.2, design: nil))
         XCTAssertEqual(
             CoordinateText.currentLocationLine(position),
             "35.68123, 139.76712　楕円体高 12.4m"
         )
         XCTAssertEqual(CoordinateText.previewNote, "JGD2024・下見／概略用")
+        XCTAssertEqual(CoordinateText.previewNote(zone: 9, coordinateSystemDecided: false, overseas: true), "座標系はまだ決まっていません・下見／概略用")
+        XCTAssertEqual(CoordinateText.previewNote(zone: 9, coordinateSystemDecided: true, overseas: false), "JGD2024・下見／概略用")
         XCTAssertEqual(CoordinateText.storageNote, "保持は WGS84/ITRF。変換は出口で一回")
         XCTAssertEqual(CoordinateText.accuracyMeters(3.2), "±3.2m")
         XCTAssertEqual(CoordinateText.accuracyMeters(0.05), "±5cm")

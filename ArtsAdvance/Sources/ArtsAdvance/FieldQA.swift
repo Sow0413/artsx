@@ -96,6 +96,8 @@ public struct CommonObservation: Equatable, Sendable {
     public var lat: Double?
     public var lon: Double?
     public var ellH: Double?
+    /// 現場の座標系で出した高さ。世界の座標系の現場だけ入れる。
+    public var h: Double?
     public var receiverModel: String?
     public var profileVersion: Int?
     /// 換算前の値（記録用）
@@ -110,6 +112,10 @@ public struct CommonObservation: Equatable, Sendable {
     /// 観測の記録を始めた・終えた時刻（任意）。両方あれば秒はこの2つから出す。
     public var startedAt: Date?
     public var endedAt: Date?
+    /// 測った点名。空なら送らない。
+    public var measuredName: String?
+    /// 測った端末の名前。空なら送らない。
+    public var name2: String?
 
     /// 秒：開始と終了が両方あればその差（秒に切った時刻どうし。終了が前なら nil）、無ければ durationS。
     public var effectiveDurationS: Double? {
@@ -134,6 +140,8 @@ public struct CommonObservation: Equatable, Sendable {
         self.receiverModel = receiverModel; self.profileVersion = profileVersion; self.rawAcc = rawAcc
         self.assignmentID = nil; self.assignVersion = nil; self.packSHA256 = nil; self.deviceVerdict = nil
         self.startedAt = nil; self.endedAt = nil
+        self.h = nil
+        self.measuredName = nil; self.name2 = nil
     }
     public static func == (a: Self, b: Self) -> Bool { NSDictionary(dictionary: a.toJSON()).isEqual(to: b.toJSON()) }
 
@@ -158,13 +166,67 @@ public struct CommonObservation: Equatable, Sendable {
                                 "solution": solution, "acc_basis": AccuracyNormalizer.basis]
         func put(_ k: String, _ v: Any?) { if let v { j[k] = v } }
         put("fix_ratio", fixRatio); put("pdop", pdop); put("sats", sats); put("h_acc_m", hAccM); put("v_acc_m", vAccM)
-        put("n", n); put("e", e); put("crs", crs); put("lat", lat); put("lon", lon); put("ell_h", ellH); put("raw_acc", rawAcc?.toJSON())
+        put("n", n); put("e", e); put("h", h); put("crs", crs); put("lat", lat); put("lon", lon); put("ell_h", ellH); put("raw_acc", rawAcc?.toJSON())
         put("assignment_id", assignmentID); put("assign_version", assignVersion); put("pack_sha256", packSHA256)
         put("started_at", startedAt.map { Self.isoFormatter.string(from: $0) }); put("ended_at", endedAt.map { Self.isoFormatter.string(from: $0) })
         if let d = deviceVerdict { j["device_verdict"] = ["stage": "provisional", "pass": d.pass, "reasons": d.reasons] }
         var rcv: [String: Any] = [:]; if let receiverModel { rcv["model"] = receiverModel }; if let profileVersion { rcv["profile_version"] = profileVersion }
         if !rcv.isEmpty { j["receiver"] = rcv }
+        if let label = ObservationLabel.json(name: measuredName, name2: name2) { j["label"] = label }
         return j
+    }
+}
+
+/// 観測に付ける点名と端末名。artsx-label/1。
+public enum ObservationLabel {
+    public static let schema = "artsx-label/1"
+    public static let limit = 64
+
+    public static func clean(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= limit else { return nil }
+        guard trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else { return nil }
+        return trimmed
+    }
+
+    public static func json(name: String?, name2: String?) -> [String: Any]? {
+        let cleanedName = clean(name)
+        let cleanedDevice = clean(name2)
+        guard cleanedName != nil || cleanedDevice != nil else { return nil }
+        var label: [String: Any] = ["schema": schema]
+        if let cleanedName { label["name"] = cleanedName }
+        if let cleanedDevice { label["name2"] = cleanedDevice }
+        return label
+    }
+}
+
+/// サーバが返す、最後に測った名前。欄が無い・null なら nil。
+public struct MeasuredLabel: Equatable, Sendable {
+    public var name: String?
+    public var name2: String?
+
+    public init(name: String? = nil, name2: String? = nil) {
+        self.name = name
+        self.name2 = name2
+    }
+
+    public static func parse(_ any: Any?) -> MeasuredLabel? {
+        guard let dict = any as? [String: Any] else { return nil }
+        let name = ObservationLabel.clean(dict["name"] as? String)
+        let name2 = ObservationLabel.clean(dict["name2"] as? String)
+        guard name != nil || name2 != nil else { return nil }
+        return MeasuredLabel(name: name, name2: name2)
+    }
+
+    /// 「測った名前 K6（2号機）」。名前が無ければ nil。
+    public var note: String? {
+        switch (name, name2) {
+        case let (name?, device?): return "測った名前 \(name)（\(device)）"
+        case let (name?, nil): return "測った名前 \(name)"
+        case let (nil, device?): return "測った名前 （\(device)）"
+        case (nil, nil): return nil
+        }
     }
 }
 
@@ -215,7 +277,15 @@ public struct QAVerdict: Equatable, Sendable {
 /// 判定（サーバと同じ順・同じ理由の名前）。境目ちょうどは合格。
 public enum QAJudge {
     public static func evaluate(_ o: [String: Any], workClass: String, criteria: QACriteria) -> QAVerdict {
-        guard let c = criteria.classes[workClass] else { return QAVerdict(pass: false, reasons: ["unknown_class"]) }
+        let c: QAClassCriteria
+        if let known = criteria.classes[workClass] {
+            c = known
+        } else if workClass == "newpoint" {
+            // 古い目録に newpoint が無くても落とさない。精度は杭打ち並み。合否の正はサーバー。
+            c = QAClassCriteria(hM: 0.02, vM: 0.01, solutions: ["fix"], minFixRatio: 0.95, maxPDOP: 4.0, minDurationS: 5)
+        } else {
+            return QAVerdict(pass: false, reasons: ["unknown_class"])
+        }
         var r: [String] = []
         func num(_ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
         if let s = c.solutions {
@@ -312,6 +382,9 @@ public struct ObservationWindow: Sendable {
 public struct PackPoint: Equatable, Sendable {
     public let pid: String, name: String, workClass: String
     public let n: Double?, e: Double?, lat: Double?, lon: Double?
+    public let h: Double?
+    /// 座標簿の uuid。目録に無ければ nil。pid とは別。
+    public let uuid: String?
 }
 
 public struct PackFileEntry: Equatable, Sendable { public let name: String, sha256: String, size: Int? }
@@ -337,8 +410,9 @@ public struct PackManifest: Equatable, Sendable {
         else { throw PackManifestError.badFormat }
         func d(_ x: Any?) -> Double? { (x as? NSNumber)?.doubleValue }
         let pts = (j["points"] as? [[String: Any]] ?? []).compactMap { p -> PackPoint? in
-            guard let pid = p["pid"] as? String else { return nil }
-            return PackPoint(pid: pid, name: p["name"] as? String ?? pid, workClass: p["work_class"] as? String ?? "", n: d(p["n"]), e: d(p["e"]), lat: d(p["lat"]), lon: d(p["lon"]))
+            guard let pid = (p["pid"] as? String) ?? (p["point_id"] as? String) ?? (p["point_uuid"] as? String) else { return nil }
+            let uuid = (p["uuid"] as? String) ?? (p["point_uuid"] as? String)
+            return PackPoint(pid: pid, name: p["name"] as? String ?? pid, workClass: p["work_class"] as? String ?? "", n: d(p["n"]) ?? d(p["N"]), e: d(p["e"]) ?? d(p["E"]), lat: d(p["lat"]), lon: d(p["lon"]), h: d(p["h"]) ?? d(p["H"]) ?? d(p["height"]), uuid: uuid)
         }
         let fs = (j["files"] as? [[String: Any]] ?? []).compactMap { f -> PackFileEntry? in
             guard let n = f["name"] as? String, let s = f["sha256"] as? String else { return nil }
@@ -517,8 +591,55 @@ public final class ChildQAState: @unchecked Sendable {
 }
 
 /// 司令塔（iPad）が見る点の状態と子機の健康。
+/// 将来サーバーが返す、点ごとの最後に合格した観測の実測値。今の API には無い。
+/// 想定する項目: `last_measured.obs_id` / `n` / `e` / `h` / `h_kind` / `lat` / `lon` / `at`。
+public struct MeasuredFix: Equatable, Sendable {
+    public var obsID: String?
+    public var n: Double?
+    public var e: Double?
+    public var h: Double?
+    public var hKind: String?
+    public var lat: Double?
+    public var lon: Double?
+    public var at: String?
+
+    public init(obsID: String? = nil, n: Double? = nil, e: Double? = nil, h: Double? = nil, hKind: String? = nil,
+                lat: Double? = nil, lon: Double? = nil, at: String? = nil) {
+        self.obsID = obsID; self.n = n; self.e = e; self.h = h; self.hKind = hKind; self.lat = lat; self.lon = lon; self.at = at
+    }
+
+    /// 辞書でなければ nil。欠けた欄は読める物だけ。
+    public static func parse(_ raw: Any?) -> MeasuredFix? {
+        guard let j = raw as? [String: Any] else { return nil }
+        func d(_ keys: String...) -> Double? {
+            for k in keys { if let v = (j[k] as? NSNumber)?.doubleValue { return v } }
+            return nil
+        }
+        let at = (j["at"] as? String) ?? (j["observed_at"] as? String)
+        let fix = MeasuredFix(obsID: j["obs_id"] as? String, n: d("n", "N"), e: d("e", "E"), h: d("h", "H", "height"), hKind: j["h_kind"] as? String,
+                              lat: d("lat"), lon: d("lon"), at: at)
+        if fix.n == nil && fix.e == nil && fix.h == nil && fix.lat == nil && fix.lon == nil { return nil }
+        return fix
+    }
+}
+
 public struct PointStateRow: Equatable, Sendable {
     public let pid: String, state: String, rover: String?, attempt: Int, lastVerdict: String?, lastReasons: [String]
+    public let lastLabel: MeasuredLabel?
+    public let name: String?
+    public let lastMeasured: MeasuredFix?
+
+    public init(pid: String, state: String, rover: String?, attempt: Int, lastVerdict: String?, lastReasons: [String], lastLabel: MeasuredLabel? = nil, name: String? = nil, lastMeasured: MeasuredFix? = nil) {
+        self.pid = pid
+        self.state = state
+        self.rover = rover
+        self.attempt = attempt
+        self.lastVerdict = lastVerdict
+        self.lastReasons = lastReasons
+        self.lastLabel = lastLabel
+        self.name = name
+        self.lastMeasured = lastMeasured
+    }
 }
 public struct RoverHealthRow: Equatable, Sendable { public let rover: String, health: String }
 
@@ -526,20 +647,40 @@ extension Commander {
     /// 版を出す（点・作業区分・基準・設定・ファイル目録）。版が古ければ 409（取り直してから出し直す）。
     @discardableResult
     public func publishManifest(baseVersion: Int, points: [[String: Any]], criteria: [String: Any]? = nil, settings: [String: Any]? = nil,
-                                files: [[String: Any]]? = nil) async throws -> (version: Int, sha256: String) {
+                                files: [[String: Any]]? = nil, crsVersion: Int? = nil) async throws -> (version: Int, sha256: String) {
         var b: [String: Any] = ["base_version": baseVersion, "points": points]
         if let criteria { b["criteria"] = criteria }; if let settings { b["settings"] = settings }; if let files { b["files"] = files }
+        if let crsVersion { b["crs_version"] = crsVersion }
         let j = try await client.call("POST", "/v1/sites/\(siteID!)/manifest", json: b)
         guard let v = (j["version"] as? NSNumber)?.intValue, let h = j["manifest_sha256"] as? String else { throw GatewayError.badResponse(-2) }
         notePack(PackRef(version: v, sha256: h))   // 出した版を覚える（箱166-4）
         return (v, h)
     }
+    /// 目録の生の JSON。点を足す時に、前の版の点・基準・設定を落とさず送り直すために使う。
+    public func loadManifestDocument() async throws -> (version: Int, sha256: String, json: [String: Any], pack: PackManifest) {
+        let sid = try requireSite()
+        let j = try await client.call("GET", "/v1/sites/\(sid)/manifest")
+        guard let s = j["manifest_json"] as? String, let h = j["manifest_sha256"] as? String else { throw GatewayError.badResponse(-2) }
+        let pack = try PackManifest.verify(manifestJSON: s, sha256: h)
+        guard let raw = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else { throw PackManifestError.badFormat }
+        notePack(PackRef(version: pack.version, sha256: pack.sha256))
+        return (pack.version, pack.sha256, raw, pack)
+    }
+    /// 座標系の設定の版。設定が無ければ 0。`crs_json` が無くても版だけ読む。
+    public func fetchCRSVersion() async throws -> Int {
+        let sid = try requireSite()
+        let j = try await client.call("GET", "/v1/sites/\(sid)/crs")
+        return (j["version"] as? NSNumber)?.intValue ?? 0
+    }
     public func pointStates() async throws -> (points: [PointStateRow], rovers: [RoverHealthRow]) {
         let j = try await client.call("GET", "/v1/sites/\(siteID!)/points")
         let ps = (j["points"] as? [[String: Any]] ?? []).compactMap { p -> PointStateRow? in
-            guard let pid = p["pid"] as? String else { return nil }
+            guard let pid = (p["pid"] as? String) ?? (p["point_id"] as? String) ?? (p["point_uuid"] as? String) else { return nil }
             return PointStateRow(pid: pid, state: p["state"] as? String ?? "", rover: p["rover_no"] as? String, attempt: (p["attempt"] as? NSNumber)?.intValue ?? 0,
-                                 lastVerdict: p["last_verdict"] as? String, lastReasons: p["last_reasons"] as? [String] ?? [])
+                                 lastVerdict: p["last_verdict"] as? String, lastReasons: p["last_reasons"] as? [String] ?? [],
+                                 lastLabel: MeasuredLabel.parse(p["last_label"]),
+                                 name: p["name"] as? String,
+                                 lastMeasured: MeasuredFix.parse(p["last_measured"]))
         }
         let rs = (j["rovers"] as? [[String: Any]] ?? []).compactMap { r -> RoverHealthRow? in
             guard let no = r["rover_no"] as? String else { return nil }; return RoverHealthRow(rover: no, health: r["health"] as? String ?? "")

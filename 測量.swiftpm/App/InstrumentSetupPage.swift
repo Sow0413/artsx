@@ -12,13 +12,16 @@ struct InstrumentSetupForm: View {
     @State private var source = ""
     @State private var version = ""
     @State private var dateText = ""
-    @State private var poleText = "2.000"
+    @State private var poleText = ""
+    @State private var poleShown = ""
     @State private var laserText = ""
     @State private var customX = ""
     @State private var customY = ""
     @State private var customZ = ""
     @State private var showingCalib = false
+    @FocusState private var antennaFocused: Bool
 
+    private var hasLaser: Bool { field.receiverModel.profile.capabilities.contains(.laser) }
     private var customOnly: Bool { CameraOffset.customOnly(machine: DeviceIdentity.machine) }
 
     var body: some View {
@@ -52,7 +55,7 @@ struct InstrumentSetupForm: View {
         }
         Picker("アンテナ高", selection: antennaKind) {
             Text("ポール高").tag("pole")
-            Text("下レーザー").tag("laser")
+            if hasLaser { Text("下レーザー").tag("laser") }
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("antenna-kind")
@@ -62,55 +65,30 @@ struct InstrumentSetupForm: View {
                 .lineLimit(1)
             TextField("レーザー距離 m", text: $laserText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
+                .focused($antennaFocused)
                 .accessibilityIdentifier("laser-distance")
             Text(laserLampLabel)
                 .font(SurveyType(18, .heavy))
                 .lineLimit(1)
                 .accessibilityIdentifier("laser-status")
-            HStack(spacing: 12) {
-                Button(action: field.lightLowerLaser) {
-                    Text("点灯")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-light")
-                Button(action: field.measureLowerLaser) {
-                    Text("測る")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-measure")
-            }
-            HStack(spacing: 12) {
-                Button(action: field.lightFrontLaser) {
-                    Text("前 点灯")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-front-light")
-                Button(action: field.measureFrontLaser) {
-                    Text("前 測る")
-                        .font(SurveyType(18, .heavy))
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .background(SurveyColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(SurveyColor.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laser-front-measure")
-            }
         } else {
-            TextField("ポール高 m", text: $poleText)
+            Text("ポール高")
+                .font(SurveyType(16, .heavy))
+                .accessibilityIdentifier("pole-height-caption")
+            TextField(field.instrument.poleHeightConfirmed ? "ポール高 m" : "ポール高を入れてください", text: $poleText)
                 .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
+                .focused($antennaFocused)
                 .accessibilityIdentifier("pole-height")
+                .accessibilityLabel("ポール高")
+            if let line = field.receiverModel.profile.antennaLine {
+                Text(line)
+                    .font(SurveyType(16, .semibold))
+                    .foregroundStyle(SurveyColor.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("antenna-reference")
+            }
         }
         Text(KBMCorrection.title)
             .font(SurveyType(18, .heavy))
@@ -187,8 +165,11 @@ struct InstrumentSetupForm: View {
             .lineLimit(2)
             .accessibilityIdentifier("laser-held")
         DeskTile(title: "この設定を残す", systemImage: "checkmark.circle", identifier: "setup-save", prominent: true) {
+            antennaFocused = false
+            KeyboardDismiss.resign()
+            let poleEdited = poleText != poleShown
             applyFields()
-            field.saveInstrument()
+            field.saveInstrument(poleEdited: poleEdited)
         }
         if let message = field.instrumentMessage {
             Text(message)
@@ -215,7 +196,8 @@ struct InstrumentSetupForm: View {
             source = field.instrument.kbmSource
             version = field.instrument.kbmVersion
             dateText = field.instrument.kbmDate
-            poleText = String(format: "%.3f", field.instrument.poleMeters)
+            poleText = field.instrument.poleHeightConfirmed ? String(format: "%.3f", field.instrument.poleMeters) : ""
+            poleShown = poleText
             if let laser = field.instrument.laserMeters { laserText = String(format: "%.3f", laser) }
             customX = String(field.instrument.cameraX)
             customY = String(field.instrument.cameraY)
@@ -224,6 +206,11 @@ struct InstrumentSetupForm: View {
         }
         .onChange(of: field.laserReadingMeters) { _, meters in
             if let meters { laserText = String(format: "%.3f", meters) }
+        }
+        .keyboardDoneButton()
+        .dismissKeyboardOnOutsideTap()
+        .onReceive(NotificationCenter.default.publisher(for: KeyboardDismiss.note)) { _ in
+            antennaFocused = false
         }
         .onDisappear {
             #if !SURVEY_PLAYGROUND && canImport(CoreMotion)
@@ -248,8 +235,7 @@ struct InstrumentSetupForm: View {
 
     private var tiltLine: String {
         guard let tilt = field.tiltDegrees else { return "傾きはまだありません。" }
-        let gate = PrecisionGate.tiltAllowsStart(degrees: tilt) ? "観測可" : "0.5°超。観測を始めません"
-        return String(format: "電子気泡 %.2f° %@", tilt, gate)
+        return String(format: "電子気泡 %.2f°", tilt)
     }
 
     private var cameraKind: Binding<String> {
@@ -341,7 +327,7 @@ struct InstrumentSetupForm: View {
             guard let degrees else { return }
             DispatchQueue.main.async { field.noteTilt(degrees, fromDevice: false) }
         }
-        SystemMotion.shared.setPitch(true)
+        SystemMotion.shared.setPitch(false)
         #endif
     }
 }

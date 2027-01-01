@@ -1,4 +1,4 @@
-// 左：現場の頭・申請・子機・点。幅が細いので見出しは抑え、ボタンは RTK ボタンと同じ大きさ。
+// 左：見る情報。現場の進み、端末、子機、点。操作は右と中央下。
 #if canImport(SwiftUI)
 import SwiftUI
 import ArtsAdvance
@@ -14,15 +14,12 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             SiteHeaderSection(header: store.header)
                 .padding(.horizontal, 8)
-            RequestsSection(store: store)
-                .padding(.horizontal, 8)
             RoverListSection(store: store)
                 .padding(.horizontal, 8)
             PointListSection(store: store)
-            BottomButtons(store: store)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .navigationTitle(store.header.siteNo.map { "現場 \($0)" } ?? "司令塔")
+        .navigationTitle(store.header.titleText)
         .commandInlineNavigationTitle()
         .accessibilityElement(children: .contain)
     }
@@ -32,14 +29,21 @@ struct SiteHeaderSection: View {
     let header: SiteHeaderModel
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(header.siteNo.map { "現場 \($0)" } ?? "現場なし")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let crs = header.crs { Text(crs).font(.caption2).foregroundStyle(.secondary) }
-            Text(header.summaryText).font(.caption).lineLimit(2)
-            if let g = header.grayText { Text(g).font(.caption).foregroundStyle(.secondary) }
-            if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(.red) }
+            Text("現場")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CommandTowerTheme.secondary)
+            Text(header.titleText)
+                .font(.headline.weight(.semibold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .accessibilityIdentifier("tower-site-name")
+            if let crs = WorldSiteCRS.name(header.crs) ?? header.crs {
+                Text("座標系 \(crs)").font(.caption).foregroundStyle(CommandTowerTheme.secondary)
+            }
+            Text("進み").font(.caption.weight(.semibold)).foregroundStyle(CommandTowerTheme.secondary)
+            Text(header.summaryText).font(.subheadline).lineLimit(2)
+            if let g = header.grayText { Text(g).font(.caption).foregroundStyle(CommandTowerTheme.secondary) }
+            if let c = header.connectionText { Text(c).font(.caption2).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,12 +60,12 @@ struct RequestsSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("申請 (\(r.requests.count))")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             ForEach(r.requests) { q in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(q.deviceName ?? q.deviceID).font(.caption.weight(.semibold)).lineLimit(1)
-                        Text(q.at ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(q.at ?? "").font(.caption2).foregroundStyle(CommandTowerTheme.secondary).lineLimit(1)
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { requestActions(r, q) }
@@ -69,8 +73,8 @@ struct RequestsSection: View {
                     }
                 }
             }
-            if let t = r.approveBlockedText { Text(t).font(.caption2).foregroundStyle(.orange) }
-            if let m = r.message { Text(m).font(.caption2).foregroundStyle(.red) }
+            if let t = r.approveBlockedText { Text(t).font(.caption2).foregroundStyle(CommandTowerTheme.warn) }
+            if let m = r.message { Text(m).font(.caption2).foregroundStyle(CommandTowerTheme.danger) }
         }
         .padding(.vertical, 2)
         .task { await r.refresh() }
@@ -99,7 +103,7 @@ struct RoverListSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("子機")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
             ForEach(store.roverRows) { row in
                 RoverRowView(row: row)
                     .contentShape(Rectangle())
@@ -139,7 +143,7 @@ struct RoverRowView: View {
             if let s = row.silentText {
                 Text(s)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CommandTowerTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("rover-silent-\(row.roverNo)")
             }
@@ -169,13 +173,15 @@ struct PointListSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("点（\(p.countText)）")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommandTowerTheme.secondary)
                 .padding(.horizontal, 8)
-            TextField("点名", text: $query)
+            TextField("", text: $query, prompt: commandPrompt("点名"))
                 .commandPointQuery()
+                .commandFieldChrome()
                 .autocorrectionDisabled()
                 .font(.footnote)
                 .padding(.horizontal, 8)
+                .accessibilityLabel("点名")
                 .onChangeCompat(of: query) { p.query = $0 }
             Picker("絞り込み", selection: $filter) {
                 Text("全部").tag(0)
@@ -187,18 +193,32 @@ struct PointListSection: View {
             .onChangeCompat(of: filter) { p.filter = [.all, .remaining, .done][$0] }
             List {
                 ForEach(p.rows) { r in
-                    HStack(spacing: 4) {
-                        Text(r.isDone ? "●" : "◇").font(.caption)
-                        Text(r.point.name).font(.subheadline)
-                        Spacer(minLength: 0)
-                        if let rv = store.assignment.rover(of: r.point.name) {
-                            Text(rv)
-                                .font(.caption2)
-                                .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+                    Button {
+                        store.selectPoint(r.point.name)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(r.isDone ? "●" : "◇").font(.caption)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.point.name).font(.subheadline)
+                                if let note = store.measuredNote(for: r.point.name) {
+                                    Text(note)
+                                        .font(.caption2)
+                                        .foregroundStyle(CommandTowerTheme.secondary)
+                                        .accessibilityIdentifier("measured-label-\(r.point.name)")
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if let rv = store.assignment.rover(of: r.point.name) {
+                                Text(rv)
+                                    .font(.caption2)
+                                    .foregroundStyle(RoverPalette.color(MapMarks.colorIndex(rv)))
+                            }
                         }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.selectPoint(r.point.name) }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("point-row-\(r.point.name)")
                     .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
                     .listRowBackground(Color.clear)
                 }
@@ -206,35 +226,9 @@ struct PointListSection: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 22)
-            .frame(height: 56)
+            .frame(minHeight: 220, idealHeight: 280)
         }
     }
 }
 
-struct BottomButtons: View {
-    let store: AdvanceStore
-    @EnvironmentObject private var vm: AdvanceViewModel
-
-    var body: some View {
-        let _ = vm.track()
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                CommandButton(title: "参加 QR") { store.show(.joinQR) }
-                CommandButton(title: "接続状況") { store.show(.devices) }
-            }
-            HStack(spacing: 6) {
-                CommandButton(title: "基準点") { store.show(.controlPoints) }
-                CommandButton(title: "採否 \(store.reviewBadge)") { store.show(.reviewQueue) }
-            }
-            CommandButton(title: "残りを均等に割る") { store.splitRemaining() }
-            CommandButton(title: "割り振りを保存", isDisabled: !store.assignment.isDirty || store.assignment.saving) {
-                Task { await store.saveAssignment() }
-            }
-            CommandButton(title: "現場を閉じる", role: .destructive) { store.show(.closeSite) }
-        }
-        .padding(4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial)
-    }
-}
 #endif

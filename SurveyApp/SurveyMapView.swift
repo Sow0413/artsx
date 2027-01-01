@@ -68,8 +68,8 @@ struct SurveyMapView: UIViewRepresentable {
         context.coordinator.attachedIndex = field.drawing.mapIndex
         context.coordinator.syncDrawing(
             on: map,
-            paths: field.drawing.mapPaths,
-            revision: field.drawing.mapRevision,
+            paths: field.drawing.mapPaths + field.zumenMapPaths + field.childMapPaths + field.kuiMapPaths,
+            revision: field.drawing.mapRevision &+ field.zumenMapRevision,
             shown: field.showDrawing
         )
         context.coordinator.syncReach(on: map, field: field)
@@ -117,6 +117,7 @@ struct SurveyMapView: UIViewRepresentable {
         private var drawingRevision = -1
         private var drawingShown = true
         private var drawingZoom = -1
+        private var mapZoom = 16
         private var lastDrawingPaths: [GeographicPath] = []
         private var drawingBuffer: GeoBounds?
         private var drawingPixel = 0.0
@@ -980,7 +981,7 @@ struct SurveyMapView: UIViewRepresentable {
                 controlAnnotations.removeValue(forKey: id)
             }
             for point in points {
-                let title = point.name
+                let title = point.mapLabel
                 let observed = SurveyMarkLayer.markShape(point) == .observed
                 if let existing = controlAnnotations[point.id] {
                     existing.coordinate = CLLocationCoordinate2D(
@@ -1003,7 +1004,12 @@ struct SurveyMapView: UIViewRepresentable {
             selectedControlID = selectedID
             for (id, annotation) in controlAnnotations {
                 guard let marker = map.view(for: annotation) as? ControlMarkerView else { continue }
-                marker.configure(title: annotation.title ?? id, selected: id == selectedID, observed: annotation.observed)
+                marker.configure(
+                    title: annotation.title ?? id,
+                    selected: id == selectedID,
+                    observed: annotation.observed,
+                    showName: mapZoom >= 15 || id == selectedID
+                )
             }
         }
 
@@ -1020,6 +1026,19 @@ struct SurveyMapView: UIViewRepresentable {
                 longitudeDelta: region.span.longitudeDelta,
                 screenWidthPoints: Double(map.bounds.width)
             )
+            let crossed = (mapZoom >= 15) != (zoom >= 15)
+            mapZoom = zoom
+            if crossed {
+                for (id, annotation) in controlAnnotations {
+                    guard let marker = map.view(for: annotation) as? ControlMarkerView else { continue }
+                    marker.configure(
+                        title: annotation.title ?? id,
+                        selected: id == selectedControlID,
+                        observed: annotation.observed,
+                        showName: mapZoom >= 15 || id == selectedControlID
+                    )
+                }
+            }
             onVisible(bounds, zoom)
         }
 
@@ -1223,15 +1242,17 @@ final class ControlMarkerView: MKAnnotationView {
         nil
     }
 
-    func configure(title: String, selected: Bool, observed: Bool = false) {
+    func configure(title: String, selected: Bool, observed: Bool = false, showName: Bool = true) {
         nameLabel.text = " \(title) "
         nameLabel.sizeToFit()
+        nameLabel.isHidden = !showName
         isAccessibilityElement = true
         accessibilityLabel = observed ? "観測点 \(title)" : title
         accessibilityIdentifier = "survey-mark-\(title)"
         let triangleSide: CGFloat = 22
         let height: CGFloat = 44
-        let width = max(44, triangleSide + 6 + nameLabel.bounds.width)
+        let labelWidth = showName ? nameLabel.bounds.width : 0
+        let width = max(44, triangleSide + 6 + labelWidth)
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         triangle.frame = CGRect(x: 0, y: (height - triangleSide) / 2, width: triangleSide, height: triangleSide)
         triangle.image = observed ? Self.circle(selected: selected) : Self.triangle(selected: selected)

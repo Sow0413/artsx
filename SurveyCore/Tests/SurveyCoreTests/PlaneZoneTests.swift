@@ -2,6 +2,20 @@ import XCTest
 @testable import SurveyCore
 
 final class PlaneZoneTests: XCTestCase {
+    /// 主な街で、告示で決まっている系が一覧の先頭に来る。原点への近さだけだと神戸が第VI系になる。
+    func testLikelyZoneComesFromThePrefecture() {
+        let cities: [(String, Double, Double, Int)] = [
+            ("札幌", 43.06, 141.35, 12), ("仙台", 38.27, 140.87, 10), ("新潟", 37.90, 139.02, 8), ("東京", 35.68, 139.69, 9),
+            ("静岡", 34.98, 138.38, 8), ("名古屋", 35.0967, 136.8925, 7), ("金沢", 36.56, 136.66, 7), ("津", 34.72, 136.51, 6),
+            ("大阪", 34.69, 135.50, 6), ("神戸", 34.69, 135.19, 5), ("広島", 34.39, 132.46, 3), ("高松", 34.34, 134.05, 4),
+            ("福岡", 33.59, 130.40, 2), ("長崎", 32.75, 129.88, 1), ("那覇", 26.21, 127.68, 15),
+        ]
+        for (name, latitude, longitude, zone) in cities {
+            XCTAssertEqual(PlaneZoneCatalog.likelyZones(latitude: latitude, longitude: longitude).first, zone, name)
+        }
+        XCTAssertTrue(PlaneZoneCatalog.likelyZones(latitude: 14.6, longitude: 121).isEmpty)
+    }
+
     func testSinglePrefectureDecidesItsZone() {
         XCTAssertEqual(PlaneZoneCatalog.zones(forPrefecture: "神奈川"), [9])
         XCTAssertEqual(PlaneZoneCatalog.named("東京")?.zones, [9, 14, 18, 19])

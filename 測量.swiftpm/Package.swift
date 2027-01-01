@@ -60,7 +60,10 @@ let package = Package(
         ),
         .target(
             name: "SurveyCore",
-            path: "SurveyCore"
+            path: "SurveyCore",
+            resources: [
+                .copy("help_ios.json")
+            ]
         )
     ]
 )

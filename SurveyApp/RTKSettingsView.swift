@@ -8,6 +8,8 @@ import SurveyCore
 struct RTKSettingsView: View {
     @ObservedObject var session: RTKPositionSession
     let siteDirectory: URL
+    var latitude: Double? = nil
+    var longitude: Double? = nil
     @EnvironmentObject private var billing: BillingController
     @Environment(\.dismiss) private var dismiss
     @State private var showsPaywall = false
@@ -24,22 +26,90 @@ struct RTKSettingsView: View {
     @State private var user = ""
     @State private var password = ""
     @State private var showsNote = false
+    /// 手入力の欄は「詳しい設定」に畳む（ID が入っていれば畳んだまま）。
+    @State private var showsDetail = false
+    @State private var freeStations: [FreeStation] = []
+    @State private var freeNote = ""
+    @State private var freeLoading = false
+    @State private var freeLoginOptional = false
+    @State private var freeTerms = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                ArtsRoleSections()
+
                 Section {
                     Text(statusLine)
                         .font(SurveyType(20, .heavy))
                         .foregroundStyle(statusColor)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    labeled("ViDoc", session.vidocLine, id: "vidoc-status")
+                    ReceiverModelRow(session: session)
+                    labeled(session.receiverModel.name, session.vidocLine, id: "vidoc-status")
                     labeled("ファームウェア", session.firmwareVersion ?? "未取得", id: "vidoc-firmware")
                     labeled("NTRIP", session.ntripLine, id: "ntrip-status")
                 }
 
+                if session.receiverModel.profile.searchesPort, session.mode == .rtk, !session.deviceConnected {
+                    NearbyReceiverSection(session: session)
+                }
+
                 Section {
+                    if session.mode == .rtk {
+                        Button(role: .destructive) {
+                            session.disconnectRTK()
+                        } label: {
+                            Text("切断").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
+                        }
+                    } else {
+                        Button(action: connect) {
+                            Text("接続").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
+                        }
+                        .disabled(enabled && !freeLoginOptional && (user.isEmpty || password.isEmpty))
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await loadFreeStations() }
+                    } label: {
+                        Text(freeLoading ? "近くの局を探しています" : "近くの無料基準局を探す")
+                            .font(SurveyType(16, .heavy))
+                    }
+                    .disabled(freeLoading)
+                    .accessibilityIdentifier("free-stations-search")
+                    if !freeNote.isEmpty {
+                        Text(freeNote)
+                            .font(SurveyType(13, .semibold))
+                            .foregroundStyle(SurveyColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("free-stations-note")
+                    }
+                    ForEach(freeStations) { station in
+                        Button {
+                            apply(station)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(station.network)　\(String(format: "%.1f", station.km)) km")
+                                    .font(SurveyType(16, .heavy))
+                                Text([station.place, station.mount, station.login].filter { !$0.isEmpty }.joined(separator: "　"))
+                                    .font(SurveyType(13, .semibold))
+                                    .foregroundStyle(SurveyColor.muted)
+                            }
+                        }
+                        .accessibilityIdentifier("free-station-\(station.mount)")
+                    }
+                    if let url = URL(string: freeTerms), !freeTerms.isEmpty {
+                        Link("利用条件", destination: url)
+                            .font(SurveyType(14, .heavy))
+                    }
+                } header: {
+                    Text("無料の基準局")
+                }
+
+                Section {
+                    DisclosureGroup("詳しい設定", isExpanded: $showsDetail) {
                     Toggle("補正", isOn: $enabled)
                         .font(SurveyType(16, .heavy))
                     field("接続先", text: $host)
@@ -103,24 +173,14 @@ struct RTKSettingsView: View {
                         Label("測地系", systemImage: "info.circle")
                             .font(SurveyType(16, .heavy))
                     }
+                    }
+                    .font(SurveyType(16, .heavy))
+                    .accessibilityIdentifier("rtk-detail")
                 } header: {
                     Text("NTRIP")
                 }
 
-                Section {
-                    if session.mode == .rtk {
-                        Button(role: .destructive) {
-                            session.disconnectRTK()
-                        } label: {
-                            Text("切断").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
-                        }
-                    } else {
-                        Button(action: connect) {
-                            Text("接続").frame(maxWidth: .infinity).font(SurveyType(18, .heavy))
-                        }
-                        .disabled(enabled && (user.isEmpty || password.isEmpty))
-                    }
-                }
+                ReceiverAbilitySection(session: session)
 
                 if !session.ntripLine.isEmpty, session.ntripLine != "未接続", session.ntripLine != "認証中", !session.ntripLine.hasPrefix("補正受信中"), !session.ntripLine.hasPrefix("NTRIP 接続") {
                     Section {
@@ -135,19 +195,22 @@ struct RTKSettingsView: View {
             .accessibilityIdentifier("rtk-settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HelpQuestionButton(anchor: .rtk)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("閉じる") { dismiss() }
                         .font(SurveyType(17, .heavy))
                 }
             }
             .onAppear(perform: loadSettings)
+            .sheet(isPresented: $showsPaywall) {
+                PaywallView()
+            }
             .alert("RTK", isPresented: $showsNote) {
                 Button("閉じる", role: .cancel) {}
             } message: {
                 Text(note)
-            }
-            .sheet(isPresented: $showsPaywall) {
-                PaywallView()
             }
         }
         .modifier(SurveyScheme())
@@ -231,6 +294,7 @@ struct RTKSettingsView: View {
         }
         user = stored.user
         if password.isEmpty { password = RTKKeychain.load(user: stored.user) }
+        showsDetail = user.isEmpty || password.isEmpty
     }
 
     private func connect() {
@@ -272,6 +336,58 @@ struct RTKSettingsView: View {
 
     private var shownMount: RTKMountpoint {
         RTKMountpoint(rawValue: visibleMount) ?? mountpoint
+    }
+
+    private func apply(_ station: FreeStation) {
+        host = station.host
+        portText = String(station.port)
+        visibleMount = station.mount
+        customMount = RTKMountpoint(rawValue: station.mount) == nil ? station.mount : ""
+        freeLoginOptional = station.loginLooksOptional
+        freeTerms = station.terms
+        freeNote = station.login.isEmpty ? "この局を入れました。" : "この局を入れました。ログイン: \(station.login)"
+        showsDetail = true
+        if station.loginLooksOptional {
+            user = ""
+            password = ""
+        }
+    }
+
+    private func loadFreeStations() async {
+        guard let latitude, let longitude else {
+            freeNote = "位置がまだありません。測位してから探してください。"
+            return
+        }
+        freeLoading = true
+        defer { freeLoading = false }
+        var request = URLRequest(url: FreeStations.endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = FreeStations.requestBody(latitude: latitude, longitude: longitude)
+        // 返事が来ないままボタンを止めない。一度だけ取り直す。
+        request.timeoutInterval = 10
+        for attempt in 0..<2 {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200, let reply = FreeStations.parse(data) else {
+                    if attempt == 0 { continue }
+                    freeNote = "基準局の一覧を取れませんでした。"
+                    return
+                }
+                freeStations = reply.stations
+                if reply.stations.isEmpty {
+                    freeNote = reply.reason.isEmpty ? "近くに無料の基準局はありません。" : reply.reason
+                } else {
+                    let date = reply.listDate.map { "　一覧 \($0)" } ?? ""
+                    freeNote = "近い順です。押すと接続先に入ります。\(date)"
+                }
+                return
+            } catch {
+                if attempt == 0 { continue }
+                freeNote = "基準局の一覧を取れませんでした。"
+            }
+        }
     }
 
     private func fetchMounts() {

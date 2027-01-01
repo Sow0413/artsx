@@ -20,6 +20,8 @@ public struct ControlPoint: Codable, Equatable, Sendable, Identifiable {
     public var ellipsoidalHeightMeters: Double?
     public var heightKind: ControlHeightKind
     public var sourceNote: String
+    /// 同じ名前の記録を地図で見分ける札。無いときは点名。
+    public var displayName: String?
 
     public init(
         id: String,
@@ -31,7 +33,8 @@ public struct ControlPoint: Codable, Equatable, Sendable, Identifiable {
         heightMeters: Double? = nil,
         ellipsoidalHeightMeters: Double? = nil,
         heightKind: ControlHeightKind = .unspecified,
-        sourceNote: String = ""
+        sourceNote: String = "",
+        displayName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -43,6 +46,12 @@ public struct ControlPoint: Codable, Equatable, Sendable, Identifiable {
         self.ellipsoidalHeightMeters = ellipsoidalHeightMeters
         self.heightKind = heightKind
         self.sourceNote = sourceNote
+        self.displayName = displayName
+    }
+
+    public var mapLabel: String {
+        let shown = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return shown.isEmpty ? name : shown
     }
 
     /// 楕円体高として比べてよい高さ。標高だけしか無いときは nil。

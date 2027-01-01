@@ -172,7 +172,7 @@ struct IMUCalibFlow: View {
         let result = IMUCalib.reversal(aPitch: aPitch, aRoll: aRoll, bPitch: bPitch, bRoll: bRoll)
         let record = IMUCalibrationRecord(
             hardwareID: DeviceIdentity.machine,
-            bleName: "ViDoc",
+            bleName: field.receiverModel.name,
             recordedAt: Date(),
             temperatureCelsius: nil,
             biasPitch: result.biasPitch,

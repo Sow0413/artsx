@@ -33,8 +33,19 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     @Published public private(set) var ntripConnected = false
     @Published public private(set) var message: String = ""
     @Published public private(set) var vidocLine = "未接続"
+    /// つなぐ受信機の機種。この端末に残る。
+    @Published public private(set) var receiverModel = ReceiverSelection().current
     @Published public private(set) var firmwareVersion: String?
+    /// 「その他」で選べる近くの機器。
+    @Published public private(set) var nearby: [NearbyReceiver] = []
+    @Published public private(set) var chosenDevice: String?
+    /// つないだ機器に補正を書けるか。決まるまで nil。
+    @Published public private(set) var correctionPort: Bool?
+    /// 楕円体高が届いているか。位置が届くまで nil。
+    @Published public private(set) var heightKnown: Bool?
+    public var onReceiverChange: (() -> Void)?
     public var onDeviceTilt: ((Double) -> Void)?
+    public var onDeviceAttitude: ((Double, Double) -> Void)?
     public var onLaserDistance: ((Double) -> Void)?
     public var onLaserFailed: (() -> Void)?
     public var onLaserLamp: ((ViDocCommandPlan.Lamp) -> Void)?
@@ -67,11 +78,21 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         self.readings = pair.stream
         self.continuation = pair.continuation
         super.init()
+        vidoc.use(receiverModel)
+        vidoc.onNearby = { [weak self] found in
+            self?.setMain { self?.nearby = found }
+        }
+        vidoc.onCorrectionPort = { [weak self] open in
+            self?.setMain { self?.correctionPort = open }
+        }
         vidoc.onFirmware = { [weak self] version in
             self?.setMain { self?.firmwareVersion = version }
         }
         vidoc.onTilt = { [weak self] degrees in
             self?.setMain { self?.onDeviceTilt?(degrees) }
+        }
+        vidoc.onAttitude = { [weak self] pitch, roll in
+            self?.setMain { self?.onDeviceAttitude?(pitch, roll) }
         }
         vidoc.onLaserMeters = { [weak self] meters in
             self?.setMain { self?.onLaserDistance?(meters) }
@@ -138,6 +159,31 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
     }
 
     // MARK: 切り替え
+    /// 受信機の機種を替える。つないでいれば切ってから替える。
+    public func selectReceiver(_ model: ReceiverModel) {
+        guard model != receiverModel, ReceiverSelection().select(model) else { return }
+        if mode == .rtk { useiPhone() }
+        vidoc.use(model)
+        receiverModel = model
+        chosenDevice = nil
+        nearby = []
+        correctionPort = nil
+        firmwareVersion = nil
+        onReceiverChange?()
+    }
+
+    /// 「その他」で、一覧の機器につなぐ。
+    public func chooseDevice(_ device: NearbyReceiver) {
+        chosenDevice = device.name
+        vidoc.choose(device.id)
+    }
+
+    /// 記録に残す受信機の名前。「その他」は選んだ機器の名前も付ける。
+    public var receiverRecordName: String {
+        guard receiverModel.profile.searchesPort, let chosenDevice else { return receiverModel.name }
+        return "\(receiverModel.name) \(chosenDevice)"
+    }
+
     /// iPhone 単独に戻す。
     public func useiPhone() {
         ntrip?.stop(); ntrip = nil
@@ -159,7 +205,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
         activate(iphone)
     }
 
-    /// ViDoc につなぎ、必要なら NTRIP 補正も始める。password は Keychain から。
+    /// 選んだ受信機につなぎ、必要なら NTRIP 補正も始める。password は Keychain から。
     public func connectRTK(settings: RTKSettings, password: String) {
         iphone.stop()
         setMain {
@@ -167,7 +213,8 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
             self.deviceConnected = false
             self.fix = .none
             self.horizontalAccuracyMeters = nil
-            self.message = "ViDoc を探しています"
+            self.heightKnown = nil
+            self.message = "\(self.receiverModel.name) を探しています"
             self.vidocLine = "探索中"
             self.ntripLine = settings.correctionsEnabled ? "認証中" : "未接続"
         }
@@ -256,6 +303,7 @@ public final class RTKPositionSession: NSObject, PositionSource, ObservableObjec
             if self.mode == .rtk {
                 self.deviceConnected = true
                 self.satelliteCount = position.satelliteCount
+                self.heightKnown = position.ellipsoidalHeightMeters != nil
                 self.correctionAgeSeconds = position.correctionAgeSeconds
                 if position.fixQuality == .rtkFix {
                     self.holdGCPUntilFix = false

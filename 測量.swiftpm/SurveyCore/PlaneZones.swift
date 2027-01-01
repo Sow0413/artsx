@@ -99,6 +99,31 @@ public enum PlaneZoneCatalog {
         named(name)?.zones ?? []
     }
 
+    /// 現在地の都道府県で決まっている系を、当たりそうな順に。一覧の先頭に置くだけで、確定は人に選ばせる。
+    /// 県は概略の箱なので、県境では隣の県も残る。箱の真ん中に近い県を先にする。
+    public static func likelyZones(latitude: Double, longitude: Double) -> [Int] {
+        let near = zones(nearLatitude: latitude, longitude: longitude)
+        var hits: [(prefecture: PrefectureZones, score: Double)] = []
+        for prefecture in prefectures {
+            let scores = prefecture.boxes
+                .filter { $0.south <= latitude && latitude <= $0.north && $0.west <= longitude && longitude <= $0.east }
+                .map { box in
+                    max(
+                        abs(latitude - (box.south + box.north) / 2) / (box.north - box.south),
+                        abs(longitude - (box.west + box.east) / 2) / (box.east - box.west)
+                    )
+                }
+            if let score = scores.min() { hits.append((prefecture, score)) }
+        }
+        hits.sort { $0.score < $1.score }
+        var found: [Int] = []
+        for hit in hits {
+            let ordered = hit.prefecture.zones.sorted { (near.firstIndex(of: $0) ?? near.count, $0) < (near.firstIndex(of: $1) ?? near.count, $1) }
+            for zone in ordered where !found.contains(zone) { found.append(zone) }
+        }
+        return found
+    }
+
     /// 現在地に一番近い平面直角の系。奈良付近は 6。
     public static func nearestZone(latitude: Double, longitude: Double) -> Int? {
         zones(nearLatitude: latitude, longitude: longitude).first

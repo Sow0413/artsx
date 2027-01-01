@@ -1,0 +1,5 @@
+Regarding your question about the in-app purchase prices: yes, we confirm the prices are correct and intended.
+- ARTSX スタンダード (auto-renewable, monthly): ¥2,980 per month in Japan (US$19.99 on the U.S. storefront)
+- ARTSX アドバンス (auto-renewable, monthly): ¥7,980 per month in Japan (US$49.99 on the U.S. storefront)
+ARTSX is a professional GNSS/RTK surveying app for land surveyors and construction companies; the prices reflect the professional use (RTK correction service connection and CAD/survey tools).
+This build also adds the account connection (purchase links the device automatically) and a QR reader in the Data screen. No login is required to review the app.

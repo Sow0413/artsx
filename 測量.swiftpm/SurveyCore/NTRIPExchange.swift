@@ -63,6 +63,15 @@ public enum NTRIPExchange {
     /// 応答のあとに送る間隔。5秒以下。既定は2秒。
     public static let ggaIntervalSeconds: TimeInterval = 2
 
+    /// 帳票と画面の補正元。つながった caster のホストとマウントを出す。
+    public static func correctionSourceLabel(host: String, mountpoint: String) -> String {
+        let caster = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mount = mountpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if caster.isEmpty { return mount }
+        if mount.isEmpty { return caster }
+        return "\(caster) \(mount)"
+    }
+
     public static func request(
         host: String,
         mount: String?,
@@ -302,15 +311,24 @@ public struct ViDocBoot: Equatable, Sendable {
     }
 
     public private(set) var phase: Phase = .needStart
+    public let script: ReceiverBootScript
     public var readyWait: TimeInterval
     public var nmeaWait: TimeInterval
     public var maxRetries: Int
+
+    public init(script: ReceiverBootScript) {
+        self.script = script
+        readyWait = script.readyWait
+        nmeaWait = script.nmeaWait
+        maxRetries = script.maxRetries
+    }
 
     public init(
         readyWait: TimeInterval = ViDocLink.readyWaitSeconds,
         nmeaWait: TimeInterval = ViDocLink.nmeaWaitSeconds,
         maxRetries: Int = ViDocLink.maxStartRetries
     ) {
+        script = .viDoc
         self.readyWait = readyWait
         self.nmeaWait = nmeaWait
         self.maxRetries = maxRetries
@@ -318,7 +336,7 @@ public struct ViDocBoot: Equatable, Sendable {
 
     public mutating func onConnect(at now: TimeInterval) -> Data {
         phase = .waitingForReady(since: now, attempt: 0)
-        return ViDocLink.startCommand
+        return script.start
     }
 
     /// 書くコマンドがあれば返す。BLE の切断はしない。
@@ -327,16 +345,16 @@ public struct ViDocBoot: Equatable, Sendable {
             phase = .streaming
             return nil
         }
-        if ViDocLink.isReadyText(text) {
+        if ViDocLink.normalized(text).contains(script.readyText) {
             guard case .waitingForReady(_, let attempt) = phase else { return nil }
             phase = .waitingForNMEA(since: now, attempt: attempt, sawWait: false)
-            return ViDocLink.nmeaCommand
+            return script.nmea
         }
         guard ViDocLink.isWaitLine(text) else { return nil }
         switch phase {
         case .streaming:
             phase = .waitingForReady(since: now, attempt: 0)
-            return ViDocLink.startCommand
+            return script.start
         case .waitingForNMEA(let since, let attempt, _):
             phase = .waitingForNMEA(since: since, attempt: attempt, sawWait: true)
             return resendIfDue(at: now)
@@ -348,7 +366,7 @@ public struct ViDocBoot: Equatable, Sendable {
     public mutating func onTick(at now: TimeInterval) -> Data? {
         if case .waitingForReady(let since, let attempt) = phase, now - since + 1e-9 >= readyWait {
             phase = .waitingForNMEA(since: now, attempt: attempt, sawWait: false)
-            return ViDocLink.nmeaCommand
+            return script.nmea
         }
         return resendIfDue(at: now)
     }
@@ -357,7 +375,7 @@ public struct ViDocBoot: Equatable, Sendable {
         guard case .waitingForNMEA(let since, let attempt, let sawWait) = phase else { return nil }
         guard sawWait, now - since + 1e-9 >= nmeaWait, attempt < maxRetries else { return nil }
         phase = .waitingForReady(since: now, attempt: attempt + 1)
-        return ViDocLink.startCommand
+        return script.start
     }
 }
 
@@ -379,6 +397,12 @@ public struct ViDocOutbound: Sendable {
 
     public mutating func nextWrite(maximumChunkBytes: Int) -> Data? {
         if !commands.isEmpty { return commands.removeFirst() }
+        return corrections.nextChunk(maximumBytes: maximumChunkBytes)
+    }
+
+    /// R10 へは命令を書かない。補正の続きのチャンクは、先頭が 0xD3 でなくてもそのまま出す。
+    public mutating func nextR10Write(maximumChunkBytes: Int) -> Data? {
+        clearCommands()
         return corrections.nextChunk(maximumBytes: maximumChunkBytes)
     }
 }
@@ -498,6 +522,13 @@ public enum ViDocDiscovery {
     public static let serviceUUID = "FFF0"
     public static let advertisementServiceDataUUID = "FFE1"
     public static let minewCompanyID: UInt16 = 0x0639
+    /// AllyNav R10 の広告にある会社番号。
+    public static let r10CompanyID: UInt16 = 0x05B9
+
+    /// AllyNav R10 か。名前は製造番号なので使わない。確かめるのは、つないだ後の機器情報で。
+    public static func matchesR10(serviceUUIDs: [String], manufacturerData: Data?) -> Bool {
+        companyID(manufacturerData) == r10CompanyID && serviceUUIDs.contains { normalize($0) == serviceUUID }
+    }
 
     public static func matches(
         localName: String,
@@ -506,6 +537,7 @@ public enum ViDocDiscovery {
         serviceDataUUIDs: [String] = [],
         manufacturerData: Data? = nil
     ) -> Bool {
+        if companyID(manufacturerData) == r10CompanyID { return false }
         if companyID(manufacturerData) == minewCompanyID { return true }
         let advertised = (serviceUUIDs + overflowServiceUUIDs + serviceDataUUIDs).map(normalize)
         if advertised.contains(advertisementServiceDataUUID) || advertised.contains(serviceUUID) { return true }

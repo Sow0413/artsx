@@ -7,6 +7,7 @@ public enum SiteCRS {
     /// 例: `JGD2011/6`、`EPSG:6674`、`6系`、`第VI系`。
     public static func planeZone(_ crs: String?) -> Int? {
         guard let raw = crs?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if WorldSiteCRS.isWorld(raw) { return WorldSiteCRS.zone(raw) }
         let compact = raw
             .replacingOccurrences(of: " ", with: "")
             .replacingOccurrences(of: "　", with: "")
@@ -21,6 +22,7 @@ public enum SiteCRS {
 
     /// 画面用。例「6系」。決められなければ元の文字、それも無ければ nil。
     public static func zoneLabel(_ crs: String?) -> String? {
+        if let name = WorldSiteCRS.name(crs) { return name }
         if let zone = planeZone(crs), let info = PlaneRectangular.zone(zone) {
             return info.label
         }

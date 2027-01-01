@@ -48,18 +48,25 @@ public struct NMEAEpoch: Equatable, Sendable {
     }
 }
 
-/// `$GNGGA` / `$GNGST` / `$GNGSA` だけを読む。チェックサムは検証せず、`*` 以降を捨てる。
+/// `$GNGGA` / `$GNGST` / `$GNGSA` だけを読む。既定ではチェックサムを検証せず、`*` 以降を捨てる。
+/// `strict` は機種ごとの癖が分からない受信機用。チェックサムの合わない文を捨て、
+/// 精度（GST）やジオイド高が届かないときに推定値で埋めない。精度は負の数＝不明にする。
 public struct NMEAParser: Sendable {
     public private(set) var pdop: Double?
     private var horizontalStdDev: Double?
     private var verticalStdDev: Double?
+    private var accuracySeconds: Double?
+    private let strict: Bool
 
-    public init() {}
+    public init(strict: Bool = false) {
+        self.strict = strict
+    }
 
     /// GGA で位置が取れたときだけエポックを返す。GST と GSA は内部の誤差と PDOP を更新する。
     public mutating func consume(_ line: String) -> NMEAEpoch? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("$") else { return nil }
+        if strict, !NMEAChecksum.isValid(trimmed) { return nil }
         let payload = trimmed.split(separator: "*", maxSplits: 1).first.map(String.init) ?? trimmed
         let fields = payload.components(separatedBy: ",")
         guard let head = fields.first, head.count >= 6 else { return nil }
@@ -85,6 +92,7 @@ public struct NMEAParser: Sendable {
     private mutating func parseGST(_ fields: [String]) {
         // $xxGST,time,rms,semiMajor,semiMinor,orientation,latStd,lonStd,altStd
         guard fields.count >= 9 else { return }
+        accuracySeconds = Self.seconds(from: fields[1])
         if let latitude = Double(fields[6]), let longitude = Double(fields[7]) {
             horizontalStdDev = (latitude * latitude + longitude * longitude).squareRoot()
         }
@@ -109,12 +117,13 @@ public struct NMEAParser: Sendable {
         let hdop = Double(fields[8])
         let orthometric = Double(fields[9])
         let geoid = Double(fields[11])
-        let ellipsoidal: Double? = (orthometric != nil && geoid != nil) ? orthometric! + geoid! : orthometric
+        let ellipsoidal: Double? = (orthometric != nil && geoid != nil) ? orthometric! + geoid! : (strict ? nil : orthometric)
         let ageField = fields.count > 13 ? fields[13] : ""
         let age = ageField.isEmpty ? nil : Double(ageField)
         let station = fields.count > 14 ? fields[14].trimmingCharacters(in: .whitespaces) : ""
-        let horizontal = horizontalStdDev ?? ((hdop ?? 1.0) * (fix == .rtkFix ? 0.01 : fix == .float ? 0.3 : 1.5))
-        let vertical = verticalStdDev ?? (horizontal * 1.8)
+        let known = !strict || hasFreshAccuracy(at: fields[1])
+        let horizontal = !known ? -1 : horizontalStdDev ?? ((hdop ?? 1.0) * (fix == .rtkFix ? 0.01 : fix == .float ? 0.3 : 1.5))
+        let vertical = !known ? -1 : verticalStdDev ?? (horizontal * 1.8)
         let stage: PositionStage = (fix == .rtkFix || fix == .float) ? .rtk : .iphone
         return NMEAEpoch(
             sentence: sentence,
@@ -131,6 +140,22 @@ public struct NMEAParser: Sendable {
             stationID: station,
             stage: stage
         )
+    }
+
+    /// GGA と 5 秒以内の時刻の GST があるか。止まった GST の値を使い続けない。
+    private func hasFreshAccuracy(at field: String) -> Bool {
+        guard horizontalStdDev != nil, verticalStdDev != nil,
+              let measured = accuracySeconds, let now = Self.seconds(from: field) else { return false }
+        let gap = abs(now - measured)
+        return min(gap, 86_400 - gap) <= 5
+    }
+
+    /// hhmmss.ss を、その日の秒にする。
+    static func seconds(from field: String) -> Double? {
+        guard field.count >= 6, let value = Double(field), value >= 0 else { return nil }
+        let hours = (value / 10_000).rounded(.down)
+        let minutes = ((value - hours * 10_000) / 100).rounded(.down)
+        return hours * 3_600 + minutes * 60 + (value - hours * 10_000 - minutes * 100)
     }
 
     /// NMEA の ddmm.mmmm / dddmm.mmmm を十進度にする。

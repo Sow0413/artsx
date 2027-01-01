@@ -54,6 +54,8 @@ public final class FieldJournal {
     private let directory: URL
     private var db: OpaquePointer?
     private let lock = NSLock()
+    /// 座標簿を読む現場。空なら、現場に分けていない古い行。
+    public var bookProject = ""
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -184,9 +186,23 @@ public final class FieldJournal {
     public func upsertBook(_ entry: CoordinateBookEntry) throws {
         lock.lock()
         defer { lock.unlock() }
-        let data = try encoder.encode(entry)
+        let stored = CoordinateBookIdentity.ensuringRecordID(entry)
+        let data = try encoder.encode(stored)
         guard let payload = String(data: data, encoding: .utf8) else { throw ProjectStoreError.unreadable }
-        try writeBook(name: entry.name, payload: payload)
+        try writeBook(recordID: stored.recordID, name: stored.name, payload: payload)
+    }
+
+    public func deleteBook(recordID: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "DELETE FROM book WHERE project = ? AND record_id = ?", -1, &statement, nil) == SQLITE_OK else {
+            throw ProjectStoreError.unreadable
+        }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, bookProject)
+        bind(statement, 2, recordID)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw ProjectStoreError.unreadable }
     }
 
     public func bookCount() -> Int {
@@ -198,13 +214,23 @@ public final class FieldJournal {
     public func bookNames() -> Set<String> {
         lock.lock()
         defer { lock.unlock() }
-        return stringSet("SELECT name FROM book")
+        return bookNamesLocked()
     }
 
     public func bookEntries() -> [CoordinateBookEntry] {
         lock.lock()
         defer { lock.unlock() }
-        return payloads("SELECT payload FROM book ORDER BY name").compactMap(decodeBook)
+        return bookPayloadsLocked().compactMap(decodeBook)
+    }
+
+    /// 現場に分けていない古い行を、その現場へ一度だけ移す。
+    public func adoptLegacyBook(into project: String) {
+        guard !project.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let existing = intQueryUnlocked("SELECT count(*) FROM book WHERE project = ?", project)
+        guard existing == 0 else { return }
+        try? exec("UPDATE book SET project = '\(project.replacingOccurrences(of: "'", with: "''"))' WHERE project = ''")
     }
 
     /// 点名の一部だけ読む。座標簿を全件展開しない。
@@ -217,12 +243,13 @@ public final class FieldJournal {
             .replacingOccurrences(of: "_", with: "\\_")
         lock.lock()
         defer { lock.unlock() }
-        let sql = "SELECT payload FROM book WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT ?"
+        let sql = "SELECT payload FROM book WHERE project = ? AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT ?"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
-        bind(statement, 1, "%\(escaped)%")
-        sqlite3_bind_int(statement, 2, Int32(min(limit, 100)))
+        bind(statement, 1, bookProject)
+        bind(statement, 2, "%\(escaped)%")
+        sqlite3_bind_int(statement, 3, Int32(min(limit, 100)))
         return rows(statement).compactMap(decodeBook)
     }
 
@@ -289,10 +316,15 @@ public final class FieldJournal {
         try exec("CREATE INDEX IF NOT EXISTS observations_time ON observations(recorded_at)")
         try exec("""
         CREATE TABLE IF NOT EXISTS book (
-            name TEXT PRIMARY KEY,
+            record_id TEXT PRIMARY KEY,
+            project TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
             payload TEXT NOT NULL
         )
         """)
+        try migrateBookIfNeeded()
+        try migrateBookRecordsIfNeeded()
+        try exec("CREATE INDEX IF NOT EXISTS book_project_name ON book(project, name)")
         try exec("""
         CREATE TABLE IF NOT EXISTS session (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -327,17 +359,140 @@ public final class FieldJournal {
         guard sqlite3_step(statement) == SQLITE_DONE else { throw ProjectStoreError.unreadable }
     }
 
-    private func writeBook(name: String, payload: String) throws {
+    private func writeBook(recordID: String, name: String, payload: String) throws {
         let sql = """
-        INSERT INTO book (name, payload) VALUES (?, ?)
-        ON CONFLICT(name) DO UPDATE SET payload=excluded.payload
+        INSERT INTO book (record_id, project, name, payload) VALUES (?, ?, ?, ?)
+        ON CONFLICT(record_id) DO UPDATE SET project=excluded.project, name=excluded.name, payload=excluded.payload
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw ProjectStoreError.unreadable }
         defer { sqlite3_finalize(statement) }
-        bind(statement, 1, name)
-        bind(statement, 2, payload)
+        bind(statement, 1, recordID)
+        bind(statement, 2, bookProject)
+        bind(statement, 3, name)
+        bind(statement, 4, payload)
         guard sqlite3_step(statement) == SQLITE_DONE else { throw ProjectStoreError.unreadable }
+    }
+
+    private func migrateBookIfNeeded() throws {
+        guard tableExists("book"), !bookHasColumn("project") else { return }
+        try exec("""
+        CREATE TABLE book_site (
+            project TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY (project, name)
+        )
+        """)
+        try exec("INSERT INTO book_site (project, name, payload) SELECT '', name, payload FROM book")
+        try exec("DROP TABLE book")
+        try exec("ALTER TABLE book_site RENAME TO book")
+    }
+
+    /// 点名が主キーだった座標簿を、記録ごとの行へ移す。失敗したら元の表を残す。
+    private func migrateBookRecordsIfNeeded() throws {
+        guard tableExists("book"), !bookHasColumn("record_id") else { return }
+        try exec("BEGIN")
+        do {
+            try exec("ALTER TABLE book RENAME TO book_name_legacy")
+            try exec("""
+            CREATE TABLE book (
+                record_id TEXT PRIMARY KEY,
+                project TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """)
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT project, name, payload FROM book_name_legacy", -1, &statement, nil) == SQLITE_OK else {
+                throw ProjectStoreError.unreadable
+            }
+            defer { sqlite3_finalize(statement) }
+            var moved = 0
+            var legacy = 0
+            while sqlite3_step(statement) == SQLITE_ROW {
+                legacy += 1
+                let project = text(statement, 0) ?? ""
+                let name = text(statement, 1) ?? ""
+                guard let payload = text(statement, 2) else { throw ProjectStoreError.unreadable }
+                var storedPayload = payload
+                var recordID = CoordinateBookIdentity.newRecordID()
+                if let data = payload.data(using: .utf8),
+                   var entry = try? decoder.decode(CoordinateBookEntry.self, from: data) {
+                    entry.recordID = recordID
+                    if let encoded = try? encoder.encode(entry), let rewritten = String(data: encoded, encoding: .utf8) {
+                        storedPayload = rewritten
+                    }
+                    recordID = entry.recordID
+                }
+                var insert: OpaquePointer?
+                guard sqlite3_prepare_v2(db, "INSERT INTO book (record_id, project, name, payload) VALUES (?, ?, ?, ?)", -1, &insert, nil) == SQLITE_OK else {
+                    throw ProjectStoreError.unreadable
+                }
+                bind(insert, 1, recordID)
+                bind(insert, 2, project)
+                bind(insert, 3, name)
+                bind(insert, 4, storedPayload)
+                let step = sqlite3_step(insert)
+                sqlite3_finalize(insert)
+                guard step == SQLITE_DONE else { throw ProjectStoreError.unreadable }
+                moved += 1
+            }
+            guard moved == legacy else { throw ProjectStoreError.unreadable }
+            try exec("DROP TABLE book_name_legacy")
+            try exec("COMMIT")
+        } catch {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
+        }
+        try exec("CREATE INDEX IF NOT EXISTS book_project_name ON book(project, name)")
+    }
+
+    private func bookHasColumn(_ column: String) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(book)", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let raw = sqlite3_column_text(statement, 1), String(cString: raw) == column { return true }
+        }
+        return false
+    }
+
+    private func tableExists(_ table: String) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, table)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
+    private func bookNamesLocked() -> Set<String> {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT name FROM book WHERE project = ?", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, bookProject)
+        var names: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let raw = sqlite3_column_text(statement, 0) { names.insert(String(cString: raw)) }
+        }
+        return names
+    }
+
+    private func bookPayloadsLocked() -> [String] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT payload FROM book WHERE project = ? ORDER BY name", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, bookProject)
+        return rows(statement)
+    }
+
+    private func intQueryUnlocked(_ sql: String, _ text: String) -> Int {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, text)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(statement, 0))
     }
 
     private func pragma(_ name: String) -> String {
@@ -389,7 +544,8 @@ public final class FieldJournal {
 
     private func decodeBook(_ payload: String) -> CoordinateBookEntry? {
         guard let data = payload.data(using: .utf8) else { return nil }
-        return try? decoder.decode(CoordinateBookEntry.self, from: data)
+        guard let entry = try? decoder.decode(CoordinateBookEntry.self, from: data) else { return nil }
+        return CoordinateBookIdentity.ensuringRecordID(entry)
     }
 
     private func decodePosition(_ payload: String) -> GeodeticPosition? {

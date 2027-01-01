@@ -27,6 +27,11 @@ struct ExportTabView: View {
     @ObservedObject var field: FieldModel
     @EnvironmentObject private var billing: BillingController
     @State private var accuracyText = ""
+
+    private var heightsNote: String {
+        field.drawing.heights.map { "高さは \($0.geoid.name) で出した標高を付けます。" } ?? ""
+    }
+
     @State private var importedDay = ""
     @State private var deliverPath: [DeliverPage] = []
     @State private var showsPaywall = false
@@ -262,7 +267,7 @@ struct ExportTabView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。")
+                Text("系\(field.drawing.zone)の平面直角座標で書きます。JGD2024 の元期補正は、まだ掛けていません。\(heightsNote)")
                     .font(SurveyType(13, .semibold))
                     .foregroundStyle(SurveyColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -372,8 +377,8 @@ struct ExportTabView: View {
                     .font(SurveyType(15, .semibold))
                     .foregroundStyle(SurveyColor.muted)
             } else {
-                ForEach(Array(shown), id: \.name) { entry in
-                    Text(entryLine(entry))
+                ForEach(shown) { entry in
+                    Text(entryLine(entry, among: shown))
                         .font(SurveyType(14, .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -414,9 +419,11 @@ struct ExportTabView: View {
         String(format: "N %.5f–%.5f  E %.5f–%.5f", bounds.south, bounds.north, bounds.west, bounds.east)
     }
 
-    private func entryLine(_ entry: CoordinateBookEntry) -> String {
+    private func entryLine(_ entry: CoordinateBookEntry, among shown: [CoordinateBookEntry]) -> String {
         let kind = entry.kind ?? "—"
-        return "\(entry.name)  \(kind)  \(entry.source ?? "—")  \(solutionWord(entry))"
+        let label = CoordinateBookIdentity.displayLabel(entry, among: shown)
+        let source = CoordinateBookIdentity.visibleSource(entry.source)
+        return "\(label)  \(kind)  \(source.isEmpty ? "—" : source)  \(solutionWord(entry))"
     }
 
     private func solutionWord(_ entry: CoordinateBookEntry) -> String {
